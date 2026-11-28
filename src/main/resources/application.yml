@@ -1,0 +1,18 @@
+spring:
+  main:
+    banner-mode: off
+
+intellip:
+  minecraft:
+    # latest-release, latest-snapshot, or an explicit id such as 1.21.10 (1.18+)
+    version: latest-release
+    # Download the official server.jar and run its data generator on startup.
+    # The bundled fallback grammar is used until it finishes, or if it is off or fails.
+    auto-generate: true
+    # Blank = ~/.intellip/minecraft
+    cache-dir: ""
+    # Blank = the JVM running the IDE
+    java-executable: ""
+  ui:
+    # darcula or intellij
+    theme: darcula

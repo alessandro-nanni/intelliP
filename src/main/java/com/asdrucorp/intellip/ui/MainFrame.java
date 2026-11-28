@@ -1,0 +1,214 @@
+package com.asdrucorp.intellip.ui;
+
+import com.asdrucorp.intellip.presenter.EditorView;
+import com.asdrucorp.intellip.presenter.MainView;
+import com.asdrucorp.intellip.presenter.Theme;
+import com.asdrucorp.intellip.ui.editor.EditorPanel;
+import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.FlatLaf;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
+import javax.swing.JPanel;
+import javax.swing.JProgressBar;
+import javax.swing.JRadioButtonMenuItem;
+import javax.swing.JSeparator;
+import javax.swing.JTabbedPane;
+import javax.swing.KeyStroke;
+import javax.swing.SwingConstants;
+import javax.swing.UIManager;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+
+/** The main IDE window. Passive: menu actions go to the presenter, the presenter sets every label. */
+@Component
+@Lazy
+public class MainFrame extends JFrame implements MainView {
+
+    private final EditorPanel editor;
+    private final JTabbedPane tabs = new JTabbedPane();
+    private final JLabel backgroundStatus = new JLabel();
+    private final JProgressBar progress = new JProgressBar();
+    private final JLabel problems = new JLabel();
+    private final JLabel grammar = new JLabel();
+    private final JLabel caret = new JLabel();
+    private final JRadioButtonMenuItem darculaItem = new JRadioButtonMenuItem("Darcula");
+    private final JRadioButtonMenuItem intellijItem = new JRadioButtonMenuItem("IntelliJ Light");
+
+    private Listener listener;
+    private Theme theme;
+
+    public MainFrame(EditorPanel editor) {
+        super("intelliP");
+        this.editor = editor;
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                if (listener != null) {
+                    listener.onExitRequested();
+                }
+            }
+        });
+
+        setJMenuBar(createMenuBar());
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, FlatClientProperties.TABBED_PANE_TAB_TYPE_UNDERLINED);
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SHOW_CONTENT_SEPARATOR, true);
+        tabs.addTab("", editor);
+
+        JPanel content = new JPanel(new BorderLayout());
+        content.add(tabs, BorderLayout.CENTER);
+        content.add(createStatusBar(), BorderLayout.SOUTH);
+        setContentPane(content);
+        setMinimumSize(new Dimension(640, 400));
+        setSize(1280, 820);
+        setLocationRelativeTo(null);
+    }
+
+    private JMenuBar createMenuBar() {
+        JMenuBar bar = new JMenuBar();
+
+        JMenu file = new JMenu("File");
+        file.setMnemonic('F');
+        JMenuItem exit = new JMenuItem("Exit");
+        exit.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q, InputEvent.CTRL_DOWN_MASK));
+        exit.addActionListener(_ -> listener.onExitRequested());
+        file.add(exit);
+
+        JMenu view = new JMenu("View");
+        view.setMnemonic('V');
+        JMenu themeMenu = new JMenu("Theme");
+        ButtonGroup group = new ButtonGroup();
+        group.add(darculaItem);
+        group.add(intellijItem);
+        darculaItem.addActionListener(_ -> listener.onThemeSelected(Theme.DARCULA));
+        intellijItem.addActionListener(_ -> listener.onThemeSelected(Theme.INTELLIJ));
+        themeMenu.add(darculaItem);
+        themeMenu.add(intellijItem);
+        view.add(themeMenu);
+
+        JMenu code = new JMenu("Code");
+        code.setMnemonic('C');
+        JMenuItem completion = new JMenuItem("Basic Completion");
+        completion.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, InputEvent.CTRL_DOWN_MASK));
+        completion.setEnabled(false);
+        JMenuItem comment = new JMenuItem("Comment with Line Comment");
+        comment.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, InputEvent.CTRL_DOWN_MASK));
+        comment.setEnabled(false);
+        code.add(completion);
+        code.add(comment);
+
+        bar.add(file);
+        bar.add(view);
+        bar.add(code);
+        return bar;
+    }
+
+    private JPanel createStatusBar() {
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, UIManager.getColor("Component.borderColor")),
+                BorderFactory.createEmptyBorder(3, 10, 3, 10)));
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        left.setOpaque(false);
+        progress.setIndeterminate(true);
+        progress.setPreferredSize(new Dimension(90, 6));
+        progress.setVisible(false);
+        left.add(progress);
+        left.add(backgroundStatus);
+
+        JPanel right = new JPanel();
+        right.setOpaque(false);
+        right.setLayout(new BoxLayout(right, BoxLayout.X_AXIS));
+        for (JLabel label : new JLabel[]{problems, grammar, caret}) {
+            label.setHorizontalAlignment(SwingConstants.RIGHT);
+            right.add(Box.createHorizontalStrut(10));
+            right.add(new JSeparator(SwingConstants.VERTICAL) {
+                @Override
+                public Dimension getMaximumSize() {
+                    return new Dimension(1, 14);
+                }
+            });
+            right.add(Box.createHorizontalStrut(10));
+            right.add(label);
+        }
+        right.add(Box.createHorizontalStrut(10));
+        right.add(new JLabel("UTF-8"));
+
+        bar.add(left, BorderLayout.CENTER);
+        bar.add(right, BorderLayout.EAST);
+        return bar;
+    }
+
+    @Override
+    public void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
+    @Override
+    public EditorView editor() {
+        return editor;
+    }
+
+    @Override
+    public void setDocumentName(String name) {
+        tabs.setTitleAt(0, name);
+        setTitle("intelliP – " + name);
+    }
+
+    @Override
+    public void setCaretPosition(int line, int column) {
+        caret.setText(line + ":" + column);
+    }
+
+    @Override
+    public void setGrammarDescription(String description) {
+        grammar.setText(description);
+    }
+
+    @Override
+    public void setBackgroundStatus(String message, boolean busy) {
+        backgroundStatus.setText(message);
+        progress.setVisible(busy);
+    }
+
+    @Override
+    public void setProblemCount(int count) {
+        problems.setText(count == 0 ? "No problems" : count + (count == 1 ? " problem" : " problems"));
+        problems.setForeground(count == 0
+                ? UIManager.getColor("Label.foreground")
+                : UIManager.getColor("Actions.Red"));
+    }
+
+    @Override
+    public void applyTheme(Theme newTheme) {
+        if (newTheme != FlatLafThemes.current() || theme == null) {
+            FlatLafThemes.install(newTheme);
+            FlatLaf.updateUI();
+        }
+        theme = newTheme;
+        editor.applyTheme(newTheme);
+        (newTheme == Theme.INTELLIJ ? intellijItem : darculaItem).setSelected(true);
+    }
+
+    @Override
+    public void open() {
+        setVisible(true);
+        editor.requestFocusInWindow();
+    }
+}

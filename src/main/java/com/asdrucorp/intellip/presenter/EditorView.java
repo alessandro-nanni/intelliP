@@ -1,0 +1,30 @@
+package com.asdrucorp.intellip.presenter;
+
+import com.asdrucorp.intellip.language.Diagnostic;
+import com.asdrucorp.intellip.language.LanguageSupport;
+
+import java.util.List;
+
+/** A passive code editor. */
+public interface EditorView {
+
+    interface Listener {
+        /** The document changed. Called on the UI thread with the full new text. */
+        void onTextChanged(String text);
+
+        /** The caret moved. {@code line} and {@code column} are 1-based. */
+        void onCaretMoved(int line, int column);
+    }
+
+    void setListener(Listener listener);
+
+    void setText(String text);
+
+    /** Language port used synchronously for highlighting and completion. */
+    void setLanguageSupport(LanguageSupport languageSupport);
+
+    /** Replaces the problems shown as squiggles and error-strip marks. */
+    void showDiagnostics(List<Diagnostic> diagnostics);
+
+    void applyTheme(Theme theme);
+}

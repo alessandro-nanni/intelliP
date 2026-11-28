@@ -1,0 +1,37 @@
+package com.asdrucorp.intellip;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+import java.nio.file.Path;
+import java.time.Duration;
+
+/** All {@code intellip.*} configuration. Defaults live here; overrides go in {@code application.yml} or the command line. */
+@ConfigurationProperties("intellip")
+public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValue Ui ui) {
+
+    /**
+     * @param version         {@code latest-release}, {@code latest-snapshot} or an explicit id such as {@code 1.21.10}
+     * @param autoGenerate    download the server jar and run the data generator on startup
+     * @param cacheDir        where server jars and generated reports are kept; blank means {@code ~/.intellip/minecraft}
+     * @param javaExecutable  java binary used for the data generator; blank means the JVM running the IDE
+     * @param generatorTimeout maximum time the data generator may run
+     */
+    public record Minecraft(
+            @DefaultValue("latest-release") String version,
+            @DefaultValue("true") boolean autoGenerate,
+            @DefaultValue("") String cacheDir,
+            @DefaultValue("") String javaExecutable,
+            @DefaultValue("5m") Duration generatorTimeout) {
+
+        public Path resolvedCacheDir() {
+            return cacheDir.isBlank()
+                    ? Path.of(System.getProperty("user.home"), ".intellip", "minecraft")
+                    : Path.of(cacheDir);
+        }
+    }
+
+    /** @param theme {@code darcula} or {@code intellij} */
+    public record Ui(@DefaultValue("darcula") String theme) {
+    }
+}

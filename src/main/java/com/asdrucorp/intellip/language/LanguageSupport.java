@@ -1,0 +1,22 @@
+package com.asdrucorp.intellip.language;
+
+import java.util.List;
+
+/**
+ * The language port that presenters hand to editor views. Implementations are pure, thread-safe
+ * function objects: no UI types and no mutable shared state visible to callers.
+ */
+public interface LanguageSupport {
+
+    /** Semantic tokens for a single line (no line terminator). Gaps between tokens are plain text. */
+    List<SemanticToken> highlightLine(String line);
+
+    /** Problems in the whole document. */
+    List<Diagnostic> diagnose(String text);
+
+    /** Completion proposals at {@code caret} (absolute document offset). */
+    CompletionResult complete(String text, int caret);
+
+    /** Short human-readable description of the grammar in use, e.g. "Minecraft 1.21.10". */
+    String description();
+}

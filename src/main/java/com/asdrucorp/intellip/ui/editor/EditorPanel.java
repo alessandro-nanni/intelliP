@@ -1,0 +1,131 @@
+package com.asdrucorp.intellip.ui.editor;
+
+import com.asdrucorp.intellip.language.Diagnostic;
+import com.asdrucorp.intellip.language.LanguageSupport;
+import com.asdrucorp.intellip.presenter.EditorView;
+import com.asdrucorp.intellip.presenter.Theme;
+import org.fife.ui.autocomplete.AutoCompletion;
+import org.fife.ui.autocomplete.DescWindowVisibility;
+import org.fife.ui.rsyntaxtextarea.ErrorStrip;
+import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.fife.ui.rtextarea.RTextScrollPane;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+
+import javax.swing.BorderFactory;
+import javax.swing.JPanel;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import java.awt.BorderLayout;
+import java.util.List;
+
+/**
+ * The code editor view: RSyntaxTextArea with the mcfunction token maker, completion popup, squiggles,
+ * and an error strip. Passive: it renders what the presenter pushes and reports edits and caret moves.
+ */
+@Component
+@Lazy
+public class EditorPanel extends JPanel implements EditorView {
+
+    private final RSyntaxTextArea area = new RSyntaxTextArea(30, 100);
+    private final RTextScrollPane scrollPane;
+    private final McFunctionTokenMaker tokenMaker = new McFunctionTokenMaker();
+    private final McFunctionCompletionProvider completions = new McFunctionCompletionProvider();
+    private final DiagnosticsParser diagnostics = new DiagnosticsParser();
+
+    private Listener listener = new Listener() {
+        @Override
+        public void onTextChanged(String text) {
+        }
+
+        @Override
+        public void onCaretMoved(int line, int column) {
+        }
+    };
+
+    public EditorPanel() {
+        super(new BorderLayout());
+        ((RSyntaxDocument) area.getDocument()).setSyntaxStyle(tokenMaker);
+        area.setCodeFoldingEnabled(false);
+        area.setAntiAliasingEnabled(true);
+        area.setHighlightCurrentLine(true);
+        area.setBracketMatchingEnabled(true);
+        area.setAnimateBracketMatching(false);
+        area.setMarkOccurrences(false);
+        area.setTabSize(4);
+        area.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 0));
+        area.addParser(diagnostics);
+
+        AutoCompletion autoCompletion = new AutoCompletion(completions);
+        autoCompletion.setAutoActivationEnabled(true);
+        autoCompletion.setAutoActivationDelay(120);
+        autoCompletion.setAutoCompleteSingleChoices(false);
+        autoCompletion.setDescWindowVisibility(DescWindowVisibility.NEVER);
+        autoCompletion.setListCellRenderer(new CompletionCellRenderer());
+        autoCompletion.setChoicesWindowSize(460, 260);
+        autoCompletion.install(area);
+
+        scrollPane = new RTextScrollPane(area, true);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        add(scrollPane, BorderLayout.CENTER);
+        add(new ErrorStrip(area), BorderLayout.EAST);
+
+        area.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                listener.onTextChanged(area.getText());
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                listener.onTextChanged(area.getText());
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+            }
+        });
+        area.addCaretListener(_ -> listener.onCaretMoved(area.getCaretLineNumber() + 1,
+                area.getCaretOffsetFromLineStart() + 1));
+    }
+
+    @Override
+    public void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
+    @Override
+    public void setText(String text) {
+        area.setText(text);
+        area.setCaretPosition(0);
+        area.discardAllEdits();
+    }
+
+    @Override
+    public void setLanguageSupport(LanguageSupport languageSupport) {
+        tokenMaker.setLanguageSupport(languageSupport);
+        completions.setLanguageSupport(languageSupport);
+        // Re-installing the token maker makes the document drop cached line state and re-highlight.
+        ((RSyntaxDocument) area.getDocument()).setSyntaxStyle(tokenMaker);
+        area.repaint();
+    }
+
+    @Override
+    public void showDiagnostics(List<Diagnostic> problems) {
+        diagnostics.setDiagnostics(problems);
+        area.forceReparsing(diagnostics);
+    }
+
+    @Override
+    public void applyTheme(Theme theme) {
+        EditorTheme.apply(theme, area, scrollPane.getGutter());
+        diagnostics.setColor(EditorTheme.errorColor(theme));
+        area.forceReparsing(diagnostics);
+    }
+
+    @Override
+    public boolean requestFocusInWindow() {
+        return area.requestFocusInWindow();
+    }
+}
