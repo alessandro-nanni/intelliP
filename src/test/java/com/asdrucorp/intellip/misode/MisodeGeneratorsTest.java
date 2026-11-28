@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.misode;
 
+import com.asdrucorp.intellip.language.DataPackLayout;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,11 @@ class MisodeGeneratorsTest {
                 {"id": "worldgen/configured_carver", "url": "worldgen/configured-carver", "maxVersion": "26.2"},
                 {"id": "worldgen/carver", "url": "worldgen/carver", "minVersion": "26.3"},
                 {"id": "tag/item", "url": "tags/item", "path": "tags/item", "tags": ["tags"]},
+                {"id": "tag/function", "url": "tags/function", "path": "tags/function", "tags": ["tags"]},
+                {"id": "tag/worldgen/biome", "url": "tags/worldgen/biome", "path": "tags/worldgen/biome", "tags": ["tags"]},
+                {"id": "pack_mcmeta", "url": "pack-mcmeta"},
+                {"id": "sounds", "url": "assets/sounds", "tags": ["assets"]},
+                {"id": "lang", "url": "assets/lang", "path": "lang", "tags": ["assets"]},
                 {"id": "text_component", "url": "text-component", "noPath": true},
                 {"id": "model", "url": "assets/model", "path": "models", "tags": ["assets"]},
                 {"id": "texture_meta", "url": "assets/texture-meta", "path": "textures", "ext": ".png.mcmeta", "tags": ["assets"]},
@@ -84,5 +90,43 @@ class MisodeGeneratorsTest {
         assertThat(generators().knownVersion("26.3")).contains("26.3");
         assertThat(generators().knownVersion("27w01a")).isEmpty();
         assertThat(generators().knownVersion(null)).isEmpty();
+    }
+
+    @Test
+    void packMcmetaAtAnyPackRoot() {
+        assertThat(generators().find("C:\\p\\datapack\\pack.mcmeta", null))
+                .map(MisodeGenerators.Generator::url).contains("pack-mcmeta");
+        assertThat(generators().find("/p/resourcepack/pack.mcmeta", null))
+                .map(MisodeGenerators.Generator::id).contains("pack_mcmeta");
+        assertThat(generators().find("/p/data/ns/pack_mcmeta/a.json", null)).isEmpty();
+    }
+
+    @Test
+    void soundsIsOneFileInTheNamespace() {
+        assertThat(generators().find("/p/resourcepack/assets/ns/sounds.json", null))
+                .map(MisodeGenerators.Generator::url).contains("assets/sounds");
+        assertThat(generators().find("/p/resourcepack/assets/ns/sounds/ambient.json", null)).isEmpty();
+        assertThat(generators().find("/p/datapack/data/ns/sounds.json", null)).isEmpty();
+        assertThat(generators().find("/p/resourcepack/assets/ns/lang/en_us.json", null))
+                .map(MisodeGenerators.Generator::id).contains("lang");
+    }
+
+    @Test
+    void dataFoldersFollowTheVersionsLayout() {
+        DataPackLayout plural = DataPackLayout.legacy(false);
+        assertThat(generators().find("/p/data/ns/loot_tables/chest.json", "1.20.4", plural))
+                .map(MisodeGenerators.Generator::id).contains("loot_table");
+        assertThat(generators().find("/p/data/ns/tags/items/logs.json", "1.20.4", plural))
+                .map(MisodeGenerators.Generator::id).contains("tag/item");
+        assertThat(generators().find("/p/data/ns/tags/functions/tick.json", "1.20.4", plural))
+                .map(MisodeGenerators.Generator::id).contains("tag/function");
+        // Folders that were never renamed stay as they are.
+        assertThat(generators().find("/p/data/ns/worldgen/biome/plains.json", "1.20.4", plural))
+                .map(MisodeGenerators.Generator::id).contains("worldgen/biome");
+        assertThat(generators().find("/p/data/ns/tags/worldgen/biome/hot.json", "1.20.4", plural))
+                .map(MisodeGenerators.Generator::id).contains("tag/worldgen/biome");
+        // The other version's folders are not this version's.
+        assertThat(generators().find("/p/data/ns/loot_table/chest.json", "1.20.4", plural)).isEmpty();
+        assertThat(generators().find("/p/data/ns/loot_tables/chest.json", "26.3", DataPackLayout.legacy(true))).isEmpty();
     }
 }

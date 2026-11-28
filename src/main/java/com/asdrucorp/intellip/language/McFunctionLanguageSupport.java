@@ -129,6 +129,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         return new PlainTextLanguageSupport(this, path);
     }
 
+    @Override
+    public DataPackLayout dataPackLayout() {
+        return builtIn.layout();
+    }
+
     /** The resources completion suggests from. */
     public DataResources resources() {
         return completionSource.resources();

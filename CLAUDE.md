@@ -312,6 +312,10 @@ Rules. These are hard constraints; check every change against them:
 - **Which generator comes from misode itself**: its `src/config.json` (fetched by `MisodeCatalog`, cached a day in
   `~/.intellip/misode/config.json`). A generator's folder is its `path`, else its `id`, below `data/<ns>/` (or `assets/<ns>/`
   for `assets` generators); `noPath` and partner (`dependency`) generators are skipped. Do not add a folder table.
+  - Data generators named after a registry (`loot_table`, `tag/item`) take their folder from the active version's
+    `DataPackLayout` (`LanguageSupport.dataPackLayout()`), so `loot_tables/` and `tags/items/` match before 1.21.
+  - Fixed-name files, special-cased like misode does: `pack.mcmeta` (any pack root) → `pack_mcmeta`; an `assets` generator
+    without a `path` edits `assets/<ns>/<id><ext>` (`sounds.json`).
 - The page is real misode in **JCEF** (`me.friwi:jcefmaven`, Chromium; JavaFX is ruled out). The engine (~150 MB) is
   downloaded on first use only, into `intellip.misode.browser-dir`, by `app/JcefBrowserRuntime` behind the
   `BrowserRuntime` port; its progress shows as a setup card in the misode area and in the status bar. `build()` must run

@@ -1,6 +1,7 @@
 package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.IntelliPProperties;
+import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.misode.JsonSync;
 import com.asdrucorp.intellip.misode.MisodeGeneratorSource;
@@ -63,6 +64,8 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
     private Document document;
     private MisodeGenerators generators = MisodeGenerators.EMPTY;
     private String version;
+    /** Where data packs of the active version keep each kind of resource. */
+    private DataPackLayout layout = DataPackLayout.DEFAULT;
     private String filePath;
     private MisodeGenerators.Generator generator;
     private MisodeView.Mode mode = MisodeView.Mode.TEXT;
@@ -152,6 +155,7 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
     public void onMinecraftDataChanged(MinecraftDataChangedEvent event) {
         ui.execute(() -> {
             version = event.version();
+            layout = event.languageSupport().dataPackLayout();
             if (view != null) {
                 refresh();
             }
@@ -272,7 +276,7 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
 
     /** Re-evaluates which generator, if any, edits the open file. */
     private void refresh() {
-        generator = generators.find(filePath, version).orElse(null);
+        generator = generators.find(filePath, version, layout).orElse(null);
         if (generator == null) {
             view.setModeSwitch(false, null);
             view.showMode(MisodeView.Mode.TEXT);

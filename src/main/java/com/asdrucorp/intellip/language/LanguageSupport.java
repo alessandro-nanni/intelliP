@@ -75,4 +75,9 @@ public interface LanguageSupport {
     default LanguageSupport forFile(String path) {
         return this;
     }
+
+    /** Where data packs of this Minecraft version keep each kind of resource. */
+    default DataPackLayout dataPackLayout() {
+        return DataPackLayout.DEFAULT;
+    }
 }
