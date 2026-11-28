@@ -63,7 +63,7 @@ public final class DataPackScanner {
             walk(pack.resolve("data"), files, directories);
         }
         List<String> assetFiles = new ArrayList<>();
-        List<Path> resourcePacks = packs(root, "assets");
+        List<Path> resourcePacks = resourcePacks(root);
         for (Path pack : resourcePacks) {
             directories.add(pack);
             walk(pack.resolve("assets"), assetFiles, directories);
@@ -72,8 +72,13 @@ public final class DataPackScanner {
     }
 
     /** The project folder if it is a data pack, otherwise its direct sub folders that are. */
-    static List<Path> dataPacks(Path root) throws IOException {
+    public static List<Path> dataPacks(Path root) throws IOException {
         return packs(root, "data");
+    }
+
+    /** The project folder if it is a resource pack, otherwise its direct sub folders that are. */
+    public static List<Path> resourcePacks(Path root) throws IOException {
+        return packs(root, "assets");
     }
 
     /** The project folder if it is a pack with a {@code content} folder, otherwise its direct sub folders that are. */

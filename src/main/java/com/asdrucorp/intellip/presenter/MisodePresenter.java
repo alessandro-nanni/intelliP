@@ -5,14 +5,20 @@ import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.misode.JsonSync;
 import com.asdrucorp.intellip.misode.MisodeGeneratorSource;
 import com.asdrucorp.intellip.misode.MisodeGenerators;
+import com.asdrucorp.intellip.misode.PackMirror;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
@@ -24,9 +30,15 @@ import java.util.function.BiConsumer;
  * the page only while it is valid JSON; misode's edits reach the editor as the smallest edit, so the caret, undo and
  * unchanged formatting survive. The browser engine starts on first use (downloading it the very first time), with
  * progress shown in the misode area and the status bar.
+ *
+ * <p>The project's packs are mirrored into a misode project ({@link PackMirror}) on every page load, before the page
+ * reports ready, so misode knows the project's own resources. Switching files mirrors what changed meanwhile; misode
+ * only sees added or removed files after a reload, so only those reload the page.
  */
 @Component
 public class MisodePresenter implements MisodeView.Listener, EditorPresenter.DocumentObserver {
+
+    private static final Logger log = LoggerFactory.getLogger(MisodePresenter.class);
 
     /** The editor document the page mirrors. */
     public interface Document {
@@ -40,6 +52,7 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
 
     private final MisodeGeneratorSource catalog;
     private final BrowserRuntime runtime;
+    private final PackMirror.Planner mirror;
     private final UiExecutor ui;
     private final Debouncer push;
     private final String baseUrl;
@@ -59,6 +72,12 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
     private boolean pageReady;
     /** The JSON value both sides show, as far as we know; null before the first sync. */
     private JsonElement synced;
+    /** The project folder mirrored into misode, or null. */
+    private Path projectFolder;
+    /** Counts page loads, so a mirror planned for an earlier page is dropped. */
+    private int pageGeneration;
+    /** The stamps misode holds for the current page's mirror root; null before the page reported them. */
+    private Map<String, String> mirrored;
     private BiConsumer<String, Boolean> statusObserver = (message, busy) -> { };
 
     // Progress throttling, touched on the engine's thread.
@@ -66,16 +85,17 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
     private int lastPercent = Integer.MIN_VALUE;
 
     @Autowired
-    public MisodePresenter(MisodeGeneratorSource catalog, BrowserRuntime runtime, UiExecutor ui,
-                           IntelliPProperties properties) {
-        this(catalog, runtime, ui, Debouncer.delayed(Duration.ofMillis(300), "misode-sync"),
+    public MisodePresenter(MisodeGeneratorSource catalog, BrowserRuntime runtime, PackMirror.Planner mirror,
+                           UiExecutor ui, IntelliPProperties properties) {
+        this(catalog, runtime, mirror, ui, Debouncer.delayed(Duration.ofMillis(300), "misode-sync"),
                 properties.misode().url(), properties.misode().enabled());
     }
 
-    MisodePresenter(MisodeGeneratorSource catalog, BrowserRuntime runtime, UiExecutor ui, Debouncer push,
-                    String baseUrl, boolean enabled) {
+    MisodePresenter(MisodeGeneratorSource catalog, BrowserRuntime runtime, PackMirror.Planner mirror, UiExecutor ui,
+                    Debouncer push, String baseUrl, boolean enabled) {
         this.catalog = catalog;
         this.runtime = runtime;
+        this.mirror = mirror;
         this.ui = ui;
         this.push = push;
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
@@ -100,6 +120,19 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
     /** Receives progress and problems for the status bar ({@code busy} shows its progress indicator). */
     public void setStatusObserver(BiConsumer<String, Boolean> observer) {
         this.statusObserver = observer;
+    }
+
+    /** The project folder whose packs misode should know; null for none. Must be called on the UI thread. */
+    public void setProject(Path folder) {
+        if (Objects.equals(folder, projectFolder)) {
+            return;
+        }
+        projectFolder = folder;
+        // The next page mirrors the new project; reload the one on screen.
+        loadedUrl = null;
+        if (view != null && generator != null && mode != MisodeView.Mode.TEXT && engine == Engine.READY) {
+            load();
+        }
     }
 
     @Override
@@ -162,13 +195,78 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
         pageReady = false;
         loadedUrl = null;
         synced = null;
+        pageGeneration++;
         view.setNotice("Not synced: misode shows another page. Switch to Text and back to return.");
+    }
+
+    @Override
+    public void onMirrorState(Map<String, String> stamps) {
+        int generation = pageGeneration;
+        Path folder = projectFolder;
+        if (folder == null) {
+            mirrored = null;
+            view.sendMirror(new PackMirror.Batch(List.of(), List.of()), null, true, false);
+            return;
+        }
+        mirror.plan(folder, stamps, generators.knownVersion(version).orElse(null))
+                .whenComplete((plan, error) -> ui.execute(() -> {
+                    if (generation != pageGeneration) {
+                        return;
+                    }
+                    if (error != null) {
+                        log.warn("Cannot mirror {} into misode", folder, error);
+                        statusObserver.accept("misode does not know the project's files: " + error.getMessage(), false);
+                        view.sendMirror(new PackMirror.Batch(List.of(), List.of()), null, true, false);
+                        return;
+                    }
+                    apply(plan, true);
+                }));
+    }
+
+    /** Mirrors what changed since the page was loaded, reloading it only for added or removed files. */
+    private void resync() {
+        int generation = pageGeneration;
+        Path folder = projectFolder;
+        Map<String, String> current = mirrored;
+        if (folder == null || current == null) {
+            return;
+        }
+        mirror.plan(folder, current, generators.knownVersion(version).orElse(null))
+                .whenComplete((plan, error) -> ui.execute(() -> {
+                    if (error != null) {
+                        log.warn("Cannot mirror {} into misode", folder, error);
+                    } else if (generation == pageGeneration && pageReady && !plan.isEmpty()) {
+                        apply(plan, false);
+                    }
+                }));
+    }
+
+    /**
+     * Sends {@code plan} to the page. During the page's start ({@code starting}) the last batch releases it; later, a
+     * plan that adds or removes files reloads the page.
+     */
+    private void apply(PackMirror.Plan plan, boolean starting) {
+        mirrored = plan.stamps();
+        boolean reload = plan.structural();
+        if (reload && !starting) {
+            pageReady = false;
+            synced = null;
+            pageGeneration++;
+            view.showProgress("Updating misode's copy of the project…", -1);
+        }
+        List<PackMirror.Batch> batches = plan.batches().isEmpty()
+                ? List.of(new PackMirror.Batch(List.of(), List.of())) : plan.batches();
+        for (int i = 0; i < batches.size(); i++) {
+            boolean last = i == batches.size() - 1;
+            view.sendMirror(batches.get(i), last ? plan.project() : null, last, last && reload);
+        }
     }
 
     @Override
     public void onPageFailed(String message) {
         pageReady = false;
         loadedUrl = null;
+        pageGeneration++;
         view.showMessage("Could not load misode: " + message + ". misode needs an internet connection.");
     }
 
@@ -244,13 +342,17 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
         if (url.equals(loadedUrl)) {
             if (pageReady) {
                 pushText();
+                resync();
             }
             return;
         }
         loadedUrl = url;
         pageReady = false;
         synced = null;
+        mirrored = null;
+        pageGeneration++;
         view.showProgress("Loading misode…", -1);
+        view.setMirrorRoot(projectFolder == null ? null : PackMirror.rootUri(projectFolder));
         view.loadPage(url);
     }
 

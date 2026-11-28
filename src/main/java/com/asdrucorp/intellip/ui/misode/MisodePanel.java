@@ -1,9 +1,12 @@
 package com.asdrucorp.intellip.ui.misode;
 
+import com.asdrucorp.intellip.misode.PackMirror;
 import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.cef.CefApp;
@@ -49,6 +52,7 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -105,11 +109,17 @@ public class MisodePanel extends JPanel implements MisodeView {
         @Override
         public void onPageFailed(String message) {
         }
+
+        @Override
+        public void onMirrorState(Map<String, String> stamps) {
+        }
     };
     private Consumer<Mode> layoutHandler = mode -> { };
     private CefClient client;
     private CefBrowser browser;
     private String theme = "dark";
+    /** Read on the browser's thread when the bridge is injected. */
+    private volatile String mirrorRoot;
 
     public MisodePanel() {
         super();
@@ -290,7 +300,8 @@ public class MisodePanel extends JPanel implements MisodeView {
             @Override
             public void onLoadEnd(CefBrowser source, CefFrame frame, int httpStatusCode) {
                 if (frame.isMain()) {
-                    source.executeJavaScript(BRIDGE.replace("%THEME%", theme), source.getURL(), 0);
+                    source.executeJavaScript(BRIDGE.replace("%THEME%", theme)
+                            .replace("'%MIRROR_ROOT%'", GSON.toJson(mirrorRoot)), source.getURL(), 0);
                 }
             }
 
@@ -337,8 +348,23 @@ public class MisodePanel extends JPanel implements MisodeView {
             case "ready" -> listener.onPageReady(text);
             case "changed" -> listener.onPageTextChanged(text);
             case "left" -> listener.onPageLeft();
+            case "mirror" -> listener.onMirrorState(stamps(text));
             default -> log.debug("Ignoring message from misode: {}", type);
         }
+    }
+
+    /** Decodes the page's {@code {path: stamp|null}} report. */
+    private static Map<String, String> stamps(String text) {
+        Map<String, String> stamps = new HashMap<>();
+        try {
+            for (Map.Entry<String, JsonElement> entry : JsonParser.parseString(text).getAsJsonObject().entrySet()) {
+                JsonElement stamp = entry.getValue();
+                stamps.put(entry.getKey(), stamp.isJsonPrimitive() ? stamp.getAsString() : null);
+            }
+        } catch (RuntimeException e) {
+            log.debug("Ignoring malformed mirror state from misode", e);
+        }
+        return stamps;
     }
 
     private static void openExternally(String target) {
@@ -357,6 +383,43 @@ public class MisodePanel extends JPanel implements MisodeView {
             browser.executeJavaScript("window.__intellip && window.__intellip.setText(" + GSON.toJson(text) + ");",
                     browser.getURL(), 0);
         }
+    }
+
+    @Override
+    public void setMirrorRoot(String rootUri) {
+        mirrorRoot = rootUri;
+    }
+
+    @Override
+    public void sendMirror(PackMirror.Batch batch, PackMirror.Project project, boolean last, boolean reload) {
+        if (browser == null) {
+            return;
+        }
+        JsonObject message = new JsonObject();
+        JsonArray writes = new JsonArray();
+        for (PackMirror.Write write : batch.writes()) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("path", write.path());
+            entry.addProperty("stamp", write.stamp());
+            entry.addProperty("text", write.text());
+            writes.add(entry);
+        }
+        JsonArray deletes = new JsonArray();
+        batch.deletes().forEach(deletes::add);
+        message.add("writes", writes);
+        message.add("deletes", deletes);
+        message.addProperty("last", last);
+        message.addProperty("reload", reload);
+        if (project != null) {
+            JsonObject meta = new JsonObject();
+            meta.addProperty("name", project.name());
+            meta.addProperty("rootUri", project.rootUri());
+            meta.addProperty("namespace", project.namespace());
+            meta.addProperty("version", project.version());
+            message.add("project", meta);
+        }
+        browser.executeJavaScript("window.__intellip && window.__intellip.mirror(" + GSON.toJson(message) + ");",
+                browser.getURL(), 0);
     }
 
     @Override

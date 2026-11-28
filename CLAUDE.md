@@ -309,6 +309,16 @@ Rules. These are hard constraints; check every change against them:
   editor JSON is sent; misode's state at page load is a baseline and never written into the file; misode's edits reach the
   editor as the smallest edit (`EditorView.replaceRange`). Navigating to another generator inside misode stops syncing.
 - misode's own output panel is hidden (the editor is the output); its header, credits and ads are left alone.
+- **Project mirror** (`misode/PackMirror`): the open folder's packs are copied one-way into a misode project, so misode's
+  checker knows the project's own resources and worldgen previews read its density functions. misode keeps project files in
+  its IndexedDB (`misode-spyglass-fs`, store `files`, `{uri, type, content}` below `file:///root/projects/intellip-<hash>/`)
+  and the project list in localStorage (`misode_projects`, `misode_open_project`). Paths keep the project layout
+  (`datapack/data/…`); misode's Spyglass finds packs by `pack.mcmeta`. Text files are copied, others are empty placeholders.
+- The mirror is incremental: each entry carries an `intellipStamp` (size:mtime), the page reports the stamps it holds, and
+  only differing files are read and sent, in batches of ~1 MB. `bridge.js` holds back `ready` until the last batch is applied.
+  misode reads that storage only on start, so added/removed files or a new project reload the page; changed contents do not.
+  The mirror runs on each page load and each file switch (the file watcher reports no content edits). The disk wins: files
+  created or edited inside misode's project are overwritten or deleted. Never bump the IndexedDB version (misode owns it).
 
 ## Testing
 

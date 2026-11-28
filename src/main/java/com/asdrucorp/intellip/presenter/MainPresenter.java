@@ -141,6 +141,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         view.setProjectName(name == null ? folder.toString() : name.toString());
         projectTreePresenter.open(folder);
         dataPackIndexer.open(folder);
+        misodePresenter.setProject(folder);
         recentFolders.opened(folder);
         view.setBackgroundStatus("Opened " + folder, false);
     }

@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.presenter;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.language.FallbackGrammar;
 import com.asdrucorp.intellip.misode.MisodeGenerators;
+import com.asdrucorp.intellip.misode.PackMirror;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,6 +38,8 @@ class MisodePresenterTest {
         String notice;
         final List<String> loaded = new ArrayList<>();
         final List<String> sent = new ArrayList<>();
+        final List<String> mirrorRoots = new ArrayList<>();
+        final List<SentMirror> mirrors = new ArrayList<>();
 
         @Override
         public void setListener(Listener listener) {
@@ -85,8 +89,55 @@ class MisodePresenterTest {
         }
 
         @Override
+        public void setMirrorRoot(String rootUri) {
+            mirrorRoots.add(rootUri);
+        }
+
+        @Override
+        public void sendMirror(PackMirror.Batch batch, PackMirror.Project project, boolean last, boolean reload) {
+            mirrors.add(new SentMirror(batch, project, last, reload));
+        }
+
+        @Override
         public void applyTheme(Theme theme) {
         }
+    }
+
+    record SentMirror(PackMirror.Batch batch, PackMirror.Project project, boolean last, boolean reload) {
+    }
+
+    record PlanCall(Path root, Map<String, String> mirrored, String version, CompletableFuture<PackMirror.Plan> result) {
+    }
+
+    /** Records each plan request; tests complete them. */
+    static final class FakePlanner implements PackMirror.Planner {
+        final List<PlanCall> calls = new ArrayList<>();
+
+        @Override
+        public CompletableFuture<PackMirror.Plan> plan(Path root, Map<String, String> mirrored, String version) {
+            PlanCall call = new PlanCall(root, mirrored, version, new CompletableFuture<>());
+            calls.add(call);
+            return call.result();
+        }
+
+        PlanCall last() {
+            return calls.getLast();
+        }
+    }
+
+    static final Path PROJECT = Path.of("project");
+    static final PackMirror.Project MISODE_PROJECT =
+            new PackMirror.Project("project", PackMirror.rootUri(PROJECT), "ns", null);
+
+    static PackMirror.Plan plan(boolean structural, String... paths) {
+        List<PackMirror.Write> writes = java.util.Arrays.stream(paths)
+                .map(path -> new PackMirror.Write(path, "1:1", "{}")).toList();
+        List<PackMirror.Batch> batches = writes.isEmpty() ? List.of() : List.of(new PackMirror.Batch(writes, List.of()));
+        Map<String, String> stamps = new java.util.HashMap<>();
+        for (String path : paths) {
+            stamps.put(path, "1:1");
+        }
+        return new PackMirror.Plan(MISODE_PROJECT, batches, structural, stamps);
     }
 
     static final class FakeDocument implements MisodePresenter.Document {
@@ -121,14 +172,15 @@ class MisodePresenterTest {
     private final FakeView view = new FakeView();
     private final FakeDocument document = new FakeDocument();
     private final FakeRuntime runtime = new FakeRuntime();
+    private final FakePlanner planner = new FakePlanner();
     private final List<String> status = new ArrayList<>();
     private MisodePresenter presenter;
 
     @BeforeEach
     void setUp() {
         MisodeGenerators generators = MisodeGenerators.fromConfig(JsonParser.parseString(CONFIG).getAsJsonObject());
-        presenter = new MisodePresenter(() -> CompletableFuture.completedFuture(generators), runtime, Runnable::run,
-                Runnable::run, "https://misode.example/", true);
+        presenter = new MisodePresenter(() -> CompletableFuture.completedFuture(generators), runtime, planner,
+                Runnable::run, Runnable::run, "https://misode.example/", true);
         presenter.setStatusObserver((message, busy) -> status.add(message));
         presenter.attach(view, document);
     }
@@ -293,6 +345,125 @@ class MisodePresenterTest {
         presenter.onMinecraftDataChanged(new MinecraftDataChangedEvent(FallbackGrammar.languageSupport(), "26.3"));
         readySplit("{}", "{}");
         assertThat(view.loaded).containsExactly("https://misode.example/loot-table/?version=26.3");
+    }
+
+    @Test
+    void withoutAProjectThePageIsReleasedAtOnce() {
+        open(LOOT, "{}");
+        presenter.onModeSelected(MisodeView.Mode.SPLIT);
+        runtime.future.complete(null);
+        assertThat(view.mirrorRoots).containsExactly((String) null);
+
+        view.listener.onMirrorState(Map.of());
+        assertThat(planner.calls).isEmpty();
+        assertThat(view.mirrors).singleElement().satisfies(sent -> {
+            assertThat(sent.last()).isTrue();
+            assertThat(sent.reload()).isFalse();
+            assertThat(sent.project()).isNull();
+        });
+    }
+
+    @Test
+    void eachPageLoadMirrorsTheProjectBeforeItIsReady() {
+        presenter.setProject(PROJECT);
+        open(LOOT, "{}");
+        presenter.onModeSelected(MisodeView.Mode.SPLIT);
+        runtime.future.complete(null);
+        assertThat(view.mirrorRoots).containsExactly(PackMirror.rootUri(PROJECT));
+
+        view.listener.onMirrorState(Map.of("old.json", "1:1"));
+        assertThat(planner.last().root()).isEqualTo(PROJECT);
+        assertThat(planner.last().mirrored()).containsEntry("old.json", "1:1");
+
+        planner.last().result().complete(plan(true, "datapack/data/ns/loot_table/chest.json"));
+        assertThat(view.mirrors).singleElement().satisfies(sent -> {
+            assertThat(sent.batch().writes()).extracting(PackMirror.Write::path)
+                    .containsExactly("datapack/data/ns/loot_table/chest.json");
+            assertThat(sent.project()).isEqualTo(MISODE_PROJECT);
+            assertThat(sent.last()).isTrue();
+            // During the page's start the page reloads itself; nothing else changes here.
+            assertThat(sent.reload()).isTrue();
+        });
+        assertThat(view.loaded).hasSize(1);
+    }
+
+    @Test
+    void anUpToDateMirrorStillReleasesThePage() {
+        presenter.setProject(PROJECT);
+        open(LOOT, "{}");
+        presenter.onModeSelected(MisodeView.Mode.SPLIT);
+        runtime.future.complete(null);
+        view.listener.onMirrorState(Map.of());
+        planner.last().result().complete(plan(false));
+        assertThat(view.mirrors).singleElement().satisfies(sent -> {
+            assertThat(sent.batch().writes()).isEmpty();
+            assertThat(sent.last()).isTrue();
+            assertThat(sent.reload()).isFalse();
+        });
+    }
+
+    /** A project mirrored and its loot table page ready. */
+    private void readyMirrored() {
+        presenter.setProject(PROJECT);
+        open(LOOT, "{}");
+        presenter.onModeSelected(MisodeView.Mode.SPLIT);
+        runtime.future.complete(null);
+        view.listener.onMirrorState(Map.of());
+        planner.last().result().complete(plan(false, "a.json"));
+        view.listener.onPageReady("{}");
+        view.mirrors.clear();
+    }
+
+    @Test
+    void switchingFilesSendsChangedContentsWithoutAReload() {
+        readyMirrored();
+        open(LOOT_2, "{\"pools\": []}");
+        assertThat(planner.last().mirrored()).containsEntry("a.json", "1:1");
+
+        planner.last().result().complete(plan(false, "a.json"));
+        assertThat(view.mirrors).singleElement().satisfies(sent -> assertThat(sent.reload()).isFalse());
+        assertThat(view.progressShown).isFalse();
+        view.listener.onPageTextChanged("{\"pools\": [{}]}");
+        assertThat(document.text).isEqualTo("{\"pools\": [{}]}");
+    }
+
+    @Test
+    void switchingFilesAfterFilesWereAddedReloadsThePage() {
+        readyMirrored();
+        open(LOOT_2, "{\"pools\": []}");
+        planner.last().result().complete(plan(true, "a.json", "new.json"));
+
+        assertThat(view.mirrors).singleElement().satisfies(sent -> assertThat(sent.reload()).isTrue());
+        assertThat(view.progressShown).isTrue();
+        // The page is reloading: what it shows now is not synced.
+        view.listener.onPageTextChanged("{\"type\": \"other\"}");
+        assertThat(document.replacements).isZero();
+
+        // After the reload the page reports its state again, then becomes ready.
+        view.listener.onMirrorState(Map.of("a.json", "1:1", "new.json", "1:1"));
+        assertThat(planner.last().mirrored()).containsKey("new.json");
+    }
+
+    @Test
+    void aPlanForAnEarlierPageIsDropped() {
+        presenter.setProject(PROJECT);
+        open(LOOT, "{}");
+        presenter.onModeSelected(MisodeView.Mode.SPLIT);
+        runtime.future.complete(null);
+        view.listener.onMirrorState(Map.of());
+        PlanCall stale = planner.last();
+
+        open(RECIPE, "{}");
+        stale.result().complete(plan(true, "a.json"));
+        assertThat(view.mirrors).isEmpty();
+    }
+
+    @Test
+    void openingAnotherProjectReloadsThePageForIt() {
+        readyMirrored();
+        presenter.setProject(Path.of("other"));
+        assertThat(view.loaded).hasSize(2);
+        assertThat(view.mirrorRoots).last().isEqualTo(PackMirror.rootUri(Path.of("other")));
     }
 
     @Test

@@ -2,7 +2,13 @@
 // misode keeps the open JSON in its output panel (an Ace editor, or a plain textarea with highlighting off). Pasting
 // into that panel and leaving it is misode's own import, so the IDE sends text the same way, and polls the panel to
 // see misode's edits. Messages go to Java through JCEF's window.cefQuery.
-(function (theme) {
+//
+// Before the page reports ready, the project's packs are mirrored into a misode project: misode keeps a project's files
+// in its IndexedDB (database misode-spyglass-fs, store files, one {uri, type, content} entry per file below the
+// project's root URI) and its project list in localStorage. Each entry the IDE writes carries an intellipStamp, so only
+// files that changed on disk are sent again. misode reads that storage when it starts, so new files, removed files and a
+// new project need a reload.
+(function (theme, mirrorRoot) {
     // misode reads its theme on start, so matching the IDE's theme reloads the page once.
     try {
         if (localStorage.getItem('theme') !== theme) {
@@ -52,6 +58,149 @@
     var initialPath = location.pathname;
     var last = null;
     var readyPath = null;
+    // The page reports ready only once the mirror is applied (at once without a project).
+    var mirrorDone = !mirrorRoot;
+
+    var DB_NAME = 'misode-spyglass-fs';
+    var STORE = 'files';
+    var PROJECTS = 'misode_projects';
+    var OPEN_PROJECT = 'misode_open_project';
+    var DRAFTS = {name: 'Drafts', namespace: 'draft', storage: {type: 'indexeddb', rootUri: 'file:///root/drafts/'}};
+
+    function openDb() {
+        return new Promise(function (resolve, reject) {
+            // Same schema as misode's own, in case the IDE gets there first.
+            var request = indexedDB.open(DB_NAME, 1);
+            request.onupgradeneeded = function () {
+                request.result.createObjectStore(STORE, {keyPath: 'uri'});
+            };
+            request.onsuccess = function () {
+                resolve(request.result);
+            };
+            request.onerror = function () {
+                reject(request.error);
+            };
+        });
+    }
+
+    // Reports {path: stamp} of the files below the mirror root; null for files misode wrote itself.
+    function reportMirror() {
+        openDb().then(function (db) {
+            var stamps = {};
+            var store = db.transaction(STORE, 'readonly').objectStore(STORE);
+            var request = store.openCursor(IDBKeyRange.bound(mirrorRoot, mirrorRoot + '\uffff'));
+            request.onsuccess = function () {
+                var cursor = request.result;
+                if (!cursor) {
+                    send('mirror', JSON.stringify(stamps));
+                    return;
+                }
+                var entry = cursor.value;
+                if (entry.type === 'file') {
+                    stamps[entry.uri.substring(mirrorRoot.length)] = entry.intellipStamp || null;
+                }
+                cursor.continue();
+            };
+            request.onerror = function () {
+                send('mirror', '{}');
+            };
+        }, function () {
+            mirrorDone = true;
+        });
+    }
+
+    // Registers and opens the project in misode's list; true when the list changed (misode reads it on start).
+    function registerProject(project) {
+        var projects = null;
+        try {
+            projects = JSON.parse(localStorage.getItem(PROJECTS));
+        } catch (e) {
+            projects = null;
+        }
+        if (!Array.isArray(projects)) {
+            projects = [DRAFTS];
+        }
+        var mine = projects.filter(function (p) {
+            return p.storage && p.storage.rootUri === project.rootUri;
+        })[0];
+        function taken(name) {
+            return projects.some(function (p) {
+                return p !== mine && p.name.trim().toLowerCase() === name.trim().toLowerCase();
+            });
+        }
+        var name = project.name;
+        for (var i = 2; taken(name); i++) {
+            name = project.name + ' (intelliP' + (i > 2 ? ' ' + (i - 1) : '') + ')';
+        }
+        var entry = {name: name, storage: {type: 'indexeddb', rootUri: project.rootUri}};
+        if (project.namespace) {
+            entry.namespace = project.namespace;
+        }
+        // misode updates the version when the user switches it; only new projects get the IDE's.
+        var version = mine && mine.version ? mine.version : project.version;
+        if (version) {
+            entry.version = version;
+        }
+        var changed = !mine || mine.name !== entry.name || (mine.namespace || null) !== (entry.namespace || null);
+        if (changed) {
+            projects = mine
+                ? projects.map(function (p) { return p === mine ? entry : p; })
+                : projects.concat([entry]);
+            localStorage.setItem(PROJECTS, JSON.stringify(projects));
+        }
+        if (localStorage.getItem(OPEN_PROJECT) !== name) {
+            localStorage.setItem(OPEN_PROJECT, name);
+            changed = true;
+        }
+        return changed;
+    }
+
+    var applying = Promise.resolve();
+
+    function applyMirror(message) {
+        return openDb().then(function (db) {
+            return new Promise(function (resolve, reject) {
+                var transaction = db.transaction(STORE, 'readwrite');
+                var store = transaction.objectStore(STORE);
+                var encoder = new TextEncoder();
+                if (mirrorRoot && (message.writes.length || message.deletes.length)) {
+                    store.put({uri: mirrorRoot, type: 'directory'});
+                }
+                message.writes.forEach(function (write) {
+                    store.put({
+                        uri: mirrorRoot + write.path,
+                        type: 'file',
+                        content: encoder.encode(write.text),
+                        intellipStamp: write.stamp
+                    });
+                });
+                message.deletes.forEach(function (path) {
+                    store.delete(mirrorRoot + path);
+                });
+                transaction.oncomplete = function () {
+                    resolve();
+                };
+                transaction.onerror = function () {
+                    reject(transaction.error);
+                };
+            });
+        }).then(function () {
+            if (!message.last) {
+                return;
+            }
+            var changed = false;
+            try {
+                changed = message.project ? registerProject(message.project) : false;
+            } catch (e) {
+                changed = false;
+            }
+            if (message.reload || changed) {
+                location.reload();
+                return;
+            }
+            mirrorDone = true;
+        });
+    }
 
     window.__intellip = {
         setText: function (text) {
@@ -68,6 +217,16 @@
                 last = text;
                 area.dispatchEvent(new FocusEvent('blur'));
             }
+        },
+        mirror: function (message) {
+            // Batches apply in order; a failed batch must not block the page.
+            applying = applying.then(function () {
+                return applyMirror(message);
+            }).catch(function () {
+                if (message.last) {
+                    mirrorDone = true;
+                }
+            });
         },
         setTheme: function (next) {
             if (localStorage.getItem('theme') !== next) {
@@ -89,6 +248,9 @@
         if (value === null || value === '') {
             return;
         }
+        if (readyPath === null && !mirrorDone) {
+            return;
+        }
         if (readyPath === null) {
             if (last === null && location.pathname === initialPath) {
                 readyPath = location.pathname;
@@ -103,4 +265,12 @@
         }
     }, 150);
 
-})('%THEME%');
+    if (mirrorRoot) {
+        reportMirror();
+        // Never keep the page waiting for an answer that does not come.
+        setTimeout(function () {
+            mirrorDone = true;
+        }, 60000);
+    }
+
+})('%THEME%', '%MIRROR_ROOT%');
