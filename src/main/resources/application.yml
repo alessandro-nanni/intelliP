@@ -42,3 +42,12 @@ intellip:
     reveal-on-session: true
     # A log not written for this long counts as a game that is no longer running
     idle-after: 30m
+  misode:
+    # Offer a Text / Split / misode switch for JSON files misode (misode.github.io) has a generator for.
+    # Edits on either side reach the other as you make them.
+    enabled: true
+    url: https://misode.github.io
+    # misode's generator list: which generator edits which data pack or resource pack folder
+    config-url: https://raw.githubusercontent.com/misode/misode.github.io/master/src/config.json
+    # Where the embedded browser engine is installed (about 150 MB, downloaded on first use). Blank = ~/.intellip/jcef
+    browser-dir: ""

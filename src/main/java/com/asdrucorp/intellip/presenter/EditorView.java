@@ -24,6 +24,12 @@ public interface EditorView {
 
     void setText(String text);
 
+    /**
+     * Replaces {@code [start, end)} of the text with {@code replacement} as one undoable edit, keeping the caret where
+     * it can stay. Reported through {@link Listener#onTextChanged} like typing.
+     */
+    void replaceRange(int start, int end, String replacement);
+
     /** Language port used synchronously for highlighting and completion. */
     void setLanguageSupport(LanguageSupport languageSupport);
 

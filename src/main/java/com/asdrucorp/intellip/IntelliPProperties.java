@@ -11,7 +11,8 @@ import java.util.List;
 /** All {@code intellip.*} configuration. Defaults live here; overrides go in {@code application.yml} or the command line. */
 @ConfigurationProperties("intellip")
 public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValue Ui ui, @DefaultValue Projects projects,
-                                 @DefaultValue Explorer explorer, @DefaultValue Console console) {
+                                 @DefaultValue Explorer explorer, @DefaultValue Console console,
+                                 @DefaultValue Misode misode) {
 
     /**
      * @param version         {@code latest-release}, {@code latest-snapshot} or an explicit id such as {@code 1.21.10}
@@ -89,6 +90,28 @@ public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValu
 
         public Path resolvedLogFile(Path gameDirectory) {
             return logFile.isBlank() ? gameDirectory.resolve("logs").resolve("latest.log") : Path.of(logFile);
+        }
+    }
+
+    /**
+     * misode (misode.github.io), the community generator site, shown next to the editor for JSON files it has a
+     * generator for.
+     *
+     * @param enabled    offer the Text / Split / misode switch at all
+     * @param url        misode's address
+     * @param configUrl  misode's generator list ({@code src/config.json} of its repository)
+     * @param browserDir where the embedded browser engine is installed (downloaded on first use) and keeps its
+     *                   profile; blank means {@code ~/.intellip/jcef}
+     */
+    public record Misode(@DefaultValue("true") boolean enabled,
+                         @DefaultValue("https://misode.github.io") String url,
+                         @DefaultValue("https://raw.githubusercontent.com/misode/misode.github.io/master/src/config.json") String configUrl,
+                         @DefaultValue("") String browserDir) {
+
+        public Path resolvedBrowserDir() {
+            return browserDir.isBlank()
+                    ? Path.of(System.getProperty("user.home"), ".intellip", "jcef")
+                    : Path.of(browserDir);
         }
     }
 }

@@ -3,12 +3,14 @@ package com.asdrucorp.intellip.ui;
 import com.asdrucorp.intellip.presenter.ConsoleView;
 import com.asdrucorp.intellip.presenter.EditorView;
 import com.asdrucorp.intellip.presenter.MainView;
+import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.ui.console.ConsolePanel;
 import com.asdrucorp.intellip.ui.editor.EditorPanel;
 import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
+import com.asdrucorp.intellip.ui.misode.MisodePanel;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.FlatLaf;
 import org.springframework.context.annotation.Lazy;
@@ -61,6 +63,11 @@ public class MainFrame extends JFrame implements MainView {
     private final JSplitPane split;
     private final ConsolePanel console;
     private final JSplitPane consoleSplit;
+    private final MisodePanel misode;
+    /** The editor and misode side by side; one of them is hidden in the Text and misode modes. */
+    private final JSplitPane editorSplit;
+    private MisodeView.Mode editorMode = MisodeView.Mode.TEXT;
+    private double misodeShare = 0.5;
     private final JCheckBoxMenuItem projectItem = new JCheckBoxMenuItem("Project", true);
     private final JCheckBoxMenuItem consoleItem = new JCheckBoxMenuItem("Minecraft Log", false);
     private final JToggleButton consoleButton = new JToggleButton("Minecraft Log");
@@ -90,11 +97,12 @@ public class MainFrame extends JFrame implements MainView {
                 .toList();
     }
 
-    public MainFrame(EditorPanel editor, ProjectTreePanel projectTree, ConsolePanel console) {
+    public MainFrame(EditorPanel editor, ProjectTreePanel projectTree, ConsolePanel console, MisodePanel misode) {
         super("intelliP");
         this.editor = editor;
         this.projectTree = projectTree;
         this.console = console;
+        this.misode = misode;
         setIconImages(appIcons());
         console.setVisibilityHandlers(() -> setConsoleVisible(true), () -> setConsoleVisible(false));
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
@@ -110,7 +118,15 @@ public class MainFrame extends JFrame implements MainView {
         setJMenuBar(createMenuBar());
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, FlatClientProperties.TABBED_PANE_TAB_TYPE_UNDERLINED);
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SHOW_CONTENT_SEPARATOR, true);
-        tabs.addTab("", editor);
+        editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editor, misode);
+        editorSplit.setBorder(BorderFactory.createEmptyBorder());
+        editorSplit.setContinuousLayout(true);
+        editorSplit.setResizeWeight(0.5);
+        misode.setVisible(false);
+        misode.setMinimumSize(new Dimension(200, 0));
+        misode.setLayoutHandler(this::showEditorMode);
+        tabs.addTab("", editorSplit);
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, misode.modeSwitch());
 
         split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, projectTree, tabs);
         split.setBorder(BorderFactory.createEmptyBorder());
@@ -259,6 +275,11 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
+    public MisodeView misode() {
+        return misode;
+    }
+
+    @Override
     public Optional<Path> chooseFolder(String title, Path start) {
         JFileChooser chooser = new JFileChooser(start != null && Files.isDirectory(start) ? start.toFile() : null);
         chooser.setDialogTitle(title);
@@ -273,6 +294,27 @@ public class MainFrame extends JFrame implements MainView {
     @Override
     public void focusEditor() {
         editor.requestFocusInWindow();
+    }
+
+    /** Lays out the editor area for a misode mode, remembering how wide misode was. Presentation only. */
+    private void showEditorMode(MisodeView.Mode mode) {
+        if (mode == editorMode) {
+            return;
+        }
+        if (editorMode == MisodeView.Mode.SPLIT && editorSplit.getWidth() > 0) {
+            misodeShare = 1 - (double) editorSplit.getDividerLocation() / editorSplit.getWidth();
+        }
+        editorMode = mode;
+        editor.setVisible(mode != MisodeView.Mode.MISODE);
+        misode.setVisible(mode != MisodeView.Mode.TEXT);
+        if (mode == MisodeView.Mode.SPLIT) {
+            editorSplit.setDividerLocation(1 - misodeShare);
+        }
+        editorSplit.revalidate();
+        editorSplit.repaint();
+        if (mode != MisodeView.Mode.MISODE) {
+            editor.requestFocusInWindow();
+        }
     }
 
     /** Shows or hides the project tree, remembering its width. Presentation only. */
@@ -361,6 +403,7 @@ public class MainFrame extends JFrame implements MainView {
         theme = newTheme;
         editor.applyTheme(newTheme);
         console.applyTheme(newTheme);
+        misode.applyTheme(newTheme);
         (switch (newTheme) {
             case INTELLIJ -> intellijItem;
             case INTELLIJ_DARK -> intellijDarkItem;

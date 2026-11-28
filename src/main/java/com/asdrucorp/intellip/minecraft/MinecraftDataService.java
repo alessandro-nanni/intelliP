@@ -104,7 +104,7 @@ public class MinecraftDataService implements LanguageSupportProvider {
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
                     schema, "Minecraft " + version);
             current = generated;
-            events.publishEvent(new MinecraftDataChangedEvent(generated));
+            events.publishEvent(new MinecraftDataChangedEvent(generated, version));
             status("Loaded command grammar for Minecraft " + version, false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

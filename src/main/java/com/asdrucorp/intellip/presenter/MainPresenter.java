@@ -26,6 +26,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final NewProjectPresenter newProjectPresenter;
     private final ProjectTreePresenter projectTreePresenter;
     private final ConsolePresenter consolePresenter;
+    private final MisodePresenter misodePresenter;
     private final DataPackIndexer dataPackIndexer;
     private final RecentFolders recentFolders;
     private final LanguageSupportProvider languages;
@@ -39,13 +40,14 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
 
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
                          ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
-                         DataPackIndexer dataPackIndexer,
+                         MisodePresenter misodePresenter, DataPackIndexer dataPackIndexer,
                          RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
                          AppLifecycle lifecycle, IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
         this.newProjectPresenter = newProjectPresenter;
         this.projectTreePresenter = projectTreePresenter;
         this.consolePresenter = consolePresenter;
+        this.misodePresenter = misodePresenter;
         this.dataPackIndexer = dataPackIndexer;
         this.recentFolders = recentFolders;
         this.languages = languages;
@@ -67,6 +69,19 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         editorPresenter.setCaretObserver(view::setCaretPosition);
         editorPresenter.setProblemObserver(view::setProblemCount);
         editorPresenter.setLinkObserver(this::openLink);
+        misodePresenter.setStatusObserver(view::setBackgroundStatus);
+        misodePresenter.attach(view.misode(), new MisodePresenter.Document() {
+            @Override
+            public String text() {
+                return editorPresenter.text();
+            }
+
+            @Override
+            public void replaceText(String text) {
+                editorPresenter.replaceText(text);
+            }
+        });
+        editorPresenter.setDocumentObserver(misodePresenter);
         editorPresenter.attach(view.editor());
         dataPackIndexer.setListener(files -> {
             editorPresenter.setDataPackFiles(files);

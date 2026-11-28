@@ -162,6 +162,17 @@ public class EditorPanel extends JPanel implements EditorView {
     }
 
     @Override
+    public void replaceRange(int start, int end, String replacement) {
+        int length = area.getDocument().getLength();
+        area.beginAtomicEdit();
+        try {
+            area.replaceRange(replacement, Math.clamp(start, 0, length), Math.clamp(end, 0, length));
+        } finally {
+            area.endAtomicEdit();
+        }
+    }
+
+    @Override
     public void setLanguageSupport(LanguageSupport languageSupport) {
         this.languageSupport = languageSupport;
         tokenMaker.setLanguageSupport(languageSupport);

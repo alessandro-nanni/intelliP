@@ -27,6 +27,9 @@ public interface MainView {
     /** The Minecraft log tool window. */
     ConsoleView console();
 
+    /** misode, next to or instead of the editor. */
+    MisodeView misode();
+
     /** Asks for a folder to open; blocks until chosen or cancelled. */
     Optional<Path> chooseFolder(String title, Path start);
 

@@ -5,6 +5,7 @@ import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
+import com.asdrucorp.intellip.misode.JsonSync;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -31,6 +32,14 @@ import java.util.function.IntConsumer;
  */
 @Component
 public class EditorPresenter implements EditorView.Listener {
+
+    /** Follows the document: which file is open and every change of its text. Called on the UI thread. */
+    public interface DocumentObserver {
+        /** A file (null for the sample) was opened, or the open file was renamed or moved. */
+        void documentOpened(Path file, String text);
+
+        void textChanged(String text);
+    }
 
     /** Receives caret positions (1-based line and column). */
     @FunctionalInterface
@@ -62,6 +71,15 @@ public class EditorPresenter implements EditorView.Listener {
     private CaretObserver caretObserver = (line, column) -> { };
     private IntConsumer problemObserver = count -> { };
     private Consumer<DocumentLink> linkObserver = link -> { };
+    private DocumentObserver documentObserver = new DocumentObserver() {
+        @Override
+        public void documentOpened(Path file, String text) {
+        }
+
+        @Override
+        public void textChanged(String text) {
+        }
+    };
 
     @Autowired
     public EditorPresenter(LanguageSupportProvider languages, UiExecutor ui) {
@@ -82,7 +100,10 @@ public class EditorPresenter implements EditorView.Listener {
         this.languageSupport = projectSupport.forFile(filePath());
         view.setListener(this);
         view.setLanguageSupport(languageSupport);
-        view.setText(loadSample());
+        String sample = loadSample();
+        this.text = sample;
+        view.setText(sample);
+        documentObserver.documentOpened(null, sample);
     }
 
     /**
@@ -101,6 +122,21 @@ public class EditorPresenter implements EditorView.Listener {
         updateLanguage();
         view.setText(content);
         scheduleAnalysis();
+        documentObserver.documentOpened(path, content);
+    }
+
+    /** The editor's text now. */
+    public String text() {
+        return text;
+    }
+
+    /**
+     * Replaces the editor's text with {@code newText} from another source (misode), as the smallest edit so the caret,
+     * undo history and untouched lines stay. Must be called on the UI thread.
+     */
+    public void replaceText(String newText) {
+        String normalized = newText.replace("\r\n", "\n");
+        JsonSync.edit(text, normalized).ifPresent(edit -> view.replaceRange(edit.start(), edit.end(), edit.replacement()));
     }
 
     /** The language support the view uses now. */
@@ -168,6 +204,7 @@ public class EditorPresenter implements EditorView.Listener {
         // A rename can change the language (tick.txt -> tick.mcfunction) or the kind (moved into loot_table/).
         updateLanguage();
         scheduleAnalysis();
+        documentObserver.documentOpened(file, text);
         return true;
     }
 
@@ -197,10 +234,16 @@ public class EditorPresenter implements EditorView.Listener {
         this.linkObserver = observer;
     }
 
+    /** Follows the open file and its text, e.g. to mirror it in misode. */
+    public void setDocumentObserver(DocumentObserver observer) {
+        this.documentObserver = observer;
+    }
+
     @Override
     public void onTextChanged(String newText) {
         this.text = newText;
         scheduleAnalysis();
+        documentObserver.textChanged(newText);
     }
 
     @Override

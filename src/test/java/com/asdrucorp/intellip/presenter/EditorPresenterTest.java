@@ -36,6 +36,12 @@ class EditorPresenterTest {
         }
 
         @Override
+        public void replaceRange(int start, int end, String replacement) {
+            text = text.substring(0, start) + replacement + text.substring(end);
+            listener.onTextChanged(text);
+        }
+
+        @Override
         public void setLanguageSupport(LanguageSupport languageSupport) {
             this.languageSupport = languageSupport;
         }

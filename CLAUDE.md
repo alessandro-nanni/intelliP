@@ -96,6 +96,8 @@ com.asdrucorp.intellip
 ├── project/                  MODEL: ProjectGenerator, PackMcmeta, PackFormats, MinecraftWorlds, PackLinker,
 │                             GitInitializer, ProjectService, ProjectFiles, DirectoryWatcher
 │                             (plain Java, wired in app/ProjectConfiguration)
+├── misode/                   MODEL: MisodeGenerators (misode's config.json → generator per file), MisodeCatalog, JsonSync
+│                             (plain Java, wired in app/MisodeConfiguration)
 ├── gamelog/                  MODEL: LogTailer (PollingLogTailer), GameLogParser, LogEntry, GameSession, LogReference
 │                             (plain Java, wired in app/GameLogConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
@@ -107,7 +109,8 @@ com.asdrucorp.intellip
     ├── editor/               EditorPanel + RSyntaxTextArea adapters (TokenMaker, CompletionProvider,
     │                         DiagnosticsParser, CompletionCellRenderer, EditorTheme)
     ├── explorer/             ProjectTreePanel (the sidebar), InlineNameEditor, ExplorerIcons
-    └── console/              ConsolePanel (the Minecraft log tool window), ConsoleIcons
+    ├── console/              ConsolePanel (the Minecraft log tool window), ConsoleIcons
+    └── misode/               MisodePanel (embedded Chromium showing misode) + /misode/bridge.js
 ```
 
 Presenters depend on `LanguageSupportProvider` (implemented by `MinecraftDataService`), not on the service
@@ -288,6 +291,24 @@ Rules. These are hard constraints; check every change against them:
   strict registry positions, and in data pack files only at positions vanilla uses. `DataPackScanner` lists resource packs
   (`pack.mcmeta` + `assets/`) next to data packs; `EditorPresenter.setResourcePackFiles` → `LanguageSupport.withResourcePackFiles`.
 - `LanguageSupport.indentsBlocks()` (JSON): Enter after `{`/`[` indents, Enter after `{` closes it; JSON tabs are 2 spaces.
+
+## misode (generator site) next to the editor
+
+- For JSON files misode (misode.github.io) has a generator for, the editor tab header shows **Text | Split | misode**, like
+  IntelliJ's Markdown editor. `MisodePresenter` drives the passive `MisodePanel`; `MainFrame` lays out the editor split.
+- **Which generator comes from misode itself**: its `src/config.json` (fetched by `MisodeCatalog`, cached a day in
+  `~/.intellip/misode/config.json`). A generator's folder is its `path`, else its `id`, below `data/<ns>/` (or `assets/<ns>/`
+  for `assets` generators); `noPath` and partner (`dependency`) generators are skipped. Do not add a folder table.
+- The page is real misode in **JCEF** (`me.friwi:jcefmaven`, Chromium; JavaFX is ruled out). The engine (~150 MB) is
+  downloaded on first use only, into `intellip.misode.browser-dir`, by `app/JcefBrowserRuntime` behind the
+  `BrowserRuntime` port; its progress shows as a setup card in the misode area and in the status bar. `build()` must run
+  off the EDT (JCEF initializes with `invokeAndWait`). Needs `--add-exports=java.desktop/sun.awt=ALL-UNNAMED`.
+- Sync: `bridge.js` polls misode's output panel (Ace `#editor` or `textarea.source`) and sends text through
+  `window.cefQuery`; text goes in the way a paste does (set the value, fire `blur`, misode imports it). Both sides format
+  differently, so `JsonSync.parse` compares by meaning and a text equal to the last synced value is an echo. Only valid
+  editor JSON is sent; misode's state at page load is a baseline and never written into the file; misode's edits reach the
+  editor as the smallest edit (`EditorView.replaceRange`). Navigating to another generator inside misode stops syncing.
+- misode's own output panel is hidden (the editor is the output); its header, credits and ads are left alone.
 
 ## Testing
 
