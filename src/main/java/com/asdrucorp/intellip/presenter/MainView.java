@@ -1,6 +1,9 @@
 package com.asdrucorp.intellip.presenter;
 
-/** The main IDE window: chrome around the editor (menus, tab, status bar). */
+import java.nio.file.Path;
+import java.util.Optional;
+
+/** The main IDE window: chrome around the editor (menus, project tree, tab, status bar). */
 public interface MainView {
 
     interface Listener {
@@ -10,12 +13,21 @@ public interface MainView {
 
         void onNewProjectRequested();
 
+        void onOpenFolderRequested();
+
         void onSaveRequested();
     }
 
     void setListener(Listener listener);
 
     EditorView editor();
+
+    ProjectTreeView projectTree();
+
+    /** Asks for a folder to open; blocks until chosen or cancelled. */
+    Optional<Path> chooseFolder(String title, Path start);
+
+    void focusEditor();
 
     void setDocumentName(String name);
 

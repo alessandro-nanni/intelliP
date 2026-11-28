@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -61,7 +62,8 @@ class MinecraftVersionCatalogTest {
         IntelliPProperties properties = new IntelliPProperties(
                 new IntelliPProperties.Minecraft("latest-release", false, cache.toString(), "", Duration.ofMinutes(1)),
                 new IntelliPProperties.Ui("darcula"),
-                new IntelliPProperties.Projects("", ""));
+                new IntelliPProperties.Projects("", ""),
+                new IntelliPProperties.Explorer(List.of()));
         return new MinecraftVersionCatalog(new VersionManifestClient(), properties);
     }
 

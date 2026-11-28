@@ -33,6 +33,8 @@ public class EditorPresenter implements EditorView.Listener {
     }
 
     private static final String SAMPLE = "/samples/example.mcfunction";
+    /** Larger files are not opened: the editor re-analyzes the whole text on every edit. */
+    private static final long MAX_FILE_BYTES = 4L * 1024 * 1024;
 
     private final LanguageSupportProvider languages;
     private final UiExecutor ui;
@@ -42,6 +44,8 @@ public class EditorPresenter implements EditorView.Listener {
     private volatile LanguageSupport languageSupport;
     private volatile String text = "";
     private volatile Path file;
+    /** The text as it is on disk; the editor is modified while {@link #text} differs from it. */
+    private volatile String savedText = "";
     private CaretObserver caretObserver = (line, column) -> { };
     private IntConsumer problemObserver = count -> { };
 
@@ -65,13 +69,25 @@ public class EditorPresenter implements EditorView.Listener {
         view.setText(loadSample());
     }
 
-    /** Shows {@code path} in the editor; later saves write back to it. Must be called on the UI thread. */
+    /**
+     * Shows {@code path} in the editor; later saves write back to it. Like JetBrains IDEs, the file that was open
+     * is saved first if it was modified. Must be called on the UI thread.
+     *
+     * @throws IOException if the file cannot be read or is not text; the open file stays open and unsaved
+     */
     public void openFile(Path path) throws IOException {
-        String content = Files.readString(path, StandardCharsets.UTF_8).replace("\r\n", "\n");
+        String content = readText(path);
+        saveIfModified();
         this.file = path;
         this.text = content;
+        this.savedText = content;
         view.setText(content);
         scheduleAnalysis();
+    }
+
+    /** The file being edited, or empty for the sample. */
+    public Optional<Path> currentFile() {
+        return Optional.ofNullable(file);
     }
 
     /** Writes the editor text to the open file. Returns the file, or empty if the text has no file (the sample). */
@@ -80,8 +96,43 @@ public class EditorPresenter implements EditorView.Listener {
         if (target == null) {
             return Optional.empty();
         }
-        Files.writeString(target, text, StandardCharsets.UTF_8);
+        String content = text;
+        Files.writeString(target, content, StandardCharsets.UTF_8);
+        savedText = content;
         return Optional.of(target);
+    }
+
+    /** Saves the open file if its text differs from what was last read or saved. */
+    public void saveIfModified() throws IOException {
+        if (file != null && !text.equals(savedText)) {
+            save();
+        }
+    }
+
+    /**
+     * Follows a rename or move of the open file, or of a folder above it. Returns whether the open file was
+     * affected.
+     */
+    public boolean fileMoved(Path from, Path to) {
+        Path current = file;
+        if (current == null || !current.startsWith(from)) {
+            return false;
+        }
+        file = to.resolve(from.relativize(current).toString());
+        return true;
+    }
+
+    /**
+     * The open file, or a folder above it, was deleted. The text stays in the editor, but switching to another
+     * file no longer writes it back (an explicit save still does). Returns whether the open file was affected.
+     */
+    public boolean fileDeleted(Path path) {
+        Path current = file;
+        if (current == null || !current.startsWith(path)) {
+            return false;
+        }
+        savedText = text;
+        return true;
     }
 
     public void setCaretObserver(CaretObserver observer) {
@@ -126,6 +177,19 @@ public class EditorPresenter implements EditorView.Listener {
                 problemObserver.accept(diagnostics.size());
             });
         });
+    }
+
+    private static String readText(Path path) throws IOException {
+        if (Files.size(path) > MAX_FILE_BYTES) {
+            throw new IOException("the file is larger than " + MAX_FILE_BYTES / (1024 * 1024) + " MB");
+        }
+        byte[] bytes = Files.readAllBytes(path);
+        for (int i = 0; i < Math.min(bytes.length, 8000); i++) {
+            if (bytes[i] == 0) {
+                throw new IOException("it is a binary file");
+            }
+        }
+        return new String(bytes, StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     private static String loadSample() {

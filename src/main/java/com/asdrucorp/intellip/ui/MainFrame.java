@@ -3,8 +3,10 @@ package com.asdrucorp.intellip.ui;
 import com.asdrucorp.intellip.presenter.EditorView;
 import com.asdrucorp.intellip.presenter.MainView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
+import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.ui.editor.EditorPanel;
+import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.FlatLaf;
 import org.springframework.context.annotation.Lazy;
@@ -14,6 +16,8 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
@@ -23,6 +27,7 @@ import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JSeparator;
+import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
@@ -34,6 +39,9 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Optional;
 
 /** The main IDE window. Passive: menu actions go to the presenter, the presenter sets every label. */
 @Component
@@ -41,6 +49,10 @@ import java.awt.event.WindowEvent;
 public class MainFrame extends JFrame implements MainView {
 
     private final EditorPanel editor;
+    private final ProjectTreePanel projectTree;
+    private final JSplitPane split;
+    private final JCheckBoxMenuItem projectItem = new JCheckBoxMenuItem("Project", true);
+    private int sidebarWidth = 260;
     private final JTabbedPane tabs = new JTabbedPane();
     private final JLabel backgroundStatus = new JLabel();
     private final JProgressBar progress = new JProgressBar();
@@ -55,9 +67,10 @@ public class MainFrame extends JFrame implements MainView {
     private String projectName;
     private String documentName = "";
 
-    public MainFrame(EditorPanel editor) {
+    public MainFrame(EditorPanel editor, ProjectTreePanel projectTree) {
         super("intelliP");
         this.editor = editor;
+        this.projectTree = projectTree;
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
@@ -73,8 +86,14 @@ public class MainFrame extends JFrame implements MainView {
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SHOW_CONTENT_SEPARATOR, true);
         tabs.addTab("", editor);
 
+        split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, projectTree, tabs);
+        split.setBorder(BorderFactory.createEmptyBorder());
+        split.setContinuousLayout(true);
+        split.setResizeWeight(0);
+        split.setDividerLocation(sidebarWidth);
+
         JPanel content = new JPanel(new BorderLayout());
-        content.add(tabs, BorderLayout.CENTER);
+        content.add(split, BorderLayout.CENTER);
         content.add(createStatusBar(), BorderLayout.SOUTH);
         setContentPane(content);
         setMinimumSize(new Dimension(640, 400));
@@ -91,6 +110,10 @@ public class MainFrame extends JFrame implements MainView {
         newProject.setMnemonic('P');
         newProject.addActionListener(_ -> listener.onNewProjectRequested());
         file.add(newProject);
+        JMenuItem openFolder = new JMenuItem("Open Folder…");
+        openFolder.setMnemonic('O');
+        openFolder.addActionListener(_ -> listener.onOpenFolderRequested());
+        file.add(openFolder);
         JMenuItem save = new JMenuItem("Save");
         save.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK));
         save.addActionListener(_ -> listener.onSaveRequested());
@@ -111,6 +134,10 @@ public class MainFrame extends JFrame implements MainView {
         intellijItem.addActionListener(_ -> listener.onThemeSelected(Theme.INTELLIJ));
         themeMenu.add(darculaItem);
         themeMenu.add(intellijItem);
+        projectItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_1, InputEvent.ALT_DOWN_MASK));
+        projectItem.addActionListener(_ -> setSidebarVisible(projectItem.isSelected()));
+        view.add(projectItem);
+        view.addSeparator();
         view.add(themeMenu);
 
         JMenu code = new JMenu("Code");
@@ -175,6 +202,43 @@ public class MainFrame extends JFrame implements MainView {
     @Override
     public EditorView editor() {
         return editor;
+    }
+
+    @Override
+    public ProjectTreeView projectTree() {
+        return projectTree;
+    }
+
+    @Override
+    public Optional<Path> chooseFolder(String title, Path start) {
+        JFileChooser chooser = new JFileChooser(start != null && Files.isDirectory(start) ? start.toFile() : null);
+        chooser.setDialogTitle(title);
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        chooser.setAcceptAllFileFilterUsed(false);
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION || chooser.getSelectedFile() == null) {
+            return Optional.empty();
+        }
+        return Optional.of(chooser.getSelectedFile().toPath());
+    }
+
+    @Override
+    public void focusEditor() {
+        editor.requestFocusInWindow();
+    }
+
+    /** Shows or hides the project tree, remembering its width. Presentation only. */
+    private void setSidebarVisible(boolean visible) {
+        if (visible == projectTree.isVisible()) {
+            return;
+        }
+        if (!visible) {
+            sidebarWidth = split.getDividerLocation();
+        }
+        projectTree.setVisible(visible);
+        projectItem.setSelected(visible);
+        if (visible) {
+            split.setDividerLocation(sidebarWidth);
+        }
     }
 
     @Override

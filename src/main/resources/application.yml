@@ -22,3 +22,6 @@ intellip:
     # Minecraft game directory whose worlds are offered as test worlds. Blank = the launcher default
     # (%APPDATA%\.minecraft, ~/Library/Application Support/minecraft or ~/.minecraft)
     minecraft-dir: ""
+  explorer:
+    # File and folder names never shown in the project tree
+    exclude: [.git, .DS_Store, Thumbs.db, desktop.ini]

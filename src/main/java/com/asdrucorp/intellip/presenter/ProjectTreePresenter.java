@@ -1,0 +1,502 @@
+package com.asdrucorp.intellip.presenter;
+
+import com.asdrucorp.intellip.project.FileEntry;
+import com.asdrucorp.intellip.project.FileManager;
+import com.asdrucorp.intellip.project.FileWatcher;
+import com.asdrucorp.intellip.project.ProjectFiles;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+
+/**
+ * Drives the project tree. The tree mirrors the disk in both directions: actions in the tree change files, and a
+ * {@link FileWatcher} pushes changes made anywhere else (Explorer, git, the game) back into the tree.
+ *
+ * <p>Only folders the user has opened are listed and watched ({@link #loaded}). Disk work runs on one background
+ * thread, so listings and file operations never race each other; results return through {@link UiExecutor} and
+ * are dropped if another folder was opened in the meantime ({@link #generation}).
+ */
+@Component
+public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoCloseable {
+
+    /** What the tree asks of the rest of the IDE. All calls happen on the UI thread. */
+    public interface Host {
+        void openFile(Path file, boolean focusEditor);
+
+        void openFolderRequested();
+
+        /** A file or folder was renamed or moved from the tree. */
+        void pathMoved(Path from, Path to);
+
+        /** A file or folder was deleted from the tree. */
+        void pathDeleted(Path path);
+    }
+
+    private static final Logger log = LoggerFactory.getLogger(ProjectTreePresenter.class);
+
+    private final ProjectFiles files;
+    private final FileWatcher.Factory watchers;
+    private final FileManager fileManager;
+    private final UiExecutor ui;
+    private final Executor background;
+
+    private final Set<Path> loaded = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger generation = new AtomicInteger();
+    private volatile ProjectTreeView view;
+    private volatile Host host;
+    private volatile Path root;
+    /** Touched only on the background thread. */
+    private FileWatcher watcher;
+
+    @Autowired
+    public ProjectTreePresenter(ProjectFiles files, FileWatcher.Factory watchers, FileManager fileManager, UiExecutor ui) {
+        this(files, watchers, fileManager, ui,
+                Executors.newSingleThreadExecutor(Thread.ofPlatform().name("project-files").daemon(true).factory()));
+    }
+
+    ProjectTreePresenter(ProjectFiles files, FileWatcher.Factory watchers, FileManager fileManager, UiExecutor ui,
+                         Executor background) {
+        this.files = files;
+        this.watchers = watchers;
+        this.fileManager = fileManager;
+        this.ui = ui;
+        this.background = background;
+    }
+
+    /** Binds the view. Must be called on the UI thread. */
+    public void attach(ProjectTreeView view, Host host) {
+        this.view = view;
+        this.host = host;
+        view.setListener(this);
+        view.showEmpty();
+    }
+
+    public Optional<Path> root() {
+        return Optional.ofNullable(root);
+    }
+
+    /** Shows {@code folder} in the tree and starts watching it. Must be called on the UI thread. */
+    public void open(Path folder) {
+        Path newRoot = folder.toAbsolutePath().normalize();
+        int gen = generation.incrementAndGet();
+        root = newRoot;
+        loaded.clear();
+        view.setRoot(newRoot, newRoot.getFileName() == null ? newRoot.toString() : newRoot.getFileName().toString());
+        background.execute(() -> {
+            closeWatcher();
+            if (gen != generation.get()) {
+                return;
+            }
+            try {
+                watcher = watchers.start(newRoot, this::onDirectoriesChanged);
+            } catch (IOException e) {
+                log.warn("Cannot watch {}: changes made outside the IDE will not show until Refresh", newRoot, e);
+            }
+            load(newRoot, gen);
+        });
+    }
+
+    /** Selects {@code path} in the tree, loading the folders above it. Ignored outside the open folder. */
+    public void reveal(Path path) {
+        Path current = root;
+        Path target = path.toAbsolutePath().normalize();
+        if (current == null || !target.startsWith(current)) {
+            return;
+        }
+        int gen = generation.get();
+        background.execute(() -> revealLater(target, gen));
+    }
+
+    @Override
+    public void close() {
+        generation.incrementAndGet();
+        background.execute(this::closeWatcher);
+    }
+
+    // --- view events ---
+
+    @Override
+    public void onOpenFolderRequested() {
+        host.openFolderRequested();
+    }
+
+    @Override
+    public void onExpanded(Path directory) {
+        int gen = generation.get();
+        background.execute(() -> load(directory, gen));
+    }
+
+    @Override
+    public void onOpenRequested(Path file) {
+        host.openFile(file, false);
+    }
+
+    @Override
+    public void onNewFileRequested(Path selected) {
+        startCreate(selected, false);
+    }
+
+    @Override
+    public void onNewFolderRequested(Path selected) {
+        startCreate(selected, true);
+    }
+
+    @Override
+    public String validateNewName(Path parent, String name) {
+        return files.validateNew(parent, name);
+    }
+
+    @Override
+    public void onCreateCommitted(Path parent, String name, boolean folder) {
+        String problem = files.validateNew(parent, name);
+        if (problem != null) {
+            view.showError(problem);
+            return;
+        }
+        int gen = generation.get();
+        background.execute(() -> {
+            Path created;
+            try {
+                created = files.create(parent, name, folder);
+            } catch (IOException | RuntimeException e) {
+                showError("Could not create '" + name.strip() + "': " + e.getMessage());
+                return;
+            }
+            reload(Set.of(parent), gen);
+            revealLater(created, gen);
+            if (!Files.isDirectory(created)) {
+                ui.execute(() -> host.openFile(created, true));
+            }
+        });
+    }
+
+    @Override
+    public void onRenameRequested(Path path) {
+        if (!path.equals(root)) {
+            view.startRename(path);
+        }
+    }
+
+    @Override
+    public String validateRename(Path path, String newName) {
+        return files.validateRename(path, newName);
+    }
+
+    @Override
+    public void onRenameCommitted(Path path, String newName) {
+        if (path.equals(root)) {
+            return;
+        }
+        int gen = generation.get();
+        background.execute(() -> {
+            Path renamed;
+            try {
+                renamed = files.rename(path, newName);
+            } catch (IOException | RuntimeException e) {
+                showError("Could not rename '" + path.getFileName() + "': " + e.getMessage());
+                return;
+            }
+            if (renamed.equals(path) && renamed.toString().equals(path.toString())) {
+                return;
+            }
+            forget(path);
+            reload(Set.of(path.getParent()), gen);
+            revealLater(renamed, gen);
+            ui.execute(() -> host.pathMoved(path, renamed));
+        });
+    }
+
+    @Override
+    public void onDeleteRequested(List<Path> paths) {
+        List<Path> targets = topLevel(paths);
+        if (targets.isEmpty()) {
+            return;
+        }
+        boolean trash = fileManager.supportsTrash();
+        String what = targets.size() == 1
+                ? "Are you sure you want to delete '" + targets.getFirst().getFileName() + "'?"
+                : "Are you sure you want to delete the following " + targets.size() + " files and folders?\n\n"
+                        + targets.stream().map(p -> p.getFileName().toString()).collect(Collectors.joining("\n"));
+        String detail = trash
+                ? "You can restore " + (targets.size() == 1 ? "it" : "them") + " from the " + fileManager.trashName() + "."
+                : "This cannot be undone.";
+        if (!view.confirm("Delete", what + "\n\n" + detail, trash ? "Move to " + fileManager.trashName() : "Delete")) {
+            return;
+        }
+        int gen = generation.get();
+        background.execute(() -> {
+            List<String> problems = new ArrayList<>();
+            List<Path> deleted = new ArrayList<>();
+            for (Path target : targets) {
+                try {
+                    if (trash) {
+                        fileManager.moveToTrash(target);
+                    } else {
+                        files.delete(target);
+                    }
+                    deleted.add(target);
+                } catch (IOException | RuntimeException e) {
+                    problems.add("Could not delete '" + target.getFileName() + "': " + e.getMessage());
+                }
+            }
+            deleted.forEach(this::forget);
+            reload(parents(targets), gen);
+            ui.execute(() -> deleted.forEach(host::pathDeleted));
+            showErrors(problems);
+        });
+    }
+
+    @Override
+    public void onMoveRequested(List<Path> sources, Path targetDirectory) {
+        List<Path> moving = topLevel(sources).stream()
+                .filter(source -> !targetDirectory.equals(source.getParent()))
+                .filter(source -> !targetDirectory.startsWith(source))
+                .toList();
+        if (moving.isEmpty()) {
+            return;
+        }
+        String what = moving.size() == 1 ? "'" + moving.getFirst().getFileName() + "'" : moving.size() + " files and folders";
+        String into = targetDirectory.equals(root) ? "the project root" : "'" + targetDirectory.getFileName() + "'";
+        if (!view.confirm("Move", "Are you sure you want to move " + what + " into " + into + "?", "Move")) {
+            return;
+        }
+        int gen = generation.get();
+        background.execute(() -> {
+            List<String> problems = new ArrayList<>();
+            List<Path[]> moved = new ArrayList<>();
+            for (Path source : moving) {
+                try {
+                    moved.add(new Path[]{source, files.move(source, targetDirectory)});
+                } catch (IOException | RuntimeException e) {
+                    problems.add("Could not move '" + source.getFileName() + "': " + e.getMessage());
+                }
+            }
+            moved.forEach(pair -> forget(pair[0]));
+            Set<Path> changed = parents(moving);
+            changed.add(targetDirectory);
+            reload(changed, gen);
+            if (!moved.isEmpty()) {
+                revealLater(moved.getLast()[1], gen);
+            }
+            ui.execute(() -> moved.forEach(pair -> host.pathMoved(pair[0], pair[1])));
+            showErrors(problems);
+        });
+    }
+
+    @Override
+    public void onCopyRequested(List<Path> sources, Path targetDirectory) {
+        List<Path> copying = topLevel(sources);
+        if (copying.isEmpty()) {
+            return;
+        }
+        int gen = generation.get();
+        background.execute(() -> {
+            List<String> problems = new ArrayList<>();
+            Path last = null;
+            for (Path source : copying) {
+                try {
+                    last = files.copy(source, targetDirectory);
+                } catch (IOException | RuntimeException e) {
+                    problems.add("Could not copy '" + source.getFileName() + "': " + e.getMessage());
+                }
+            }
+            reload(Set.of(targetDirectory), gen);
+            if (last != null) {
+                revealLater(last, gen);
+            }
+            showErrors(problems);
+        });
+    }
+
+    @Override
+    public void onCopyPathRequested(List<Path> paths, boolean relative) {
+        Path current = root;
+        List<Path> chosen = paths.isEmpty() && current != null ? List.of(current) : paths;
+        String text = chosen.stream()
+                .map(path -> relative && current != null && path.startsWith(current)
+                        ? (path.equals(current) ? "." : current.relativize(path).toString())
+                        : path.toString())
+                .collect(Collectors.joining(System.lineSeparator()));
+        if (!text.isEmpty()) {
+            view.copyToClipboard(text);
+        }
+    }
+
+    @Override
+    public void onRevealRequested(Path path) {
+        background.execute(() -> {
+            try {
+                fileManager.reveal(path == null ? root : path);
+            } catch (IOException | RuntimeException e) {
+                showError("Could not open the file manager: " + e.getMessage());
+            }
+        });
+    }
+
+    @Override
+    public void onRefreshRequested() {
+        Path current = root;
+        if (current == null) {
+            return;
+        }
+        int gen = generation.get();
+        background.execute(() -> {
+            Set<Path> all = new LinkedHashSet<>(List.of(current));
+            all.addAll(loaded);
+            reload(all, gen);
+        });
+    }
+
+    // --- background work ---
+
+    private void onDirectoriesChanged(Set<Path> directories) {
+        int gen = generation.get();
+        background.execute(() -> reload(directories, gen));
+    }
+
+    private void startCreate(Path selected, boolean folder) {
+        Path current = root;
+        if (current == null) {
+            return;
+        }
+        Path parent = selected == null ? current : selected;
+        int gen = generation.get();
+        background.execute(() -> {
+            Path directory = Files.isDirectory(parent) ? parent : parent.getParent();
+            if (directory == null || !directory.startsWith(current)) {
+                return;
+            }
+            ensureLoaded(directory, gen);
+            ui.execute(() -> {
+                if (gen == generation.get()) {
+                    view.startCreate(directory, folder);
+                }
+            });
+        });
+    }
+
+    /** Lists {@code directory}, watches it and pushes its children to the view. Background thread only. */
+    private void load(Path directory, int gen) {
+        if (gen != generation.get()) {
+            return;
+        }
+        if (!Files.isDirectory(directory)) {
+            forget(directory);
+            return;
+        }
+        List<FileEntry> children;
+        try {
+            children = files.list(directory);
+        } catch (IOException e) {
+            log.debug("Cannot list {}", directory, e);
+            children = List.of();
+        }
+        loaded.add(directory);
+        if (watcher != null) {
+            watcher.watch(directory);
+        }
+        ProjectTreeView target = view;
+        List<FileEntry> result = children;
+        ui.execute(() -> {
+            if (gen == generation.get()) {
+                target.setChildren(directory, result);
+            }
+        });
+    }
+
+    /** Re-lists the folders of {@code directories} that are shown. */
+    private void reload(Set<Path> directories, int gen) {
+        for (Path directory : directories) {
+            if (directory != null && loaded.contains(directory)) {
+                load(directory, gen);
+            }
+        }
+    }
+
+    /** Loads every folder from the root down to {@code directory} that is not loaded yet. */
+    private void ensureLoaded(Path directory, int gen) {
+        Path current = root;
+        if (current == null || !directory.startsWith(current)) {
+            return;
+        }
+        Path step = current;
+        if (!loaded.contains(step)) {
+            load(step, gen);
+        }
+        for (Path segment : current.relativize(directory)) {
+            step = step.resolve(segment);
+            if (!loaded.contains(step)) {
+                load(step, gen);
+            }
+        }
+    }
+
+    private void revealLater(Path target, int gen) {
+        Path parent = target.getParent();
+        if (parent != null) {
+            ensureLoaded(parent, gen);
+        }
+        ui.execute(() -> {
+            if (gen == generation.get()) {
+                view.reveal(target);
+            }
+        });
+    }
+
+    /** Stops tracking a folder that is gone, and everything below it. */
+    private void forget(Path path) {
+        loaded.removeIf(dir -> dir.startsWith(path));
+    }
+
+    private void closeWatcher() {
+        if (watcher != null) {
+            watcher.close();
+            watcher = null;
+        }
+    }
+
+    private void showError(String message) {
+        ui.execute(() -> view.showError(message));
+    }
+
+    private void showErrors(List<String> problems) {
+        if (!problems.isEmpty()) {
+            showError(String.join("\n", problems));
+        }
+    }
+
+    /** Drops the root and entries whose ancestor is also in the list. */
+    private List<Path> topLevel(List<Path> paths) {
+        Path current = root;
+        return paths.stream()
+                .filter(path -> !path.equals(current))
+                .filter(path -> paths.stream().noneMatch(other -> !other.equals(path) && path.startsWith(other)))
+                .distinct()
+                .toList();
+    }
+
+    private static Set<Path> parents(List<Path> paths) {
+        Set<Path> parents = new LinkedHashSet<>();
+        for (Path path : paths) {
+            if (path.getParent() != null) {
+                parents.add(path.getParent());
+            }
+        }
+        return parents;
+    }
+}

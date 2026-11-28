@@ -5,11 +5,16 @@ import com.asdrucorp.intellip.language.FallbackGrammar;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EditorPresenterTest {
 
@@ -89,5 +94,70 @@ class EditorPresenterTest {
         presenter.attach(view);
         view.listener.onCaretMoved(3, 7);
         assertThat(positions).containsExactly("3:7");
+    }
+
+    @Test
+    void switchingFilesSavesTheModifiedOneFirst(@TempDir Path dir) throws IOException {
+        Path first = Files.writeString(dir.resolve("first.mcfunction"), "say one");
+        Path second = Files.writeString(dir.resolve("second.mcfunction"), "say two");
+        presenter.attach(view);
+
+        presenter.openFile(first);
+        view.listener.onTextChanged("say edited");
+        presenter.openFile(second);
+
+        assertThat(first).hasContent("say edited");
+        assertThat(view.text).isEqualTo("say two");
+        assertThat(presenter.currentFile()).contains(second);
+    }
+
+    @Test
+    void unmodifiedFilesAreNotRewritten(@TempDir Path dir) throws IOException {
+        Path first = Files.writeString(dir.resolve("first.mcfunction"), "say one");
+        Path second = Files.writeString(dir.resolve("second.mcfunction"), "say two");
+        presenter.attach(view);
+        presenter.openFile(first);
+        Files.writeString(first, "changed elsewhere");
+
+        presenter.openFile(second);
+
+        assertThat(first).hasContent("changed elsewhere");
+    }
+
+    @Test
+    void binaryFilesAreRefusedAndTheOpenFileStays(@TempDir Path dir) throws IOException {
+        Path text = Files.writeString(dir.resolve("a.mcfunction"), "say one");
+        Path binary = Files.write(dir.resolve("icon.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G', 0, 0});
+        presenter.attach(view);
+        presenter.openFile(text);
+
+        assertThatThrownBy(() -> presenter.openFile(binary)).hasMessageContaining("binary");
+        assertThat(presenter.currentFile()).contains(text);
+    }
+
+    @Test
+    void followsMovesOfTheOpenFileAndItsFolders(@TempDir Path dir) throws IOException {
+        Path file = Files.writeString(Files.createDirectories(dir.resolve("old")).resolve("a.mcfunction"), "say one");
+        presenter.attach(view);
+        presenter.openFile(file);
+
+        assertThat(presenter.fileMoved(dir.resolve("old"), dir.resolve("new"))).isTrue();
+        assertThat(presenter.currentFile()).contains(dir.resolve("new/a.mcfunction"));
+        assertThat(presenter.fileMoved(dir.resolve("other"), dir.resolve("x"))).isFalse();
+    }
+
+    @Test
+    void aDeletedFileIsNotRecreatedWhenSwitching(@TempDir Path dir) throws IOException {
+        Path first = Files.writeString(dir.resolve("first.mcfunction"), "say one");
+        Path second = Files.writeString(dir.resolve("second.mcfunction"), "say two");
+        presenter.attach(view);
+        presenter.openFile(first);
+        view.listener.onTextChanged("say edited");
+        Files.delete(first);
+
+        assertThat(presenter.fileDeleted(first)).isTrue();
+        presenter.openFile(second);
+
+        assertThat(first).doesNotExist();
     }
 }

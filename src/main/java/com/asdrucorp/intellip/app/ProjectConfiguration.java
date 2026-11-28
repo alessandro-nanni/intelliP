@@ -1,10 +1,14 @@
 package com.asdrucorp.intellip.app;
 
 import com.asdrucorp.intellip.IntelliPProperties;
+import com.asdrucorp.intellip.project.DirectoryWatcher;
+import com.asdrucorp.intellip.project.FileManager;
+import com.asdrucorp.intellip.project.FileWatcher;
 import com.asdrucorp.intellip.project.GitInitializer;
 import com.asdrucorp.intellip.project.MinecraftWorlds;
 import com.asdrucorp.intellip.project.PackLinker;
 import com.asdrucorp.intellip.project.ProjectCreator;
+import com.asdrucorp.intellip.project.ProjectFiles;
 import com.asdrucorp.intellip.project.ProjectGenerator;
 import com.asdrucorp.intellip.project.ProjectService;
 import org.springframework.context.annotation.Bean;
@@ -25,5 +29,20 @@ public class ProjectConfiguration {
     public MinecraftWorlds minecraftWorlds(IntelliPProperties properties) {
         String configured = properties.projects().minecraftDir();
         return new MinecraftWorlds(configured.isBlank() ? MinecraftWorlds.defaultGameDirectory() : Path.of(configured));
+    }
+
+    @Bean
+    public ProjectFiles projectFiles(IntelliPProperties properties) {
+        return new ProjectFiles(properties.explorer().exclude());
+    }
+
+    @Bean
+    public FileWatcher.Factory fileWatchers() {
+        return DirectoryWatcher::start;
+    }
+
+    @Bean
+    public FileManager fileManager() {
+        return new DesktopFileManager();
     }
 }

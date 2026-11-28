@@ -94,14 +94,16 @@ com.asdrucorp.intellip
 ├── app/                      IdeLauncher (opens the UI on the EDT), SwingUiExecutor, SpringAppLifecycle
 ├── minecraft/                MODEL: VersionManifestClient, DataGeneratorRunner, MinecraftDataService, events
 ├── project/                  MODEL: ProjectGenerator, PackMcmeta, PackFormats, MinecraftWorlds, PackLinker,
-│                             GitInitializer, ProjectService (plain Java, wired in app/ProjectConfiguration)
+│                             GitInitializer, ProjectService, ProjectFiles, DirectoryWatcher
+│                             (plain Java, wired in app/ProjectConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
 ├── presenter/                MainPresenter, EditorPresenter, view interfaces, UiExecutor, Debouncer, Theme
 └── ui/                       VIEWS: MainFrame, FlatLafThemes
-    └── editor/               EditorPanel + RSyntaxTextArea adapters (TokenMaker, CompletionProvider,
-                              DiagnosticsParser, CompletionCellRenderer, EditorTheme)
+    ├── editor/               EditorPanel + RSyntaxTextArea adapters (TokenMaker, CompletionProvider,
+    │                         DiagnosticsParser, CompletionCellRenderer, EditorTheme)
+    └── explorer/             ProjectTreePanel (the sidebar), InlineNameEditor, ExplorerIcons
 ```
 
 Presenters depend on `LanguageSupportProvider` (implemented by `MinecraftDataService`), not on the service
@@ -144,6 +146,20 @@ Rules. These are hard constraints; check every change against them:
   parent of the world's `saves/` folder (works for launcher instances too). `PackLinker` tries a symbolic link,
   then a junction (`mklink /J`) on Windows, and adds the data pack target to `allowed_symlinks.txt`, which
   Minecraft 1.20+ requires for symlinks inside worlds. Link and git failures are warnings, not errors.
+
+## Project tree (explorer sidebar)
+
+- Behaves like VS Code's explorer, driven by `ProjectTreePresenter` through the passive `ProjectTreeView`. File →
+  Open Folder… or a new project sets the root. Clicking a file opens it; switching files saves a modified one first
+  (JetBrains-style autosave in `EditorPresenter.openFile`).
+- New File accepts `a/b/c.mcfunction` (folders are created on the way); a trailing `/` or `\` makes a folder. Names
+  are checked against Windows rules on every OS (`ProjectFiles.validateNew`), live while typing.
+- Two-way sync: tree actions (create, rename, delete to trash, drag-and-drop move, external drops copy) change the
+  disk, and `DirectoryWatcher` pushes outside changes back. Only folders the user expanded are listed and reported.
+  On Windows the watcher uses one recursive `FILE_TREE` registration, because a handle per folder would stop Windows
+  from renaming or deleting parent folders. Do not switch it to per-folder registration there.
+- `ProjectFiles.delete` never follows symbolic links or junctions (pack links into worlds are junctions).
+- Hidden names come from `intellip.explorer.exclude`.
 
 ## Syntax highlighting
 
