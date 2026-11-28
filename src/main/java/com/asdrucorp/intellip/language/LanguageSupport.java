@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.language;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -19,4 +20,14 @@ public interface LanguageSupport {
 
     /** Short human-readable description of the grammar in use, e.g. "Minecraft 1.21.10". */
     String description();
+
+    /**
+     * This language support, also suggesting the resources of the open project's data packs.
+     *
+     * @param dataPackFiles every file in the project's {@code data/} folders, relative to {@code data/} with {@code /}
+     *                      separators ({@code my_pack/function/tick.mcfunction}); replaces the previous project files
+     */
+    default LanguageSupport withDataPackFiles(Collection<String> dataPackFiles) {
+        return this;
+    }
 }

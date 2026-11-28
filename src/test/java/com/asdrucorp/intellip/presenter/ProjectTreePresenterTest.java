@@ -37,6 +37,11 @@ class ProjectTreePresenterTest {
         String clipboard;
         boolean answer = true;
         String lastQuestion;
+        String title;
+        List<Section> sections = List.of();
+        Path shownSection;
+        boolean packTabsEnabled;
+        boolean packTabsAvailable;
 
         @Override
         public void setListener(Listener listener) {
@@ -51,8 +56,30 @@ class ProjectTreePresenterTest {
         @Override
         public void setRoot(Path root, String name) {
             this.root = root;
+            title = name;
             empty = false;
             children.clear();
+            sections = List.of();
+        }
+
+        @Override
+        public void setSections(List<Section> sections) {
+            this.sections = sections;
+        }
+
+        @Override
+        public void showSection(Path root) {
+            shownSection = root;
+        }
+
+        @Override
+        public void setPackTabs(boolean enabled, boolean available) {
+            packTabsEnabled = enabled;
+            packTabsAvailable = available;
+        }
+
+        List<Path> sectionRoots() {
+            return sections.stream().map(Section::root).toList();
         }
 
         @Override
@@ -186,7 +213,7 @@ class ProjectTreePresenterTest {
             watcher.callback = callback;
             return watcher;
         };
-        presenter = new ProjectTreePresenter(new ProjectFiles(List.of(".git")), factory, fileManager, Runnable::run, Runnable::run);
+        presenter = new ProjectTreePresenter(new ProjectFiles(List.of(".git")), factory, fileManager, Runnable::run, Runnable::run, true);
         presenter.attach(view, host);
     }
 
@@ -401,5 +428,95 @@ class ProjectTreePresenterTest {
 
         assertThat(view.revealed).isEqualTo(load);
         assertThat(view.names(load.getParent())).containsExactly("load.mcfunction");
+    }
+
+    // --- title and pack tabs ---
+
+    @Test
+    void theTitleIsTheFolderNameAndOnePackShowsTheWholeProject() {
+        presenter.open(root);
+
+        assertThat(view.title).isEqualTo("project");
+        assertThat(view.sectionRoots()).containsExactly(root);
+        assertThat(view.shownSection).isEqualTo(root);
+        assertThat(view.packTabsAvailable).isFalse();
+    }
+
+    @Test
+    void aDataPackAndAResourcePackBecomeTabs() throws IOException {
+        addResourcePack();
+
+        presenter.open(root);
+
+        assertThat(view.sections).extracting(ProjectTreeView.Section::label, ProjectTreeView.Section::description)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("datapack", "Data pack"),
+                        org.assertj.core.groups.Tuple.tuple("resourcepack", "Resource pack"));
+        assertThat(view.shownSection).isEqualTo(root.resolve("datapack"));
+        assertThat(view.names(root.resolve("datapack"))).containsExactly("data", "pack.mcmeta");
+        assertThat(view.names(root.resolve("resourcepack"))).containsExactly("assets", "pack.mcmeta");
+        assertThat(view.packTabsEnabled).isTrue();
+        assertThat(view.packTabsAvailable).isTrue();
+    }
+
+    @Test
+    void clickingATabShowsThatPack() throws IOException {
+        addResourcePack();
+        presenter.open(root);
+
+        view.listener.onSectionSelected(root.resolve("resourcepack"));
+
+        assertThat(view.shownSection).isEqualTo(root.resolve("resourcepack"));
+    }
+
+    @Test
+    void newFileWithNothingSelectedGoesIntoTheVisiblePack() throws IOException {
+        addResourcePack();
+        presenter.open(root);
+        view.listener.onSectionSelected(root.resolve("resourcepack"));
+
+        view.listener.onNewFileRequested(null);
+
+        assertThat(view.createParent).isEqualTo(root.resolve("resourcepack"));
+    }
+
+    @Test
+    void revealingAFileInTheOtherPackSwitchesTabs() throws IOException {
+        addResourcePack();
+        Path model = Files.writeString(root.resolve("resourcepack/assets/model.json"), "{}");
+        presenter.open(root);
+
+        presenter.reveal(model);
+
+        assertThat(view.shownSection).isEqualTo(root.resolve("resourcepack"));
+        assertThat(view.revealed).isEqualTo(model);
+    }
+
+    @Test
+    void turningTabsOffShowsTheWholeProjectAgain() throws IOException {
+        addResourcePack();
+        presenter.open(root);
+
+        view.listener.onPackTabsToggled(false);
+
+        assertThat(view.sectionRoots()).containsExactly(root);
+        assertThat(view.shownSection).isEqualTo(root);
+        assertThat(view.packTabsEnabled).isFalse();
+        assertThat(view.packTabsAvailable).isTrue();
+    }
+
+    @Test
+    void aResourcePackCreatedOnDiskAddsItsTab() throws IOException {
+        presenter.open(root);
+        assertThat(view.sectionRoots()).containsExactly(root);
+
+        addResourcePack();
+        watcher.callback.accept(Set.of(root));
+
+        assertThat(view.sectionRoots()).containsExactly(root.resolve("datapack"), root.resolve("resourcepack"));
+    }
+
+    private void addResourcePack() throws IOException {
+        Files.createDirectories(root.resolve("resourcepack/assets"));
+        Files.writeString(root.resolve("resourcepack/pack.mcmeta"), "{}");
     }
 }

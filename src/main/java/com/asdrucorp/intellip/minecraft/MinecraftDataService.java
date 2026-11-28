@@ -3,11 +3,15 @@ package com.asdrucorp.intellip.minecraft;
 import com.asdrucorp.intellip.IntelliPProperties;
 import com.asdrucorp.intellip.language.CommandGrammar;
 import com.asdrucorp.intellip.language.CommandTreeLoader;
+import com.asdrucorp.intellip.language.DataPackContents;
+import com.asdrucorp.intellip.language.DataPackLayout;
+import com.asdrucorp.intellip.language.DataResources;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.language.McFunctionLanguageSupport;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.argument.ArgumentTypeFactory;
+import com.asdrucorp.intellip.project.PackFormats;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.slf4j.Logger;
@@ -26,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,7 +40,12 @@ import java.util.stream.Stream;
  * Owns the active command grammar. It starts with the bundled fallback, then (if enabled) replaces it with
  * the grammar generated from the real Minecraft server jar, publishing {@link MinecraftDataChangedEvent}.
  *
- * <p>Cache layout: {@code <cacheDir>/<version>/server.jar}, {@code <cacheDir>/<version>/generated/reports/*.json}.
+ * <p>Besides the command grammar it loads the version's data pack resources ({@link DataResources}): where each kind
+ * of resource lives (from {@code reports/datapack.json}, or the pack format for versions without that report) and the
+ * vanilla data pack inside the server jar ({@link VanillaDataPack}).
+ *
+ * <p>Cache layout: {@code <cacheDir>/<version>/server.jar}, {@code <cacheDir>/<version>/generated/reports/*.json},
+ * {@code <cacheDir>/<version>/vanilla-data.txt}.
  */
 @Service
 public class MinecraftDataService implements LanguageSupportProvider {
@@ -79,9 +89,11 @@ public class MinecraftDataService implements LanguageSupportProvider {
     private void generateAndLoad() {
         try {
             Path reports = obtainReports();
-            String version = reports.getParent().getParent().getFileName().toString();
+            Path versionDir = reports.getParent().getParent();
+            String version = versionDir.getFileName().toString();
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")),
-                    readJson(reports.resolve("registries.json")), "Minecraft " + version);
+                    readJson(reports.resolve("registries.json")), dataResources(versionDir, reports),
+                    "Minecraft " + version);
             current = generated;
             events.publishEvent(new MinecraftDataChangedEvent(generated));
             status("Loaded command grammar for Minecraft " + version, false);
@@ -151,14 +163,59 @@ public class MinecraftDataService implements LanguageSupportProvider {
     }
 
     private static LanguageSupport loadBundled() {
-        return load(readResource(FALLBACK + "commands.json"), readResource(FALLBACK + "registries.json"),
+        DataResources resources = new DataResources(
+                DataPackLayout.fromReport(readResource(FALLBACK + "datapack.json")), DataPackContents.EMPTY);
+        return load(readResource(FALLBACK + "commands.json"), readResource(FALLBACK + "registries.json"), resources,
                 "bundled fallback grammar");
     }
 
-    static LanguageSupport load(JsonObject commands, JsonObject registries, String description) {
+    static LanguageSupport load(JsonObject commands, JsonObject registries, DataResources resources, String description) {
         RegistryData registryData = RegistryData.fromReport(registries);
         CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registryData)).load(commands, description);
-        return new McFunctionLanguageSupport(grammar);
+        return new McFunctionLanguageSupport(grammar, resources);
+    }
+
+    /** The layout and vanilla data of the version in {@code versionDir}. Missing parts degrade, they never fail. */
+    private static DataResources dataResources(Path versionDir, Path reports) {
+        DataPackLayout layout;
+        Path report = reports.resolve("datapack.json");
+        try {
+            layout = Files.isRegularFile(report)
+                    ? DataPackLayout.fromReport(readJson(report))
+                    : DataPackLayout.legacy(singularDataFolders(versionDir));
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot read the data pack layout of {}, assuming the current one", versionDir.getFileName(), e);
+            layout = DataPackLayout.DEFAULT;
+        }
+        DataPackContents vanilla;
+        try {
+            List<String> files = VanillaDataPack.files(versionDir);
+            vanilla = DataPackContents.of(files);
+            log.info("Indexed {} vanilla data files of {}", files.size(), versionDir.getFileName());
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot list the vanilla data pack of {}: only project resources will be suggested",
+                    versionDir.getFileName(), e);
+            vanilla = DataPackContents.EMPTY;
+        }
+        return new DataResources(layout, vanilla);
+    }
+
+    /** Whether the version uses singular data folders, from its {@code version.json} (cached or in the server jar). */
+    private static boolean singularDataFolders(Path versionDir) throws IOException {
+        Path versionJson = versionDir.resolve("version.json");
+        byte[] bytes = null;
+        if (Files.isRegularFile(versionJson)) {
+            bytes = Files.readAllBytes(versionJson);
+        } else if (Files.isRegularFile(versionDir.resolve("server.jar"))) {
+            try (InputStream in = Files.newInputStream(versionDir.resolve("server.jar"))) {
+                bytes = VersionManifestClient.versionJsonFromJar(in).orElse(null);
+            }
+        }
+        if (bytes == null) {
+            return true;
+        }
+        return PackFormats.fromVersionJson(JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8))
+                .getAsJsonObject()).singularDataFolders();
     }
 
     private static JsonObject readJson(Path file) throws IOException {

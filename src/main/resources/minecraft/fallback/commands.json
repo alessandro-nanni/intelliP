@@ -367,6 +367,71 @@
       }
     },
     "reload": { "type": "literal", "executable": true },
+    "advancement": {
+      "type": "literal",
+      "children": {
+        "grant": {
+          "type": "literal",
+          "children": {
+            "targets": {
+              "type": "argument", "parser": "minecraft:entity", "properties": { "type": "players", "amount": "multiple" },
+              "children": {
+                "everything": { "type": "literal", "executable": true },
+                "only": {
+                  "type": "literal",
+                  "children": {
+                    "advancement": {
+                      "type": "argument", "parser": "minecraft:resource_key", "properties": { "registry": "minecraft:advancement" },
+                      "executable": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "loot": {
+      "type": "literal",
+      "children": {
+        "give": {
+          "type": "literal",
+          "children": {
+            "players": {
+              "type": "argument", "parser": "minecraft:entity", "properties": { "type": "players", "amount": "multiple" },
+              "children": {
+                "loot": {
+                  "type": "literal",
+                  "children": {
+                    "loot_table": { "type": "argument", "parser": "minecraft:loot_table", "executable": true }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "recipe": {
+      "type": "literal",
+      "children": {
+        "give": {
+          "type": "literal",
+          "children": {
+            "targets": {
+              "type": "argument", "parser": "minecraft:entity", "properties": { "type": "players", "amount": "multiple" },
+              "children": {
+                "recipe": {
+                  "type": "argument", "parser": "minecraft:resource_key", "properties": { "registry": "minecraft:recipe" },
+                  "executable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "execute": {
       "type": "literal",
       "children": {
@@ -403,6 +468,12 @@
         "if": {
           "type": "literal",
           "children": {
+            "predicate": {
+              "type": "literal",
+              "children": {
+                "predicate": { "type": "argument", "parser": "minecraft:loot_predicate", "executable": true, "redirect": ["execute"] }
+              }
+            },
             "entity": {
               "type": "literal",
               "children": { "entities": { "type": "argument", "parser": "minecraft:entity", "properties": { "type": "entities", "amount": "multiple" }, "executable": true, "redirect": ["execute"] } }

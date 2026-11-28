@@ -43,31 +43,38 @@ public final class ProjectService implements ProjectCreator {
     private void link(ProjectSpec spec, Path world, List<String> notes, List<String> warnings)
             throws InterruptedException {
         Optional<Path> gameDirectory = MinecraftWorlds.gameDirectoryOf(world);
-        String worldName = world.getFileName().toString();
-        Path datapackLink = MinecraftWorlds.datapacksDirectory(world).resolve(spec.name());
-        try {
-            PackLinker.LinkKind kind = linker.link(datapackLink, spec.datapackDir());
-            notes.add("linked the data pack into world '" + worldName + "' (" + kind + ")");
-            if (gameDirectory.isPresent()) {
-                linker.allowSymlinkTarget(gameDirectory.get(), spec.datapackDir());
+        List<PackLinker.Link> links = new ArrayList<>();
+        links.add(new PackLinker.Link(MinecraftWorlds.datapacksDirectory(world).resolve(spec.name()), spec.datapackDir()));
+        Optional<Path> resourcepacks = MinecraftWorlds.resourcepacksDirectory(world);
+        if (spec.resourcePack()) {
+            if (resourcepacks.isPresent()) {
+                links.add(new PackLinker.Link(resourcepacks.get().resolve(spec.name()), spec.resourcepackDir()));
+            } else {
+                warnings.add("Resource pack link: " + world
+                        + " is not inside a saves folder, so the resourcepacks folder is unknown");
             }
-        } catch (IOException e) {
-            warnings.add("Data pack link: " + e.getMessage());
         }
 
-        if (!spec.resourcePack()) {
+        PackLinker.Method method;
+        try {
+            method = linker.link(links);
+        } catch (IOException e) {
+            warnings.add("Links: " + e.getMessage());
             return;
         }
-        Optional<Path> resourcepacks = MinecraftWorlds.resourcepacksDirectory(world);
-        if (resourcepacks.isEmpty()) {
-            warnings.add("Resource pack link: " + world + " is not inside a saves folder, so the resourcepacks folder is unknown");
+        notes.add("linked the data pack into world '" + world.getFileName() + "' (" + method + ")");
+        if (links.size() > 1) {
+            notes.add("linked the resource pack into " + resourcepacks.orElseThrow());
+        }
+        if (gameDirectory.isEmpty()) {
             return;
         }
         try {
-            PackLinker.LinkKind kind = linker.link(resourcepacks.get().resolve(spec.name()), spec.resourcepackDir());
-            notes.add("linked the resource pack into " + resourcepacks.get() + " (" + kind + ")");
+            for (PackLinker.Link link : links) {
+                linker.allowSymlinkTarget(gameDirectory.get(), link.target());
+            }
         } catch (IOException e) {
-            warnings.add("Resource pack link: " + e.getMessage());
+            warnings.add("allowed_symlinks.txt: " + e.getMessage());
         }
     }
 }

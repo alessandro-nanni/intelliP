@@ -172,6 +172,10 @@ public final class Readers {
 
     static boolean matches(String candidate, String typed) {
         String lower = candidate.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("#") && typed.startsWith("#")) {
+            // A tag: match the id after '#' the same way as a plain id.
+            return matches(lower.substring(1), typed.substring(1));
+        }
         if (lower.startsWith(typed)) {
             return true;
         }

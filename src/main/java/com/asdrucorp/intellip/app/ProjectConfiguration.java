@@ -1,6 +1,7 @@
 package com.asdrucorp.intellip.app;
 
 import com.asdrucorp.intellip.IntelliPProperties;
+import com.asdrucorp.intellip.project.DataPackScanner;
 import com.asdrucorp.intellip.project.DirectoryWatcher;
 import com.asdrucorp.intellip.project.FileManager;
 import com.asdrucorp.intellip.project.FileWatcher;
@@ -39,6 +40,11 @@ public class ProjectConfiguration {
     @Bean
     public FileWatcher.Factory fileWatchers() {
         return DirectoryWatcher::start;
+    }
+
+    @Bean
+    public DataPackScanner dataPackScanner() {
+        return new DataPackScanner();
     }
 
     @Bean

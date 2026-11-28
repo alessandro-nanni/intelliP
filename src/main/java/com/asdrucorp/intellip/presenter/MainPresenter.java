@@ -19,6 +19,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final EditorPresenter editorPresenter;
     private final NewProjectPresenter newProjectPresenter;
     private final ProjectTreePresenter projectTreePresenter;
+    private final DataPackIndexer dataPackIndexer;
     private final LanguageSupportProvider languages;
     private final UiExecutor ui;
     private final AppLifecycle lifecycle;
@@ -28,11 +29,13 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private volatile MainView view;
 
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
-                         ProjectTreePresenter projectTreePresenter, LanguageSupportProvider languages, UiExecutor ui,
-                         AppLifecycle lifecycle, IntelliPProperties properties) {
+                         ProjectTreePresenter projectTreePresenter, DataPackIndexer dataPackIndexer,
+                         LanguageSupportProvider languages, UiExecutor ui, AppLifecycle lifecycle,
+                         IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
         this.newProjectPresenter = newProjectPresenter;
         this.projectTreePresenter = projectTreePresenter;
+        this.dataPackIndexer = dataPackIndexer;
         this.languages = languages;
         this.ui = ui;
         this.lifecycle = lifecycle;
@@ -51,6 +54,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         editorPresenter.setCaretObserver(view::setCaretPosition);
         editorPresenter.setProblemObserver(view::setProblemCount);
         editorPresenter.attach(view.editor());
+        dataPackIndexer.setListener(editorPresenter::setDataPackFiles);
         projectTreePresenter.attach(view.projectTree(), this);
         view.open();
     }
@@ -86,6 +90,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         Path name = folder.getFileName();
         view.setProjectName(name == null ? folder.toString() : name.toString());
         projectTreePresenter.open(folder);
+        dataPackIndexer.open(folder);
         view.setBackgroundStatus("Opened " + folder, false);
     }
 
@@ -134,6 +139,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     void openProject(CreatedProject created) {
         view.setProjectName(created.name());
         projectTreePresenter.open(created.root());
+        dataPackIndexer.open(created.root());
         try {
             editorPresenter.openFile(created.mainFunction());
         } catch (IOException e) {

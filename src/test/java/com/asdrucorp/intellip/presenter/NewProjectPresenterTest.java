@@ -7,6 +7,7 @@ import com.asdrucorp.intellip.project.MinecraftWorlds;
 import com.asdrucorp.intellip.project.PackFormats;
 import com.asdrucorp.intellip.project.PackLinker;
 import com.asdrucorp.intellip.project.PackMcmeta;
+import com.asdrucorp.intellip.project.TestLinkers;
 import com.asdrucorp.intellip.project.PackVersion;
 import com.asdrucorp.intellip.project.ProjectGenerator;
 import com.asdrucorp.intellip.project.ProjectService;
@@ -170,7 +171,7 @@ class NewProjectPresenterTest {
         world = Files.createDirectories(gameDir.resolve("saves/Test"));
         Files.createFile(world.resolve("level.dat"));
         ProjectService creator = new ProjectService(new ProjectGenerator(), new GitInitializer("intellip-no-such-git"),
-                new PackLinker());
+                TestLinkers.withoutUac());
         presenter = new NewProjectPresenter(catalog, creator, new MinecraftWorlds(gameDir), Runnable::run,
                 Runnable::run, projects);
         presenter.attach(view, created::add);

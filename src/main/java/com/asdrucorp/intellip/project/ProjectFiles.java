@@ -55,6 +55,25 @@ public final class ProjectFiles {
     }
 
     /**
+     * The packs among {@code children} (a listing of the project folder): folders with a {@code pack.mcmeta}. A pack
+     * with {@code assets/} (or "resource" in its name and no {@code data/}) is a resource pack. Data packs come first.
+     */
+    public List<PackFolder> findPacks(List<FileEntry> children) {
+        List<PackFolder> packs = new ArrayList<>();
+        for (FileEntry child : children) {
+            Path folder = child.path();
+            if (!child.directory() || !Files.isRegularFile(folder.resolve("pack.mcmeta"))) {
+                continue;
+            }
+            boolean resource = Files.isDirectory(folder.resolve("assets")) || !Files.isDirectory(folder.resolve("data"))
+                    && child.name().toLowerCase(java.util.Locale.ROOT).contains("resource");
+            packs.add(new PackFolder(folder, resource ? PackFolder.Kind.RESOURCE : PackFolder.Kind.DATA));
+        }
+        packs.sort(Comparator.comparing(PackFolder::kind).thenComparing(PackFolder::name, ProjectFiles::compareNatural));
+        return packs;
+    }
+
+    /**
      * Why {@code input} cannot be created in {@code parent}, or {@code null} if it can. The input may contain
      * {@code /} or {@code \} to create folders on the way; a trailing separator makes the last part a folder.
      */

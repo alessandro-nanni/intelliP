@@ -42,17 +42,47 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
 
     private final CommandGrammar grammar;
     private final CommandDispatcher<ParseSource> dispatcher;
-    private final Map<String, LineAnalysis> cache = Collections.synchronizedMap(
-            new LinkedHashMap<>(256, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, LineAnalysis> eldest) {
-                    return size() > CACHE_SIZE;
-                }
-            });
+    /** The version's own resources (its layout and vanilla data pack). */
+    private final DataResources builtIn;
+    /** {@link #builtIn} plus the project's data packs: what completion suggests from. */
+    private final ParseSource completionSource;
+    /** Shared by every {@link #withDataPackFiles} copy: line analysis does not depend on the resources. */
+    private final Map<String, LineAnalysis> cache;
 
     public McFunctionLanguageSupport(CommandGrammar grammar) {
+        this(grammar, DataResources.EMPTY);
+    }
+
+    public McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn) {
+        this(grammar, builtIn, builtIn, Collections.synchronizedMap(
+                new LinkedHashMap<>(256, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<String, LineAnalysis> eldest) {
+                        return size() > CACHE_SIZE;
+                    }
+                }));
+    }
+
+    private McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, DataResources resources,
+                                      Map<String, LineAnalysis> cache) {
         this.grammar = grammar;
         this.dispatcher = grammar.dispatcher();
+        this.builtIn = builtIn;
+        this.completionSource = new ParseSource(resources);
+        this.cache = cache;
+    }
+
+    @Override
+    public McFunctionLanguageSupport withDataPackFiles(Collection<String> dataPackFiles) {
+        if (dataPackFiles.isEmpty() && completionSource.resources() == builtIn) {
+            return this;
+        }
+        return new McFunctionLanguageSupport(grammar, builtIn, builtIn.plus(DataPackContents.of(dataPackFiles)), cache);
+    }
+
+    /** The resources completion suggests from. */
+    public DataResources resources() {
+        return completionSource.resources();
     }
 
     /** Tokens and the first problem of one line. Offsets are line-relative. */
@@ -251,7 +281,7 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         int commandStart = Math.min(first, column);
         String typed = line.substring(commandStart, column);
 
-        ParseResults<ParseSource> parse = dispatcher.parse(typed, ParseSource.INSTANCE);
+        ParseResults<ParseSource> parse = dispatcher.parse(typed, completionSource);
         SuggestionContext<ParseSource> suggestionContext;
         try {
             suggestionContext = parse.getContext().findSuggestionContext(typed.length());

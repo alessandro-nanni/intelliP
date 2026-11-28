@@ -1,5 +1,7 @@
 package com.asdrucorp.intellip.language.argument;
 
+import com.asdrucorp.intellip.language.DataResources;
+import com.asdrucorp.intellip.language.ParseSource;
 import com.asdrucorp.intellip.language.TokenKind;
 import com.asdrucorp.intellip.language.TokenSink;
 import com.mojang.brigadier.StringReader;
@@ -9,7 +11,9 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -17,6 +21,11 @@ import java.util.concurrent.CompletableFuture;
  * followed by {@code [states/components]} and/or {@code {nbt}}. Covers {@code resource_location},
  * {@code resource*}, {@code function}, {@code dimension}, {@code item_stack}, {@code block_state},
  * {@code item_predicate}, {@code block_predicate}, {@code particle} …
+ *
+ * <p>Suggestions are the fixed candidates (static registry entries from {@code registries.json}) plus, when the
+ * argument names a data pack resource kind ({@link com.asdrucorp.intellip.language.DataPackLayout}), the elements
+ * and tags of that kind in the {@link DataResources} of the {@link ParseSource}: the vanilla data pack and the
+ * project's packs.
  */
 public final class ResourceArgument extends TextArgument {
 
@@ -25,25 +34,46 @@ public final class ResourceArgument extends TextArgument {
     private final boolean allowStates;
     private final boolean allowNbt;
     private final Collection<String> candidates;
+    private final String resourceKind;
 
     private ResourceArgument(boolean allowTag, boolean allowWildcard, boolean allowStates, boolean allowNbt,
-                             Collection<String> candidates) {
+                             Collection<String> candidates, String resourceKind) {
         this.allowTag = allowTag;
         this.allowWildcard = allowWildcard;
         this.allowStates = allowStates;
         this.allowNbt = allowNbt;
         this.candidates = candidates;
+        this.resourceKind = resourceKind;
     }
 
     /** A plain id, e.g. {@code minecraft:resource} or {@code minecraft:dimension}. */
     public static ResourceArgument id(boolean allowTag, Collection<String> candidates) {
-        return new ResourceArgument(allowTag, false, false, false, candidates);
+        return id(allowTag, candidates, null);
+    }
+
+    /**
+     * A plain id that also suggests the data pack resources of {@code resourceKind} ({@code function},
+     * {@code minecraft:advancement} …; null for none).
+     */
+    public static ResourceArgument id(boolean allowTag, Collection<String> candidates, String resourceKind) {
+        return new ResourceArgument(allowTag, false, false, false, candidates, resourceKind);
     }
 
     /** An id with optional {@code [...]} and {@code {...}}, e.g. {@code item_stack}, {@code block_state}. */
     public static ResourceArgument withData(boolean allowTag, boolean allowWildcard, boolean allowStates,
                                             boolean allowNbt, Collection<String> candidates) {
-        return new ResourceArgument(allowTag, allowWildcard, allowStates, allowNbt, candidates);
+        return withData(allowTag, allowWildcard, allowStates, allowNbt, candidates, null);
+    }
+
+    /** Like {@link #withData(boolean, boolean, boolean, boolean, Collection)}, with tags of {@code resourceKind}. */
+    public static ResourceArgument withData(boolean allowTag, boolean allowWildcard, boolean allowStates,
+                                            boolean allowNbt, Collection<String> candidates, String resourceKind) {
+        return new ResourceArgument(allowTag, allowWildcard, allowStates, allowNbt, candidates, resourceKind);
+    }
+
+    /** The data pack resource kind this argument refers to, or null. */
+    public String resourceKind() {
+        return resourceKind;
     }
 
     @Override
@@ -124,7 +154,22 @@ public final class ResourceArgument extends TextArgument {
         if (typed.indexOf('[') >= 0 || typed.indexOf('{') >= 0) {
             return builder.buildFuture();
         }
-        return Readers.suggest(candidates, builder);
+        return Readers.suggest(suggestionCandidates(context.getSource()), builder);
+    }
+
+    private Collection<String> suggestionCandidates(Object source) {
+        if (resourceKind == null || !(source instanceof ParseSource parseSource)) {
+            return candidates;
+        }
+        DataResources resources = parseSource.resources();
+        Set<String> all = new LinkedHashSet<>(candidates);
+        all.addAll(resources.elements(resourceKind));
+        if (allowTag) {
+            for (String tag : resources.tags(resourceKind)) {
+                all.add("#" + tag);
+            }
+        }
+        return all;
     }
 
     @Override

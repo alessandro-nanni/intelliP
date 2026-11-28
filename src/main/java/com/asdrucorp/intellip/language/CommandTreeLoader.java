@@ -122,7 +122,7 @@ public final class CommandTreeLoader {
                 case "literal" -> LiteralArgumentBuilder.literal(name);
                 case "argument" -> {
                     String parser = json.get("parser").getAsString();
-                    ArgumentType<?> type = argumentTypes.create(parser, json.getAsJsonObject("properties"));
+                    ArgumentType<?> type = argumentTypes.create(name, parser, json.getAsJsonObject("properties"));
                     parserIds.put(type, parser);
                     if (!argumentTypes.isKnown(type)) {
                         unknownParsers.add(parser);

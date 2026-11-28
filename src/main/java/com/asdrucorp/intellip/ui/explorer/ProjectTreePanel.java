@@ -10,9 +10,11 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import javax.swing.AbstractAction;
+import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
 import javax.swing.DropMode;
 import javax.swing.Icon;
 import javax.swing.JButton;
@@ -23,6 +25,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
+import javax.swing.JToggleButton;
 import javax.swing.JToolBar;
 import javax.swing.JTree;
 import javax.swing.KeyStroke;
@@ -40,7 +43,9 @@ import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.GridLayout;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
@@ -55,6 +60,7 @@ import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -63,6 +69,10 @@ import java.util.function.Consumer;
 /**
  * The project tree sidebar, like VS Code's explorer. Passive: it shows the folders the presenter pushes, and reports
  * clicks, keys, drags and drops. File operations, validation and watching the disk are the presenter's.
+ *
+ * <p>The title is the project folder's name, and the folder itself is not a row, so the top level is its children.
+ * Each {@link Section} has its own tree (keeping its expansion while hidden); with more than one, tabs above the
+ * tree switch between them.
  */
 @Component
 @Lazy
@@ -104,15 +114,20 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
 
     private final CardLayout cards = new CardLayout();
     private final JPanel body = new JPanel(cards);
-    private final DefaultTreeModel model = new DefaultTreeModel(null, true);
-    private final JTree tree = new JTree(model);
-    private final InlineNameEditor nameEditor = new InlineNameEditor(tree);
-    private final Map<Path, FileNode> nodes = new HashMap<>();
+    private final JLabel title = new JLabel("Project");
+    private final JToggleButton packTabsButton = new JToggleButton(ExplorerIcons.packTabs());
+    private final JPanel tabBar = new JPanel(new GridLayout(1, 0));
+    private final CardLayout sectionCards = new CardLayout();
+    private final JPanel sectionPanel = new JPanel(sectionCards);
+    private final Map<Path, FileTree> trees = new LinkedHashMap<>();
+    private final Map<Path, JToggleButton> tabs = new LinkedHashMap<>();
     private final String revealLabel;
 
+    private ButtonGroup tabGroup = new ButtonGroup();
+    private FileTree active;
     private Listener listener;
     private boolean silentExpand;
-    /** Paths being dragged from this tree, so a drop knows it is a move and not an external copy. */
+    /** Paths being dragged from a tree, so a drop knows it is a move and not an external copy. */
     private List<Path> dragging;
 
     public ProjectTreePanel() {
@@ -122,36 +137,45 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
 
         add(createHeader(), BorderLayout.NORTH);
         body.add(createEmptyState(), EMPTY_CARD);
-        JScrollPane scroll = new JScrollPane(tree);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        body.add(scroll, TREE_CARD);
+        JPanel treeCard = new JPanel(new BorderLayout());
+        tabBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, UIManager.getColor("Component.borderColor")));
+        tabBar.setVisible(false);
+        treeCard.add(tabBar, BorderLayout.NORTH);
+        treeCard.add(sectionPanel, BorderLayout.CENTER);
+        body.add(treeCard, TREE_CARD);
         add(body, BorderLayout.CENTER);
-        configureTree();
-        setPreferredSize(new java.awt.Dimension(260, 400));
+        setPreferredSize(new Dimension(260, 400));
         cards.show(body, EMPTY_CARD);
     }
 
     private JComponent createHeader() {
-        JPanel header = new JPanel(new BorderLayout());
+        JPanel header = new JPanel(new BorderLayout(6, 0));
         header.setBorder(BorderFactory.createEmptyBorder(2, 10, 2, 4));
-        JLabel title = new JLabel("Project");
         title.setFont(title.getFont().deriveFont(Font.BOLD));
-        header.add(title, BorderLayout.WEST);
+        header.add(title, BorderLayout.CENTER);
 
         JToolBar toolbar = new JToolBar();
         toolbar.setFloatable(false);
         toolbar.setOpaque(false);
         toolbar.setBorder(BorderFactory.createEmptyBorder());
-        toolbar.add(toolButton(ExplorerIcons.newFile(), "New File…", () -> fire(l -> l.onNewFileRequested(selectedTarget()))));
-        toolbar.add(toolButton(ExplorerIcons.newFolder(), "New Folder…", () -> fire(l -> l.onNewFolderRequested(selectedTarget()))));
-        toolbar.add(toolButton(ExplorerIcons.refresh(), "Refresh from Disk", () -> fire(Listener::onRefreshRequested)));
-        toolbar.add(toolButton(ExplorerIcons.collapseAll(), "Collapse All", this::collapseAll));
+        toolbar.add(toolButton(new JButton(ExplorerIcons.newFile()), "New File…",
+                () -> fire(l -> l.onNewFileRequested(selectedTarget()))));
+        toolbar.add(toolButton(new JButton(ExplorerIcons.newFolder()), "New Folder…",
+                () -> fire(l -> l.onNewFolderRequested(selectedTarget()))));
+        toolbar.add(toolButton(new JButton(ExplorerIcons.refresh()), "Refresh from Disk", () -> fire(Listener::onRefreshRequested)));
+        toolbar.add(toolButton(new JButton(ExplorerIcons.collapseAll()), "Collapse All", () -> {
+            if (active != null) {
+                active.collapseAll();
+            }
+        }));
+        toolbar.add(toolButton(packTabsButton, "Show Packs as Tabs",
+                () -> fire(l -> l.onPackTabsToggled(packTabsButton.isSelected()))));
+        packTabsButton.setVisible(false);
         header.add(toolbar, BorderLayout.EAST);
         return header;
     }
 
-    private JButton toolButton(Icon icon, String tooltip, Runnable action) {
-        JButton button = new JButton(icon);
+    private static AbstractButton toolButton(AbstractButton button, String tooltip, Runnable action) {
         button.setToolTipText(tooltip);
         button.setFocusable(false);
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
@@ -177,75 +201,6 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
         return panel;
     }
 
-    private void configureTree() {
-        tree.setRootVisible(true);
-        tree.setShowsRootHandles(true);
-        tree.setToggleClickCount(1);
-        tree.setEditable(false);
-        tree.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
-        tree.setCellRenderer(new Renderer());
-        tree.setDragEnabled(true);
-        tree.setDropMode(DropMode.ON);
-        tree.setTransferHandler(new FilesTransferHandler());
-        ToolTipManager.sharedInstance().registerComponent(tree);
-
-        tree.addTreeWillExpandListener(new TreeWillExpandListener() {
-            @Override
-            public void treeWillExpand(TreeExpansionEvent event) {
-                FileNode node = (FileNode) event.getPath().getLastPathComponent();
-                if (!silentExpand && node.hasLoadingChild()) {
-                    fire(l -> l.onExpanded(node.path));
-                }
-            }
-
-            @Override
-            public void treeWillCollapse(TreeExpansionEvent event) {
-            }
-        });
-
-        bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "intellip.open", this::openSelection);
-        bind(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "intellip.rename", this::renameSelection);
-        bind(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "intellip.delete", this::deleteSelection);
-        bind(KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
-                "intellip.copyPath", () -> fire(l -> l.onCopyPathRequested(selectedPaths(), false)));
-        bind(KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
-                "intellip.copyRelativePath", () -> fire(l -> l.onCopyPathRequested(selectedPaths(), true)));
-
-        tree.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mousePressed(MouseEvent e) {
-                maybeShowMenu(e);
-            }
-
-            @Override
-            public void mouseReleased(MouseEvent e) {
-                maybeShowMenu(e);
-            }
-
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (!SwingUtilities.isLeftMouseButton(e) || e.getClickCount() != 1
-                        || (e.getModifiersEx() & (InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK)) != 0) {
-                    return;
-                }
-                FileNode node = nodeAt(e.getY());
-                if (node != null && node.kind == Kind.ENTRY && !node.directory) {
-                    fire(l -> l.onOpenRequested(node.path));
-                }
-            }
-        });
-    }
-
-    private void bind(KeyStroke key, String name, Runnable action) {
-        tree.getInputMap(JComponent.WHEN_FOCUSED).put(key, name);
-        tree.getActionMap().put(name, new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                action.run();
-            }
-        });
-    }
-
     // --- ProjectTreeView ---
 
     @Override
@@ -255,132 +210,109 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
 
     @Override
     public void showEmpty() {
-        nameEditor.cancel();
-        nodes.clear();
-        model.setRoot(null);
+        clearSections();
+        title.setText("Project");
+        title.setToolTipText(null);
+        packTabsButton.setVisible(false);
         cards.show(body, EMPTY_CARD);
     }
 
     @Override
     public void setRoot(Path root, String name) {
-        nameEditor.cancel();
-        nodes.clear();
-        FileNode node = new FileNode(root, name, true, Kind.ROOT);
-        node.add(FileNode.loading());
-        nodes.put(root, node);
-        model.setRoot(node);
-        expandSilently(new TreePath(node));
+        clearSections();
+        title.setText(name);
+        title.setToolTipText(root.toString());
         cards.show(body, TREE_CARD);
     }
 
     @Override
-    public void setChildren(Path directory, List<FileEntry> children) {
-        FileNode parent = nodes.get(directory);
-        if (parent == null || !parent.directory) {
+    public void setSections(List<Section> sections) {
+        Map<Path, FileTree> kept = new HashMap<>();
+        for (Section section : sections) {
+            FileTree tree = trees.get(section.root());
+            kept.put(section.root(), tree != null ? tree : new FileTree(section.root(), section.label()));
+        }
+        for (Map.Entry<Path, FileTree> old : trees.entrySet()) {
+            if (kept.get(old.getKey()) != old.getValue()) {
+                old.getValue().dispose();
+            }
+        }
+        trees.clear();
+        tabs.clear();
+        sectionPanel.removeAll();
+        tabBar.removeAll();
+        tabGroup = new ButtonGroup();
+        for (Section section : sections) {
+            FileTree tree = kept.get(section.root());
+            trees.put(section.root(), tree);
+            sectionPanel.add(tree.scroll, cardName(section.root()));
+            JToggleButton tab = new JToggleButton(section.label());
+            tab.setToolTipText(section.description() + " · " + section.root());
+            tab.setFocusable(false);
+            tab.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TAB);
+            tab.addActionListener(_ -> fire(l -> l.onSectionSelected(section.root())));
+            tabGroup.add(tab);
+            tabs.put(section.root(), tab);
+            tabBar.add(tab);
+        }
+        if (active != null && !trees.containsValue(active)) {
+            active = null;
+        }
+        tabBar.setVisible(sections.size() > 1);
+        sectionPanel.revalidate();
+        sectionPanel.repaint();
+        tabBar.revalidate();
+    }
+
+    @Override
+    public void showSection(Path root) {
+        FileTree tree = trees.get(root);
+        if (tree == null) {
             return;
         }
-        TreePath parentPath = new TreePath(parent.getPath());
-        boolean expanded = tree.isExpanded(parentPath);
+        if (active != null && active != tree) {
+            active.nameEditor.cancel();
+        }
+        active = tree;
+        sectionCards.show(sectionPanel, cardName(root));
+        tabs.get(root).setSelected(true);
+    }
 
-        Map<Path, FileEntry> wanted = new HashMap<>();
-        for (FileEntry entry : children) {
-            wanted.put(entry.path(), entry);
-        }
-        for (int i = parent.getChildCount() - 1; i >= 0; i--) {
-            FileNode child = (FileNode) parent.getChildAt(i);
-            if (child.kind == Kind.LOADING) {
-                model.removeNodeFromParent(child);
-            } else if (child.kind == Kind.ENTRY) {
-                FileEntry entry = wanted.get(child.path);
-                if (entry == null || entry.directory() != child.directory || !entry.name().equals(child.name)) {
-                    forget(child);
-                    model.removeNodeFromParent(child);
-                }
-            }
-        }
-        int offset = parent.getChildCount() > 0 && ((FileNode) parent.getChildAt(0)).kind == Kind.PLACEHOLDER ? 1 : 0;
-        for (int i = 0; i < children.size(); i++) {
-            FileEntry entry = children.get(i);
-            int index = i + offset;
-            FileNode existing = nodes.get(entry.path());
-            if (existing != null && existing.getParent() == parent) {
-                if (parent.getIndex(existing) != index) {
-                    model.removeNodeFromParent(existing);
-                    model.insertNodeInto(existing, parent, index);
-                }
-                continue;
-            }
-            FileNode node = new FileNode(entry.path(), entry.name(), entry.directory(), Kind.ENTRY);
-            if (entry.directory()) {
-                node.add(FileNode.loading());
-            }
-            nodes.put(entry.path(), node);
-            model.insertNodeInto(node, parent, index);
-        }
-        if (expanded && !tree.isExpanded(parentPath)) {
-            expandSilently(parentPath);
+    @Override
+    public void setPackTabs(boolean enabled, boolean available) {
+        packTabsButton.setSelected(enabled);
+        packTabsButton.setVisible(available);
+    }
+
+    @Override
+    public void setChildren(Path directory, List<FileEntry> children) {
+        for (FileTree tree : trees.values()) {
+            tree.setChildren(directory, children);
         }
     }
 
     @Override
     public void startCreate(Path parent, boolean folder) {
-        FileNode parentNode = nodes.get(parent);
-        if (parentNode == null) {
-            return;
+        FileTree tree = treeShowing(parent);
+        if (tree != null) {
+            tree.startCreate(parent, folder);
         }
-        nameEditor.cancel();
-        expandSilently(new TreePath(parentNode.getPath()));
-        FileNode placeholder = new FileNode(null, "", folder, Kind.PLACEHOLDER);
-        model.insertNodeInto(placeholder, parentNode, 0);
-        TreePath row = new TreePath(placeholder.getPath());
-        tree.setSelectionPath(row);
-        scrollToRow(row);
-        Runnable remove = () -> {
-            if (placeholder.getParent() != null) {
-                model.removeNodeFromParent(placeholder);
-            }
-        };
-        nameEditor.begin(row, "", 0,
-                name -> listener.validateNewName(parent, name),
-                name -> {
-                    remove.run();
-                    listener.onCreateCommitted(parent, name, folder);
-                },
-                remove);
     }
 
     @Override
     public void startRename(Path path) {
-        FileNode node = nodes.get(path);
-        if (node == null || node.kind != Kind.ENTRY) {
-            return;
+        FileTree tree = treeShowing(path);
+        if (tree != null) {
+            tree.startRename(path);
         }
-        TreePath row = new TreePath(node.getPath());
-        tree.setSelectionPath(row);
-        scrollToRow(row);
-        int dot = node.directory ? -1 : node.name.lastIndexOf('.');
-        nameEditor.begin(row, node.name, dot > 0 ? dot : node.name.length(),
-                name -> listener.validateRename(path, name),
-                name -> {
-                    if (!name.equals(node.name)) {
-                        listener.onRenameCommitted(path, name);
-                    }
-                },
-                () -> { });
     }
 
     @Override
     public void reveal(Path path) {
-        FileNode node = nodes.get(path);
-        if (node == null || nameEditor.isActive()) {
-            return;
+        FileTree tree = treeShowing(path);
+        if (tree != null) {
+            tree.reveal(path);
         }
-        TreePath row = new TreePath(node.getPath());
-        if (row.getParentPath() != null) {
-            tree.expandPath(row.getParentPath());
-        }
-        tree.setSelectionPath(row);
-        scrollToRow(row);
     }
 
     @Override
@@ -400,7 +332,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
         Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
     }
 
-    // --- gestures ---
+    // --- helpers ---
 
     private void fire(Consumer<Listener> event) {
         if (listener != null) {
@@ -408,82 +340,28 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
         }
     }
 
-    private void openSelection() {
-        TreePath lead = tree.getLeadSelectionPath();
-        if (lead == null) {
-            return;
-        }
-        FileNode node = (FileNode) lead.getLastPathComponent();
-        if (node.kind == Kind.ENTRY && !node.directory) {
-            fire(l -> l.onOpenRequested(node.path));
-        } else if (tree.isExpanded(lead)) {
-            tree.collapsePath(lead);
-        } else {
-            tree.expandPath(lead);
-        }
+    /** The visible tree if it has a row (or the hidden root) for {@code path}. */
+    private FileTree treeShowing(Path path) {
+        return active != null && active.nodes.containsKey(path) ? active : null;
     }
 
-    private void renameSelection() {
-        TreePath lead = tree.getLeadSelectionPath();
-        if (lead != null && ((FileNode) lead.getLastPathComponent()).kind == Kind.ENTRY) {
-            fire(l -> l.onRenameRequested(((FileNode) lead.getLastPathComponent()).path));
-        }
+    private Path selectedTarget() {
+        return active == null ? null : active.selectedTarget();
     }
 
-    private void deleteSelection() {
-        List<Path> selected = selectedPaths();
-        if (!selected.isEmpty()) {
-            fire(l -> l.onDeleteRequested(selected));
-        }
+    private void clearSections() {
+        trees.values().forEach(FileTree::dispose);
+        trees.clear();
+        tabs.clear();
+        tabGroup = new ButtonGroup();
+        sectionPanel.removeAll();
+        tabBar.removeAll();
+        tabBar.setVisible(false);
+        active = null;
     }
 
-    private void collapseAll() {
-        for (int row = tree.getRowCount() - 1; row > 0; row--) {
-            tree.collapseRow(row);
-        }
-    }
-
-    private void maybeShowMenu(MouseEvent e) {
-        if (!e.isPopupTrigger() || model.getRoot() == null) {
-            return;
-        }
-        FileNode node = nodeAt(e.getY());
-        if (node == null) {
-            tree.clearSelection();
-        } else {
-            TreePath row = new TreePath(node.getPath());
-            if (!tree.isPathSelected(row)) {
-                tree.setSelectionPath(row);
-            }
-        }
-        createMenu(node).show(tree, e.getX(), e.getY());
-    }
-
-    private JPopupMenu createMenu(FileNode clicked) {
-        JPopupMenu menu = new JPopupMenu();
-        List<Path> selected = selectedPaths();
-        Path target = clicked == null ? null : clicked.path;
-        boolean entry = clicked != null && clicked.kind == Kind.ENTRY;
-
-        menu.add(item("New File…", null, () -> fire(l -> l.onNewFileRequested(target))));
-        menu.add(item("New Folder…", null, () -> fire(l -> l.onNewFolderRequested(target))));
-        menu.addSeparator();
-        if (entry && selected.size() <= 1) {
-            menu.add(item("Rename…", KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), () -> fire(l -> l.onRenameRequested(target))));
-        }
-        if (entry) {
-            menu.add(item("Delete", KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelection));
-            menu.addSeparator();
-        }
-        menu.add(item("Copy Path", KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
-                () -> fire(l -> l.onCopyPathRequested(selected, false))));
-        menu.add(item("Copy Relative Path", KeyStroke.getKeyStroke(KeyEvent.VK_C,
-                        InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
-                () -> fire(l -> l.onCopyPathRequested(selected, true))));
-        menu.addSeparator();
-        menu.add(item(revealLabel, null, () -> fire(l -> l.onRevealRequested(target))));
-        menu.add(item("Refresh from Disk", null, () -> fire(Listener::onRefreshRequested)));
-        return menu;
+    private static String cardName(Path root) {
+        return root.toString();
     }
 
     private static JMenuItem item(String text, KeyStroke accelerator, Runnable action) {
@@ -493,73 +371,341 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
         return item;
     }
 
-    // --- helpers ---
+    /** One section's tree: its folder is the hidden root, its children the top level. */
+    private final class FileTree {
+        final DefaultTreeModel model = new DefaultTreeModel(null, true);
+        final JTree tree = new JTree(model);
+        final JScrollPane scroll = new JScrollPane(tree);
+        final InlineNameEditor nameEditor = new InlineNameEditor(tree);
+        final Map<Path, FileNode> nodes = new HashMap<>();
 
-    /** Selected files and folders, without the root. */
-    private List<Path> selectedPaths() {
-        List<Path> paths = new ArrayList<>();
-        TreePath[] selection = tree.getSelectionPaths();
-        if (selection != null) {
-            for (TreePath row : selection) {
-                FileNode node = (FileNode) row.getLastPathComponent();
-                if (node.kind == Kind.ENTRY) {
-                    paths.add(node.path);
+        FileTree(Path root, String name) {
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            tree.setRootVisible(false);
+            tree.setShowsRootHandles(true);
+            tree.setToggleClickCount(1);
+            tree.setEditable(false);
+            tree.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
+            tree.setCellRenderer(new Renderer());
+            tree.setDragEnabled(true);
+            tree.setDropMode(DropMode.ON);
+            tree.setTransferHandler(new FilesTransferHandler(this));
+            ToolTipManager.sharedInstance().registerComponent(tree);
+
+            tree.addTreeWillExpandListener(new TreeWillExpandListener() {
+                @Override
+                public void treeWillExpand(TreeExpansionEvent event) {
+                    FileNode node = (FileNode) event.getPath().getLastPathComponent();
+                    if (!silentExpand && node.hasLoadingChild()) {
+                        fire(l -> l.onExpanded(node.path));
+                    }
+                }
+
+                @Override
+                public void treeWillCollapse(TreeExpansionEvent event) {
+                }
+            });
+
+            bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "intellip.open", this::openSelection);
+            bind(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "intellip.rename", this::renameSelection);
+            bind(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "intellip.delete", this::deleteSelection);
+            bind(KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
+                    "intellip.copyPath", () -> fire(l -> l.onCopyPathRequested(selectedPaths(), false)));
+            bind(KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
+                    "intellip.copyRelativePath", () -> fire(l -> l.onCopyPathRequested(selectedPaths(), true)));
+
+            tree.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mousePressed(MouseEvent e) {
+                    maybeShowMenu(e);
+                }
+
+                @Override
+                public void mouseReleased(MouseEvent e) {
+                    maybeShowMenu(e);
+                }
+
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (!SwingUtilities.isLeftMouseButton(e) || e.getClickCount() != 1
+                            || (e.getModifiersEx() & (InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK)) != 0) {
+                        return;
+                    }
+                    FileNode node = nodeAt(e.getY());
+                    if (node != null && node.kind == Kind.ENTRY && !node.directory) {
+                        fire(l -> l.onOpenRequested(node.path));
+                    }
+                }
+            });
+
+            FileNode rootNode = new FileNode(root, name, true, Kind.ROOT);
+            rootNode.add(FileNode.loading());
+            nodes.put(root, rootNode);
+            model.setRoot(rootNode);
+            expandSilently(new TreePath(rootNode));
+        }
+
+        void dispose() {
+            nameEditor.cancel();
+        }
+
+        private void bind(KeyStroke key, String name, Runnable action) {
+            tree.getInputMap(JComponent.WHEN_FOCUSED).put(key, name);
+            tree.getActionMap().put(name, new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    action.run();
+                }
+            });
+        }
+
+        void setChildren(Path directory, List<FileEntry> children) {
+            FileNode parent = nodes.get(directory);
+            if (parent == null || !parent.directory) {
+                return;
+            }
+            TreePath parentPath = new TreePath(parent.getPath());
+            boolean expanded = tree.isExpanded(parentPath) || parent.kind == Kind.ROOT;
+
+            Map<Path, FileEntry> wanted = new HashMap<>();
+            for (FileEntry entry : children) {
+                wanted.put(entry.path(), entry);
+            }
+            for (int i = parent.getChildCount() - 1; i >= 0; i--) {
+                FileNode child = (FileNode) parent.getChildAt(i);
+                if (child.kind == Kind.LOADING) {
+                    model.removeNodeFromParent(child);
+                } else if (child.kind == Kind.ENTRY) {
+                    FileEntry entry = wanted.get(child.path);
+                    if (entry == null || entry.directory() != child.directory || !entry.name().equals(child.name)) {
+                        forget(child);
+                        model.removeNodeFromParent(child);
+                    }
                 }
             }
+            int offset = parent.getChildCount() > 0 && ((FileNode) parent.getChildAt(0)).kind == Kind.PLACEHOLDER ? 1 : 0;
+            for (int i = 0; i < children.size(); i++) {
+                FileEntry entry = children.get(i);
+                int index = i + offset;
+                FileNode existing = nodes.get(entry.path());
+                if (existing != null && existing.getParent() == parent) {
+                    if (parent.getIndex(existing) != index) {
+                        model.removeNodeFromParent(existing);
+                        model.insertNodeInto(existing, parent, index);
+                    }
+                    continue;
+                }
+                FileNode node = new FileNode(entry.path(), entry.name(), entry.directory(), Kind.ENTRY);
+                if (entry.directory()) {
+                    node.add(FileNode.loading());
+                }
+                nodes.put(entry.path(), node);
+                model.insertNodeInto(node, parent, index);
+            }
+            if (expanded && !tree.isExpanded(parentPath)) {
+                expandSilently(parentPath);
+            }
         }
-        return paths;
+
+        void startCreate(Path parent, boolean folder) {
+            FileNode parentNode = nodes.get(parent);
+            if (parentNode == null) {
+                return;
+            }
+            nameEditor.cancel();
+            expandSilently(new TreePath(parentNode.getPath()));
+            FileNode placeholder = new FileNode(null, "", folder, Kind.PLACEHOLDER);
+            model.insertNodeInto(placeholder, parentNode, 0);
+            TreePath row = new TreePath(placeholder.getPath());
+            tree.setSelectionPath(row);
+            scrollToRow(row);
+            Runnable remove = () -> {
+                if (placeholder.getParent() != null) {
+                    model.removeNodeFromParent(placeholder);
+                }
+            };
+            nameEditor.begin(row, "", 0,
+                    name -> listener.validateNewName(parent, name),
+                    name -> {
+                        remove.run();
+                        listener.onCreateCommitted(parent, name, folder);
+                    },
+                    remove);
+        }
+
+        void startRename(Path path) {
+            FileNode node = nodes.get(path);
+            if (node == null || node.kind != Kind.ENTRY) {
+                return;
+            }
+            TreePath row = new TreePath(node.getPath());
+            tree.setSelectionPath(row);
+            scrollToRow(row);
+            int dot = node.directory ? -1 : node.name.lastIndexOf('.');
+            nameEditor.begin(row, node.name, dot > 0 ? dot : node.name.length(),
+                    name -> listener.validateRename(path, name),
+                    name -> {
+                        if (!name.equals(node.name)) {
+                            listener.onRenameCommitted(path, name);
+                        }
+                    },
+                    () -> { });
+        }
+
+        void reveal(Path path) {
+            FileNode node = nodes.get(path);
+            if (node == null || node.kind != Kind.ENTRY || nameEditor.isActive()) {
+                return;
+            }
+            TreePath row = new TreePath(node.getPath());
+            if (row.getParentPath() != null) {
+                tree.expandPath(row.getParentPath());
+            }
+            tree.setSelectionPath(row);
+            scrollToRow(row);
+        }
+
+        void collapseAll() {
+            for (int row = tree.getRowCount() - 1; row >= 0; row--) {
+                tree.collapseRow(row);
+            }
+        }
+
+        private void openSelection() {
+            TreePath lead = tree.getLeadSelectionPath();
+            if (lead == null) {
+                return;
+            }
+            FileNode node = (FileNode) lead.getLastPathComponent();
+            if (node.kind == Kind.ENTRY && !node.directory) {
+                fire(l -> l.onOpenRequested(node.path));
+            } else if (tree.isExpanded(lead)) {
+                tree.collapsePath(lead);
+            } else {
+                tree.expandPath(lead);
+            }
+        }
+
+        private void renameSelection() {
+            TreePath lead = tree.getLeadSelectionPath();
+            if (lead != null && ((FileNode) lead.getLastPathComponent()).kind == Kind.ENTRY) {
+                fire(l -> l.onRenameRequested(((FileNode) lead.getLastPathComponent()).path));
+            }
+        }
+
+        private void deleteSelection() {
+            List<Path> selected = selectedPaths();
+            if (!selected.isEmpty()) {
+                fire(l -> l.onDeleteRequested(selected));
+            }
+        }
+
+        private void maybeShowMenu(MouseEvent e) {
+            if (!e.isPopupTrigger()) {
+                return;
+            }
+            FileNode node = nodeAt(e.getY());
+            if (node == null) {
+                tree.clearSelection();
+            } else {
+                TreePath row = new TreePath(node.getPath());
+                if (!tree.isPathSelected(row)) {
+                    tree.setSelectionPath(row);
+                }
+            }
+            createMenu(node).show(tree, e.getX(), e.getY());
+        }
+
+        private JPopupMenu createMenu(FileNode clicked) {
+            JPopupMenu menu = new JPopupMenu();
+            List<Path> selected = selectedPaths();
+            boolean entry = clicked != null && clicked.kind == Kind.ENTRY;
+            Path target = entry ? clicked.path : null;
+
+            menu.add(item("New File…", null, () -> fire(l -> l.onNewFileRequested(target))));
+            menu.add(item("New Folder…", null, () -> fire(l -> l.onNewFolderRequested(target))));
+            menu.addSeparator();
+            if (entry && selected.size() <= 1) {
+                menu.add(item("Rename…", KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), () -> fire(l -> l.onRenameRequested(target))));
+            }
+            if (entry) {
+                menu.add(item("Delete", KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelection));
+                menu.addSeparator();
+            }
+            menu.add(item("Copy Path", KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
+                    () -> fire(l -> l.onCopyPathRequested(selected, false))));
+            menu.add(item("Copy Relative Path", KeyStroke.getKeyStroke(KeyEvent.VK_C,
+                            InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
+                    () -> fire(l -> l.onCopyPathRequested(selected, true))));
+            menu.addSeparator();
+            menu.add(item(revealLabel, null, () -> fire(l -> l.onRevealRequested(target))));
+            menu.add(item("Refresh from Disk", null, () -> fire(Listener::onRefreshRequested)));
+            return menu;
+        }
+
+        /** Selected files and folders. */
+        List<Path> selectedPaths() {
+            List<Path> paths = new ArrayList<>();
+            TreePath[] selection = tree.getSelectionPaths();
+            if (selection != null) {
+                for (TreePath row : selection) {
+                    FileNode node = (FileNode) row.getLastPathComponent();
+                    if (node.kind == Kind.ENTRY) {
+                        paths.add(node.path);
+                    }
+                }
+            }
+            return paths;
+        }
+
+        /** The selected file or folder that "New File" should go next to, or {@code null} for the section's top level. */
+        Path selectedTarget() {
+            TreePath lead = tree.getLeadSelectionPath();
+            if (lead == null) {
+                return null;
+            }
+            FileNode node = (FileNode) lead.getLastPathComponent();
+            return node.kind == Kind.ENTRY ? node.path : null;
+        }
+
+        /** The row under {@code y}, across the full width (FlatLaf paints wide selection). */
+        private FileNode nodeAt(int y) {
+            int row = tree.getClosestRowForLocation(0, y);
+            Rectangle bounds = row < 0 ? null : tree.getRowBounds(row);
+            if (bounds == null || y < bounds.y || y >= bounds.y + bounds.height) {
+                return null;
+            }
+            return (FileNode) tree.getPathForRow(row).getLastPathComponent();
+        }
+
+        private void expandSilently(TreePath path) {
+            silentExpand = true;
+            try {
+                tree.expandPath(path);
+            } finally {
+                silentExpand = false;
+            }
+        }
+
+        private void scrollToRow(TreePath row) {
+            Rectangle bounds = tree.getPathBounds(row);
+            if (bounds != null) {
+                tree.scrollRectToVisible(new Rectangle(0, bounds.y, 1, bounds.height));
+            }
+        }
+
+        /** Drops {@code node} and everything below it from the path index. */
+        private void forget(FileNode node) {
+            if (node.path != null && nodes.get(node.path) == node) {
+                nodes.remove(node.path);
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                forget((FileNode) node.getChildAt(i));
+            }
+        }
     }
 
-    /** The selected file or folder that "New File" should go next to, or {@code null} for the root. */
-    private Path selectedTarget() {
-        TreePath lead = tree.getLeadSelectionPath();
-        if (lead == null) {
-            return null;
-        }
-        FileNode node = (FileNode) lead.getLastPathComponent();
-        return node.kind == Kind.ENTRY ? node.path : null;
-    }
-
-    /** The row under {@code y}, across the full width (FlatLaf paints wide selection). */
-    private FileNode nodeAt(int y) {
-        int row = tree.getClosestRowForLocation(0, y);
-        Rectangle bounds = row < 0 ? null : tree.getRowBounds(row);
-        if (bounds == null || y < bounds.y || y >= bounds.y + bounds.height) {
-            return null;
-        }
-        return (FileNode) tree.getPathForRow(row).getLastPathComponent();
-    }
-
-    private void expandSilently(TreePath path) {
-        silentExpand = true;
-        try {
-            tree.expandPath(path);
-        } finally {
-            silentExpand = false;
-        }
-    }
-
-    private void scrollToRow(TreePath row) {
-        Rectangle bounds = tree.getPathBounds(row);
-        if (bounds != null) {
-            tree.scrollRectToVisible(new Rectangle(0, bounds.y, 1, bounds.height));
-        }
-    }
-
-    /** Drops {@code node} and everything below it from the path index. */
-    private void forget(FileNode node) {
-        if (node.path != null && nodes.get(node.path) == node) {
-            nodes.remove(node.path);
-        }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            forget((FileNode) node.getChildAt(i));
-        }
-    }
-
-    /**
-     * Labels rows with names; the root in bold, placeholders blank. FlatLaf hides the default tree icons, so the
-     * folder and file icons are set here.
-     */
+    /** Labels rows with names; placeholders blank. FlatLaf hides the default tree icons, so they are set here. */
     private static final class Renderer extends DefaultTreeCellRenderer {
         private final Icon folder = new FlatTreeClosedIcon();
         private final Icon openFolder = new FlatTreeOpenIcon();
@@ -570,7 +716,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                                                                boolean leaf, int row, boolean hasFocus) {
             super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, hasFocus);
             FileNode node = (FileNode) value;
-            setFont(node.kind == Kind.ROOT ? tree.getFont().deriveFont(Font.BOLD) : tree.getFont());
+            setFont(tree.getFont());
             setToolTipText(node.path == null ? null : node.path.toString());
             switch (node.kind) {
                 case LOADING -> {
@@ -591,6 +737,12 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     /** Drags entries out as files (into Explorer too), moves them on drop inside the tree, copies files dropped from outside. */
     private final class FilesTransferHandler extends TransferHandler {
 
+        private final FileTree owner;
+
+        FilesTransferHandler(FileTree owner) {
+            this.owner = owner;
+        }
+
         @Override
         public int getSourceActions(JComponent c) {
             return COPY_OR_MOVE;
@@ -598,8 +750,8 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
 
         @Override
         protected Transferable createTransferable(JComponent c) {
-            List<Path> selected = selectedPaths();
-            if (selected.isEmpty() || nameEditor.isActive()) {
+            List<Path> selected = owner.selectedPaths();
+            if (selected.isEmpty() || owner.nameEditor.isActive()) {
                 return null;
             }
             dragging = selected;
@@ -671,11 +823,11 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
             return true;
         }
 
-        /** The folder a drop goes into: the folder under the pointer, or the folder of the file under it. */
+        /** The folder a drop goes into: the folder under the pointer, the folder of the file under it, or the top level. */
         private Path dropTarget(TransferSupport support) {
             JTree.DropLocation location = (JTree.DropLocation) support.getDropLocation();
             TreePath row = location.getPath();
-            FileNode node = (FileNode) (row == null ? model.getRoot() : row.getLastPathComponent());
+            FileNode node = (FileNode) (row == null ? owner.model.getRoot() : row.getLastPathComponent());
             while (node != null && (node.kind == Kind.PLACEHOLDER || node.kind == Kind.LOADING || !node.directory)) {
                 node = (FileNode) node.getParent();
             }

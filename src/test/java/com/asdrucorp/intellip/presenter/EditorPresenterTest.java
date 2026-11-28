@@ -88,6 +88,22 @@ class EditorPresenterTest {
     }
 
     @Test
+    void dataPackFilesExtendCompletionAndSurviveANewGrammar() {
+        presenter.attach(view);
+        String text = "function my_pack:";
+
+        presenter.setDataPackFiles(List.of("my_pack/function/tick.mcfunction"));
+
+        assertThat(view.languageSupport.complete(text, text.length()).items())
+                .extracting(com.asdrucorp.intellip.language.CompletionItem::insertText).containsExactly("my_pack:tick");
+
+        presenter.onMinecraftDataChanged(new MinecraftDataChangedEvent(FallbackGrammar.languageSupport()));
+
+        assertThat(view.languageSupport.complete(text, text.length()).items())
+                .extracting(com.asdrucorp.intellip.language.CompletionItem::insertText).containsExactly("my_pack:tick");
+    }
+
+    @Test
     void caretMovesAreForwarded() {
         List<String> positions = new ArrayList<>();
         presenter.setCaretObserver((line, column) -> positions.add(line + ":" + column));

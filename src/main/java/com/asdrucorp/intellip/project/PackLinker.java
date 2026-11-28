@@ -2,30 +2,40 @@ package com.asdrucorp.intellip.project;
 
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /**
- * Links a pack folder from the project into Minecraft (a world's {@code datapacks/}, the game's
+ * Links pack folders from the project into Minecraft (a world's {@code datapacks/}, the game's
  * {@code resourcepacks/}) so the game always sees the files being edited.
  *
- * <p>A symbolic link is tried first. Creating one on Windows needs Developer Mode or admin rights, so on Windows
- * a directory junction ({@code mklink /J}) is used when that fails: junctions need no privileges.
+ * <p>Only real symbolic links work: Minecraft rejects junctions in worlds ("Allowing Junctions is not supported")
+ * whatever {@code allowed_symlinks.txt} says. Windows lets only administrators create symbolic links unless
+ * Developer Mode is on, so when a direct attempt is refused the links are created by one elevated process, which
+ * shows a single UAC prompt for all of them.
  */
 public final class PackLinker {
 
-    public enum LinkKind {
-        SYMBOLIC_LINK("symbolic link"), JUNCTION("junction");
+    /** A link to create: {@code link} will point at the {@code target} folder. */
+    public record Link(Path link, Path target) {
+    }
+
+    public enum Method {
+        DIRECT("symbolic link"), ELEVATED("symbolic link, created as administrator");
 
         private final String label;
 
-        LinkKind(String label) {
+        Method(String label) {
             this.label = label;
         }
 
@@ -35,39 +45,78 @@ public final class PackLinker {
         }
     }
 
+    /** Creates symbolic links with administrator rights. */
+    @FunctionalInterface
+    public interface Elevation {
+        void createSymbolicLinks(List<Link> links) throws IOException, InterruptedException;
+    }
+
+    /** Creates one symbolic link without elevation ({@link Files#createSymbolicLink} in production). */
+    @FunctionalInterface
+    interface Direct {
+        void createSymbolicLink(Path link, Path target) throws IOException;
+    }
+
     private final boolean windows;
+    private final Elevation elevation;
+    private final Direct direct;
 
     public PackLinker() {
-        this(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win"));
+        this(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win"), PackLinker::elevateWithUac);
     }
 
-    PackLinker(boolean windows) {
+    public PackLinker(boolean windows, Elevation elevation) {
+        this(windows, elevation, (link, target) -> Files.createSymbolicLink(link, target));
+    }
+
+    PackLinker(boolean windows, Elevation elevation, Direct direct) {
         this.windows = windows;
+        this.elevation = elevation;
+        this.direct = direct;
     }
 
-    /** Creates {@code link} pointing at the {@code target} folder. Fails if anything already exists at {@code link}. */
-    public LinkKind link(Path link, Path target) throws IOException, InterruptedException {
-        if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
-            throw new FileAlreadyExistsException(link.toString(), null, "already exists");
+    /**
+     * Creates every link, or none if any path is already taken. Returns {@link Method#ELEVATED} if Windows refused
+     * a direct symbolic link and the links had to be created through UAC.
+     */
+    public Method link(List<Link> links) throws IOException, InterruptedException {
+        List<Link> absolute = new ArrayList<>();
+        for (Link link : links) {
+            if (Files.exists(link.link(), LinkOption.NOFOLLOW_LINKS)) {
+                throw new FileAlreadyExistsException(link.link().toString(), null, "already exists");
+            }
+            absolute.add(new Link(link.link().toAbsolutePath(), link.target().toAbsolutePath().normalize()));
         }
-        Path absoluteTarget = target.toAbsolutePath().normalize();
-        Files.createDirectories(link.toAbsolutePath().getParent());
+        for (Link link : absolute) {
+            Files.createDirectories(link.link().getParent());
+        }
+
+        List<Link> remaining = new ArrayList<>(absolute);
         try {
-            Files.createSymbolicLink(link, absoluteTarget);
-            return LinkKind.SYMBOLIC_LINK;
+            while (!remaining.isEmpty()) {
+                direct.createSymbolicLink(remaining.getFirst().link(), remaining.getFirst().target());
+                remaining.removeFirst();
+            }
+            return Method.DIRECT;
         } catch (IOException | UnsupportedOperationException e) {
             if (!windows) {
                 throw e instanceof IOException io ? io : new IOException("Symbolic links are not supported here", e);
             }
-            createJunction(link, absoluteTarget);
-            return LinkKind.JUNCTION;
         }
+        try {
+            elevation.createSymbolicLinks(remaining);
+        } catch (IOException e) {
+            throw new IOException(e.getMessage() + ". Windows only lets administrators create symbolic links"
+                    + " unless Developer Mode is on (Settings > System > For developers), and Minecraft does not"
+                    + " accept junctions", e);
+        }
+        return Method.ELEVATED;
     }
 
     /**
-     * Minecraft (1.20+) refuses to load a world that contains symbolic links unless their target is listed in
-     * {@code <game dir>/allowed_symlinks.txt}. Adds {@code target} as a plain path line, which the game matches
-     * as a path prefix. Returns false if the target was already listed.
+     * Minecraft (1.20+) refuses to load a world or pack folder that contains symbolic links unless their target is
+     * listed in {@code <game dir>/allowed_symlinks.txt}. Adds {@code target} as a plain path line, which the game
+     * matches as a path prefix. Returns false if the target was already listed.
      */
     public boolean allowSymlinkTarget(Path gameDirectory, Path target) throws IOException {
         Path file = gameDirectory.resolve("allowed_symlinks.txt");
@@ -83,17 +132,45 @@ public final class PackLinker {
         return true;
     }
 
-    private static void createJunction(Path link, Path target) throws IOException, InterruptedException {
-        Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString())
+    /** Runs the {@code New-Item -ItemType SymbolicLink} calls in one elevated PowerShell: one UAC prompt. */
+    static void elevateWithUac(List<Link> links) throws IOException, InterruptedException {
+        String elevated = links.stream()
+                .map(link -> "New-Item -ItemType SymbolicLink -Path %s -Target %s -ErrorAction Stop | Out-Null"
+                        .formatted(quote(link.link()), quote(link.target())))
+                .collect(Collectors.joining("\n"));
+        String script = """
+                try {
+                %s
+                } catch { exit 1 }
+                exit 0
+                """.formatted(elevated);
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        String launcher = """
+                $p = Start-Process -FilePath powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
+                    -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','%s'
+                exit $p.ExitCode
+                """.formatted(encoded);
+        Process process = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", launcher)
                 .redirectErrorStream(true)
                 .start();
         String output = new String(process.getInputStream().readAllBytes(), Charset.defaultCharset()).strip();
-        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+        if (!process.waitFor(3, TimeUnit.MINUTES)) {
             process.destroyForcibly();
-            throw new IOException("mklink /J timed out");
+            throw new IOException("The administrator prompt timed out");
         }
-        if (process.exitValue() != 0 || !Files.isDirectory(link)) {
-            throw new IOException("Could not create a junction at " + link + ": " + output);
+        if (process.exitValue() != 0) {
+            throw new IOException(output.contains("canceled") ? "The administrator prompt was declined"
+                    : "Creating the symbolic links as administrator failed");
         }
+        for (Link link : links) {
+            if (!Files.isSymbolicLink(link.link())) {
+                throw new IOException("No symbolic link was created at " + link.link());
+            }
+        }
+    }
+
+    /** A PowerShell single-quoted string: only {@code '} needs escaping, by doubling it. */
+    private static String quote(Path path) {
+        return "'" + path.toString().replace("'", "''") + "'";
     }
 }

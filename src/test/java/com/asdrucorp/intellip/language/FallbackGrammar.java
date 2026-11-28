@@ -20,8 +20,13 @@ public final class FallbackGrammar {
                 .load(read("/minecraft/fallback/commands.json"), "fallback");
     }
 
+    /** The fallback grammar with the fallback data pack layout and no vanilla data. */
     public static McFunctionLanguageSupport languageSupport() {
-        return new McFunctionLanguageSupport(grammar());
+        return new McFunctionLanguageSupport(grammar(), new DataResources(layout(), DataPackContents.EMPTY));
+    }
+
+    public static DataPackLayout layout() {
+        return DataPackLayout.fromReport(read("/minecraft/fallback/datapack.json"));
     }
 
     static JsonObject read(String path) {

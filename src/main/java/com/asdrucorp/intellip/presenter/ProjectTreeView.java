@@ -8,8 +8,20 @@ import java.util.List;
 /**
  * The passive project tree (the explorer sidebar). Folders load lazily: the view shows a folder's children only
  * after the presenter pushed them with {@link #setChildren}, and asks for them with {@link Listener#onExpanded}.
+ *
+ * <p>The tree is split into {@linkplain Section sections}, one visible at a time: either the whole project, or one
+ * per pack (data pack, resource pack) with tabs to switch between them. A section's root folder is not shown as a
+ * row; its children are the top level.
  */
 public interface ProjectTreeView {
+
+    /**
+     * @param root        the folder whose children are the top level of this section
+     * @param label       the tab title, e.g. "datapack"
+     * @param description the tab tooltip, e.g. "Data pack"
+     */
+    record Section(Path root, String label, String description) {
+    }
 
     interface Listener {
         void onOpenFolderRequested();
@@ -51,6 +63,12 @@ public interface ProjectTreeView {
         void onRevealRequested(Path path);
 
         void onRefreshRequested();
+
+        /** A section tab was clicked. */
+        void onSectionSelected(Path root);
+
+        /** The "one tab per pack" option was switched. */
+        void onPackTabsToggled(boolean enabled);
     }
 
     void setListener(Listener listener);
@@ -58,8 +76,20 @@ public interface ProjectTreeView {
     /** No folder is open. */
     void showEmpty();
 
-    /** Replaces the whole tree with an unloaded root folder. */
+    /** A new project folder: shows {@code name} as the sidebar title and clears every section. */
     void setRoot(Path root, String name);
+
+    /**
+     * Replaces the sections. A section whose root was already shown keeps its tree (expansion, selection); new ones
+     * start unloaded. Tabs are shown only for more than one section.
+     */
+    void setSections(List<Section> sections);
+
+    /** Makes the section rooted at {@code root} the visible one. */
+    void showSection(Path root);
+
+    /** The state of the "one tab per pack" option; {@code available} is false when the project has fewer than two packs. */
+    void setPackTabs(boolean enabled, boolean available);
 
     /**
      * The current children of a folder, in display order. Entries that are still there keep their expansion and
@@ -73,7 +103,7 @@ public interface ProjectTreeView {
     /** Shows an inline name field over {@code path}. */
     void startRename(Path path);
 
-    /** Expands the folders above {@code path}, selects it and scrolls to it. */
+    /** Expands the folders above {@code path} in the visible section, selects it and scrolls to it. */
     void reveal(Path path);
 
     /** Asks a yes/no question; blocks until answered. */

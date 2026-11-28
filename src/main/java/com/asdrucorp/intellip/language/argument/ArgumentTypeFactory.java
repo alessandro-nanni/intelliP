@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.language.argument;
 
+import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.TokenKind;
 import com.google.gson.JsonObject;
@@ -12,10 +13,17 @@ import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Maps a {@code commands.json} parser id plus its {@code properties} to a Brigadier {@link ArgumentType}.
  * Unknown parsers become a {@link GreedyTokenArgument}; they never fail.
+ *
+ * <p>Arguments that refer to data pack resources get the resource kind to suggest from (see
+ * {@link DataPackLayout}). Most say it themselves: resource parsers carry a {@code registry} property, and
+ * {@code function}, {@code loot_table}, {@code loot_predicate}, {@code loot_modifier} and {@code dialog} name it in the
+ * parser id. Before 1.20.5 the game used a plain {@code resource_location} with a server-side suggestion provider
+ * that the report does not record; for those, the argument's name in the tree decides ({@link #LEGACY_NAMED_KINDS}).
  */
 public final class ArgumentTypeFactory {
 
@@ -28,6 +36,20 @@ public final class ArgumentTypeFactory {
     private static final String NUMBER = "-?\\d+(\\.\\d+)?";
     private static final String INT = "-?\\d+";
 
+    /**
+     * Resource kinds of {@code minecraft:resource_location} arguments by their name in the command tree, for the
+     * versions where advancements, recipes, loot tables, predicates and item modifiers had no dedicated parser or
+     * registry property ({@code advancement grant <targets> only <advancement>}, {@code place template <template>}).
+     */
+    private static final Map<String, String> LEGACY_NAMED_KINDS = Map.of(
+            "advancement", "minecraft:advancement",
+            "recipe", "minecraft:recipe",
+            "loot_table", "minecraft:loot_table",
+            "predicate", "minecraft:predicate",
+            "modifier", "minecraft:item_modifier",
+            "template", DataPackLayout.STRUCTURE,
+            "function", DataPackLayout.FUNCTION);
+
     private final RegistryData registries;
 
     public ArgumentTypeFactory(RegistryData registries) {
@@ -39,7 +61,17 @@ public final class ArgumentTypeFactory {
     }
 
     public ArgumentType<?> create(String parser, JsonObject properties) {
+        return create("", parser, properties);
+    }
+
+    /**
+     * @param name       the argument's name in the command tree, e.g. {@code targets} or {@code advancement}
+     * @param parser     the parser id, e.g. {@code minecraft:entity}
+     * @param properties the parser's properties, may be null
+     */
+    public ArgumentType<?> create(String name, String parser, JsonObject properties) {
         JsonObject props = properties == null ? new JsonObject() : properties;
+        String registry = stringProp(props, "registry", "");
         return switch (parser) {
             // Brigadier's own types
             case "brigadier:bool" -> BoolArgumentType.bool();
@@ -75,23 +107,26 @@ public final class ArgumentTypeFactory {
 
             // Resource locations
             case "minecraft:resource", "minecraft:resource_key" ->
-                    ResourceArgument.id(false, registries.entries(stringProp(props, "registry", "")));
+                    ResourceArgument.id(false, registries.entries(registry), registryKind(registry));
             case "minecraft:resource_or_tag", "minecraft:resource_or_tag_key", "minecraft:resource_selector" ->
-                    ResourceArgument.id(true, registries.entries(stringProp(props, "registry", "")));
-            case "minecraft:resource_location", "minecraft:loot_table", "minecraft:loot_predicate",
-                 "minecraft:loot_modifier", "minecraft:dialog" -> ResourceArgument.id(false, List.of());
-            case "minecraft:function" -> ResourceArgument.id(true, List.of());
-            case "minecraft:dimension" -> ResourceArgument.id(false, DIMENSIONS);
+                    ResourceArgument.id(true, registries.entries(registry), registryKind(registry));
+            case "minecraft:resource_location" -> ResourceArgument.id(false, List.of(), LEGACY_NAMED_KINDS.get(name));
+            case "minecraft:loot_table" -> ResourceArgument.id(false, List.of(), "minecraft:loot_table");
+            case "minecraft:loot_predicate" -> ResourceArgument.id(false, List.of(), "minecraft:predicate");
+            case "minecraft:loot_modifier" -> ResourceArgument.id(false, List.of(), "minecraft:item_modifier");
+            case "minecraft:dialog" -> ResourceArgument.id(false, List.of(), "minecraft:dialog");
+            case "minecraft:function" -> ResourceArgument.id(true, List.of(), DataPackLayout.FUNCTION);
+            case "minecraft:dimension" -> ResourceArgument.id(false, DIMENSIONS, "minecraft:dimension");
             case "minecraft:entity_summon" -> ResourceArgument.id(false, registries.entries("minecraft:entity_type"));
             case "minecraft:mob_effect" -> ResourceArgument.id(false, registries.entries("minecraft:mob_effect"));
             case "minecraft:item_stack" ->
                     ResourceArgument.withData(false, false, true, true, registries.entries("minecraft:item"));
             case "minecraft:item_predicate" ->
-                    ResourceArgument.withData(true, true, true, true, registries.entries("minecraft:item"));
+                    ResourceArgument.withData(true, true, true, true, registries.entries("minecraft:item"), "minecraft:item");
             case "minecraft:block_state" ->
                     ResourceArgument.withData(false, false, true, true, registries.entries("minecraft:block"));
             case "minecraft:block_predicate" ->
-                    ResourceArgument.withData(true, false, true, true, registries.entries("minecraft:block"));
+                    ResourceArgument.withData(true, false, true, true, registries.entries("minecraft:block"), "minecraft:block");
             case "minecraft:particle" ->
                     ResourceArgument.withData(false, false, false, true, registries.entries("minecraft:particle_type"));
 
@@ -133,6 +168,10 @@ public final class ArgumentTypeFactory {
 
             default -> new GreedyTokenArgument(parser);
         };
+    }
+
+    private static String registryKind(String registry) {
+        return registry.isEmpty() ? null : RegistryData.normalize(registry);
     }
 
     private static int intProp(JsonObject props, String key, int fallback) {

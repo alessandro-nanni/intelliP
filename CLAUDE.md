@@ -143,9 +143,12 @@ Rules. These are hard constraints; check every change against them:
   result. Formats ≥ 82 (data) / 65 (resource) get `min_format`/`max_format` as `[major, minor]`; older ones get
   `pack_format`. Data format ≥ 45 uses singular folders (`function/`).
 - Test world links: `<world>/datapacks/<name>` and `<game dir>/resourcepacks/<name>`, where the game dir is the
-  parent of the world's `saves/` folder (works for launcher instances too). `PackLinker` tries a symbolic link,
-  then a junction (`mklink /J`) on Windows, and adds the data pack target to `allowed_symlinks.txt`, which
-  Minecraft 1.20+ requires for symlinks inside worlds. Link and git failures are warnings, not errors.
+  parent of the world's `saves/` folder (works for launcher instances too). Links must be **real symbolic
+  links**: Minecraft rejects junctions in worlds ("Allowing Junctions is not supported") even when they are
+  allow-listed, so never fall back to `mklink /J`. Without Developer Mode, Windows only lets administrators create
+  symlinks, so `PackLinker` then creates all links in one elevated PowerShell (a single UAC prompt). Both pack
+  targets are added to `allowed_symlinks.txt` (required since 1.20). Tests use `TestLinkers` and never elevate.
+  Link and git failures are warnings, not errors.
 
 ## Project tree (explorer sidebar)
 
@@ -159,6 +162,10 @@ Rules. These are hard constraints; check every change against them:
   On Windows the watcher uses one recursive `FILE_TREE` registration, because a handle per folder would stop Windows
   from renaming or deleting parent folders. Do not switch it to per-folder registration there.
 - `ProjectFiles.delete` never follows symbolic links or junctions (pack links into worlds are junctions).
+- The sidebar title is the project folder's name; the folder itself is not a row. With two or more packs (sub folders
+  with `pack.mcmeta`, `assets/` = resource pack) and `intellip.explorer.pack-tabs` on, each pack is a section with a
+  tab, and the header toggle switches back to the whole project. Each section keeps its own `JTree`, so expansion
+  survives tab switches; revealing a file in another pack switches tabs.
 - Hidden names come from `intellip.explorer.exclude`.
 
 ## Syntax highlighting
@@ -186,6 +193,23 @@ Rules. These are hard constraints; check every change against them:
 - Registry-backed arguments (`minecraft:resource`, `item_stack`, `block_state` …) suggest from
   `registries.json`. Suggestions match with or without the `minecraft:` namespace.
 - Auto-popup triggers: letters, space, `@`, `:`, `#`, `~`, `^`, `[`, `,`. Ctrl+Space always works.
+
+### Data pack resources (functions, advancements, loot tables, tags …)
+
+- Data-driven arguments suggest from `DataResources` = a `DataPackLayout` (which folder holds which kind) applied to
+  `DataPackContents` (file paths relative to `data/`). Argument types get them via `ParseSource`, used only for completion.
+  Parsing and diagnostics never depend on them.
+- **The layout comes from the game**: `reports/datapack.json` lists every registry with `elements`/`tags` flags, plus
+  `function`/`structure` with their format. Versions without that report use `DataPackLayout.legacy(singular)`, driven by
+  the pack format (format < 45 has the seven plural folders). Do not add per-registry folder tables.
+- **Vanilla data** is the `data/` folder of the version's game jar (`VanillaDataPack`: names only, nested bundler jar or the
+  generator's extracted copy), cached as `<cache>/<version>/vanilla-data.txt`. Feature packs (`data/minecraft/datapacks/`) are skipped.
+- **Project data**: `DataPackScanner` lists `data/` of the project folder or of its direct sub folders that are data packs.
+  `DataPackIndexer` rescans when a watched folder changes and hands the list to `EditorPresenter.setDataPackFiles`,
+  which calls `LanguageSupport.withDataPackFiles`. Folders of another version (`functions/` on 1.21+) are not suggested.
+- Argument → kind (`ArgumentTypeFactory`): the `registry` property, or the parser id (`function`, `loot_table` →
+  `minecraft:loot_table`, `loot_predicate` → `minecraft:predicate`, `loot_modifier` → `minecraft:item_modifier`, `dialog`).
+  Old `resource_location` arguments map by node name (`advancement`, `recipe`, `template` …).
 
 ## Hyperlinks (next milestone, design agreed)
 

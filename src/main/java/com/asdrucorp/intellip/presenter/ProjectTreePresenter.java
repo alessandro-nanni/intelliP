@@ -1,8 +1,10 @@
 package com.asdrucorp.intellip.presenter;
 
+import com.asdrucorp.intellip.IntelliPProperties;
 import com.asdrucorp.intellip.project.FileEntry;
 import com.asdrucorp.intellip.project.FileManager;
 import com.asdrucorp.intellip.project.FileWatcher;
+import com.asdrucorp.intellip.project.PackFolder;
 import com.asdrucorp.intellip.project.ProjectFiles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +32,10 @@ import java.util.stream.Collectors;
  * <p>Only folders the user has opened are listed and watched ({@link #loaded}). Disk work runs on one background
  * thread, so listings and file operations never race each other; results return through {@link UiExecutor} and
  * are dropped if another folder was opened in the meantime ({@link #generation}).
+ *
+ * <p>With the pack tabs option on and at least two packs in the project folder, each pack is its own section with a
+ * tab, so the data pack and the resource pack can be switched without scrolling. Otherwise the whole project is
+ * one section.
  */
 @Component
 public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoCloseable {
@@ -62,20 +68,27 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
     private volatile Path root;
     /** Touched only on the background thread. */
     private FileWatcher watcher;
+    private volatile boolean packTabs;
+    /** Roots of the sections the view shows; empty until the project folder was listed. */
+    private volatile List<Path> sections = List.of();
+    private volatile Path activeSection;
 
     @Autowired
-    public ProjectTreePresenter(ProjectFiles files, FileWatcher.Factory watchers, FileManager fileManager, UiExecutor ui) {
+    public ProjectTreePresenter(ProjectFiles files, FileWatcher.Factory watchers, FileManager fileManager, UiExecutor ui,
+                                IntelliPProperties properties) {
         this(files, watchers, fileManager, ui,
-                Executors.newSingleThreadExecutor(Thread.ofPlatform().name("project-files").daemon(true).factory()));
+                Executors.newSingleThreadExecutor(Thread.ofPlatform().name("project-files").daemon(true).factory()),
+                properties.explorer().packTabs());
     }
 
     ProjectTreePresenter(ProjectFiles files, FileWatcher.Factory watchers, FileManager fileManager, UiExecutor ui,
-                         Executor background) {
+                         Executor background, boolean packTabs) {
         this.files = files;
         this.watchers = watchers;
         this.fileManager = fileManager;
         this.ui = ui;
         this.background = background;
+        this.packTabs = packTabs;
     }
 
     /** Binds the view. Must be called on the UI thread. */
@@ -96,7 +109,9 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
         int gen = generation.incrementAndGet();
         root = newRoot;
         loaded.clear();
-        view.setRoot(newRoot, newRoot.getFileName() == null ? newRoot.toString() : newRoot.getFileName().toString());
+        sections = List.of();
+        activeSection = null;
+        view.setRoot(newRoot, displayName(newRoot));
         background.execute(() -> {
             closeWatcher();
             if (gen != generation.get()) {
@@ -349,6 +364,25 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
     }
 
     @Override
+    public void onSectionSelected(Path sectionRoot) {
+        if (sections.contains(sectionRoot)) {
+            activeSection = sectionRoot;
+            view.showSection(sectionRoot);
+        }
+    }
+
+    @Override
+    public void onPackTabsToggled(boolean enabled) {
+        packTabs = enabled;
+        Path current = root;
+        if (current == null) {
+            return;
+        }
+        int gen = generation.get();
+        background.execute(() -> load(current, gen));
+    }
+
+    @Override
     public void onRefreshRequested() {
         Path current = root;
         if (current == null) {
@@ -374,7 +408,8 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
         if (current == null) {
             return;
         }
-        Path parent = selected == null ? current : selected;
+        Path section = activeSection;
+        Path parent = selected != null ? selected : section != null ? section : current;
         int gen = generation.get();
         background.execute(() -> {
             Path directory = Files.isDirectory(parent) ? parent : parent.getParent();
@@ -417,6 +452,60 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
                 target.setChildren(directory, result);
             }
         });
+        if (directory.equals(root)) {
+            updateSections(result, gen);
+        }
+    }
+
+    /** Recomputes the sections from a listing of the project folder and pushes them if they changed. */
+    private void updateSections(List<FileEntry> rootChildren, int gen) {
+        Path current = root;
+        List<PackFolder> packs = files.findPacks(rootChildren);
+        boolean available = packs.size() >= 2;
+        boolean tabs = packTabs;
+        List<ProjectTreeView.Section> wanted = tabs && available
+                ? packs.stream().map(pack -> new ProjectTreeView.Section(pack.path(), pack.name(), pack.kind().toString())).toList()
+                : List.of(new ProjectTreeView.Section(current, displayName(current), current.toString()));
+        List<Path> roots = wanted.stream().map(ProjectTreeView.Section::root).toList();
+        ProjectTreeView target = view;
+        if (roots.equals(sections)) {
+            ui.execute(() -> {
+                if (gen == generation.get()) {
+                    target.setPackTabs(tabs, available);
+                }
+            });
+            return;
+        }
+        sections = roots;
+        Path previous = activeSection;
+        Path active = previous != null && roots.contains(previous) ? previous : roots.getFirst();
+        activeSection = active;
+        ui.execute(() -> {
+            if (gen == generation.get()) {
+                target.setSections(wanted);
+                target.showSection(active);
+                target.setPackTabs(tabs, available);
+            }
+        });
+        for (Path sectionRoot : roots) {
+            load(sectionRoot, gen);
+        }
+    }
+
+    /** The section that shows {@code path} as a row, or {@code null} if no section does. */
+    private Path sectionOf(Path path) {
+        Path best = null;
+        for (Path sectionRoot : sections) {
+            if (path.startsWith(sectionRoot) && !path.equals(sectionRoot)
+                    && (best == null || sectionRoot.getNameCount() > best.getNameCount())) {
+                best = sectionRoot;
+            }
+        }
+        return best;
+    }
+
+    private static String displayName(Path folder) {
+        return folder.getFileName() == null ? folder.toString() : folder.getFileName().toString();
     }
 
     /** Re-lists the folders of {@code directories} that are shown. */
@@ -447,6 +536,18 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
     }
 
     private void revealLater(Path target, int gen) {
+        Path section = sectionOf(target);
+        if (section == null) {
+            return;
+        }
+        if (!section.equals(activeSection)) {
+            activeSection = section;
+            ui.execute(() -> {
+                if (gen == generation.get()) {
+                    view.showSection(section);
+                }
+            });
+        }
         Path parent = target.getParent();
         if (parent != null) {
             ensureLoaded(parent, gen);

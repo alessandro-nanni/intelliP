@@ -1,0 +1,118 @@
+package com.asdrucorp.intellip.minecraft;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
+
+/**
+ * Lists the vanilla data pack of one Minecraft version: the {@code data/} folder inside its server jar, which holds
+ * the built-in advancements, loot tables, recipes, tags, worldgen files and so on. Only file names are read, never
+ * contents, and nothing is extracted.
+ *
+ * <p>Since 1.18 the server jar is a bundler and the game jar is nested in it ({@code META-INF/versions/<id>/server-<id>.jar});
+ * running the data generator extracts it to {@code <work>/versions/}, which is read when present. The listing is
+ * cached as {@code <version dir>/vanilla-data.txt}, one path relative to {@code data/} per line.
+ */
+final class VanillaDataPack {
+
+    static final String CACHE_FILE = "vanilla-data.txt";
+    private static final String DATA = "data/";
+    /** Optional feature packs bundled with the game; not part of the default data. */
+    private static final String FEATURE_PACKS = "data/minecraft/datapacks/";
+
+    private VanillaDataPack() {
+    }
+
+    /**
+     * Paths relative to {@code data/} of every vanilla data file of the version in {@code versionDir}
+     * ({@code <cache>/<version>/}, holding {@code server.jar} and the data generator's {@code work/} folder).
+     */
+    static List<String> files(Path versionDir) throws IOException {
+        Path cache = versionDir.resolve(CACHE_FILE);
+        if (Files.isRegularFile(cache)) {
+            return Files.readAllLines(cache, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank()).toList();
+        }
+        Optional<Path> extracted = extractedGameJar(versionDir.resolve("work").resolve("versions"));
+        List<String> files;
+        if (extracted.isPresent()) {
+            try (ZipFile jar = new ZipFile(extracted.get().toFile())) {
+                files = list(jar);
+            }
+        } else {
+            Path serverJar = versionDir.resolve("server.jar");
+            if (!Files.isRegularFile(serverJar)) {
+                throw new IOException("No server jar in " + versionDir);
+            }
+            files = fromServerJar(serverJar);
+        }
+        Files.write(cache, files, StandardCharsets.UTF_8);
+        return files;
+    }
+
+    private static Optional<Path> extractedGameJar(Path versions) throws IOException {
+        if (!Files.isDirectory(versions)) {
+            return Optional.empty();
+        }
+        try (Stream<Path> found = Files.walk(versions, 2)) {
+            return found.filter(path -> path.getFileName().toString().startsWith("server-")
+                    && path.getFileName().toString().endsWith(".jar") && Files.isRegularFile(path)).findFirst();
+        }
+    }
+
+    /** A pre-bundler jar has {@code data/} itself; a bundler jar has the game jar nested in {@code META-INF/versions/}. */
+    private static List<String> fromServerJar(Path serverJar) throws IOException {
+        try (ZipFile jar = new ZipFile(serverJar.toFile())) {
+            List<String> direct = list(jar);
+            if (!direct.isEmpty()) {
+                return direct;
+            }
+            Enumeration<? extends ZipEntry> entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                if (entry.getName().startsWith("META-INF/versions/") && entry.getName().endsWith(".jar")) {
+                    try (InputStream in = jar.getInputStream(entry)) {
+                        return list(new ZipInputStream(in));
+                    }
+                }
+            }
+        }
+        throw new IOException("The server jar " + serverJar + " contains no data pack");
+    }
+
+    private static List<String> list(ZipFile jar) {
+        List<String> files = new ArrayList<>();
+        Enumeration<? extends ZipEntry> entries = jar.entries();
+        while (entries.hasMoreElements()) {
+            add(entries.nextElement(), files);
+        }
+        return files;
+    }
+
+    private static List<String> list(ZipInputStream jar) throws IOException {
+        List<String> files = new ArrayList<>();
+        ZipEntry entry;
+        while ((entry = jar.getNextEntry()) != null) {
+            add(entry, files);
+        }
+        return files;
+    }
+
+    private static void add(ZipEntry entry, List<String> files) {
+        String name = entry.getName();
+        // Files directly in data/ (.mcassetsroot) have no namespace and are no resources.
+        if (!entry.isDirectory() && name.startsWith(DATA) && name.indexOf('/', DATA.length()) > 0
+                && !name.startsWith(FEATURE_PACKS)) {
+            files.add(name.substring(DATA.length()));
+        }
+    }
+}

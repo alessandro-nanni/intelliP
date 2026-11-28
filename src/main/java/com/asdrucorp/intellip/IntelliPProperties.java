@@ -56,7 +56,11 @@ public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValu
         }
     }
 
-    /** @param exclude file and folder names never shown in the project tree */
-    public record Explorer(@DefaultValue({".git", ".DS_Store", "Thumbs.db", "desktop.ini"}) List<String> exclude) {
+    /**
+     * @param exclude  file and folder names never shown in the project tree
+     * @param packTabs show each pack of a project (data pack, resource pack) as its own tab in the project tree
+     */
+    public record Explorer(@DefaultValue({".git", ".DS_Store", "Thumbs.db", "desktop.ini"}) List<String> exclude,
+                           @DefaultValue("true") boolean packTabs) {
     }
 }
