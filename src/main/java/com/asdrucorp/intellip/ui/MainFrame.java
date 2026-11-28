@@ -1,10 +1,12 @@
 package com.asdrucorp.intellip.ui;
 
+import com.asdrucorp.intellip.presenter.ConsoleView;
 import com.asdrucorp.intellip.presenter.EditorView;
 import com.asdrucorp.intellip.presenter.MainView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.presenter.Theme;
+import com.asdrucorp.intellip.ui.console.ConsolePanel;
 import com.asdrucorp.intellip.ui.editor.EditorPanel;
 import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
 import com.formdev.flatlaf.FlatClientProperties;
@@ -29,6 +31,7 @@ import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JSeparator;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
+import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.UIManager;
@@ -51,8 +54,13 @@ public class MainFrame extends JFrame implements MainView {
     private final EditorPanel editor;
     private final ProjectTreePanel projectTree;
     private final JSplitPane split;
+    private final ConsolePanel console;
+    private final JSplitPane consoleSplit;
     private final JCheckBoxMenuItem projectItem = new JCheckBoxMenuItem("Project", true);
+    private final JCheckBoxMenuItem consoleItem = new JCheckBoxMenuItem("Minecraft Log", false);
+    private final JToggleButton consoleButton = new JToggleButton("Minecraft Log");
     private int sidebarWidth = 260;
+    private int consoleHeight = 260;
     private final JTabbedPane tabs = new JTabbedPane();
     private final JLabel backgroundStatus = new JLabel();
     private final JProgressBar progress = new JProgressBar();
@@ -60,17 +68,20 @@ public class MainFrame extends JFrame implements MainView {
     private final JLabel grammar = new JLabel();
     private final JLabel caret = new JLabel();
     private final JRadioButtonMenuItem darculaItem = new JRadioButtonMenuItem("Darcula");
-    private final JRadioButtonMenuItem intellijItem = new JRadioButtonMenuItem("IntelliJ Light");
+    private final JRadioButtonMenuItem intellijDarkItem = new JRadioButtonMenuItem("IntelliJ Dark");
+    private final JRadioButtonMenuItem intellijItem =new JRadioButtonMenuItem("IntelliJ Light");
 
     private Listener listener;
     private Theme theme;
     private String projectName;
     private String documentName = "";
 
-    public MainFrame(EditorPanel editor, ProjectTreePanel projectTree) {
+    public MainFrame(EditorPanel editor, ProjectTreePanel projectTree, ConsolePanel console) {
         super("intelliP");
         this.editor = editor;
         this.projectTree = projectTree;
+        this.console = console;
+        console.setVisibilityHandlers(() -> setConsoleVisible(true), () -> setConsoleVisible(false));
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
@@ -92,8 +103,15 @@ public class MainFrame extends JFrame implements MainView {
         split.setResizeWeight(0);
         split.setDividerLocation(sidebarWidth);
 
+        // The bottom tool window: hidden until a running game is detected or the user opens it.
+        consoleSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, split, console);
+        consoleSplit.setBorder(BorderFactory.createEmptyBorder());
+        consoleSplit.setContinuousLayout(true);
+        consoleSplit.setResizeWeight(1);
+        console.setVisible(false);
+
         JPanel content = new JPanel(new BorderLayout());
-        content.add(split, BorderLayout.CENTER);
+        content.add(consoleSplit, BorderLayout.CENTER);
         content.add(createStatusBar(), BorderLayout.SOUTH);
         setContentPane(content);
         setMinimumSize(new Dimension(640, 400));
@@ -129,14 +147,20 @@ public class MainFrame extends JFrame implements MainView {
         JMenu themeMenu = new JMenu("Theme");
         ButtonGroup group = new ButtonGroup();
         group.add(darculaItem);
+        group.add(intellijDarkItem);
         group.add(intellijItem);
         darculaItem.addActionListener(_ -> listener.onThemeSelected(Theme.DARCULA));
+        intellijDarkItem.addActionListener(_ -> listener.onThemeSelected(Theme.INTELLIJ_DARK));
         intellijItem.addActionListener(_ -> listener.onThemeSelected(Theme.INTELLIJ));
         themeMenu.add(darculaItem);
+        themeMenu.add(intellijDarkItem);
         themeMenu.add(intellijItem);
         projectItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_1, InputEvent.ALT_DOWN_MASK));
         projectItem.addActionListener(_ -> setSidebarVisible(projectItem.isSelected()));
         view.add(projectItem);
+        consoleItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_4, InputEvent.ALT_DOWN_MASK));
+        consoleItem.addActionListener(_ -> setConsoleVisible(consoleItem.isSelected()));
+        view.add(consoleItem);
         view.addSeparator();
         view.add(themeMenu);
 
@@ -165,6 +189,11 @@ public class MainFrame extends JFrame implements MainView {
 
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         left.setOpaque(false);
+        consoleButton.setToolTipText("Minecraft Log (Alt+4)");
+        consoleButton.setFocusable(false);
+        consoleButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+        consoleButton.addActionListener(_ -> setConsoleVisible(consoleButton.isSelected()));
+        left.add(consoleButton);
         progress.setIndeterminate(true);
         progress.setPreferredSize(new Dimension(90, 6));
         progress.setVisible(false);
@@ -210,6 +239,11 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
+    public ConsoleView console() {
+        return console;
+    }
+
+    @Override
     public Optional<Path> chooseFolder(String title, Path start) {
         JFileChooser chooser = new JFileChooser(start != null && Files.isDirectory(start) ? start.toFile() : null);
         chooser.setDialogTitle(title);
@@ -238,6 +272,22 @@ public class MainFrame extends JFrame implements MainView {
         projectItem.setSelected(visible);
         if (visible) {
             split.setDividerLocation(sidebarWidth);
+        }
+    }
+
+    /** Shows or hides the Minecraft log tool window, remembering its height. Presentation only. */
+    private void setConsoleVisible(boolean visible) {
+        consoleItem.setSelected(visible);
+        consoleButton.setSelected(visible);
+        if (visible == console.isVisible()) {
+            return;
+        }
+        if (!visible) {
+            consoleHeight = consoleSplit.getHeight() - consoleSplit.getDividerLocation();
+        }
+        console.setVisible(visible);
+        if (visible) {
+            consoleSplit.setDividerLocation(Math.max(120, consoleSplit.getHeight() - consoleHeight));
         }
     }
 
@@ -295,7 +345,12 @@ public class MainFrame extends JFrame implements MainView {
         }
         theme = newTheme;
         editor.applyTheme(newTheme);
-        (newTheme == Theme.INTELLIJ ? intellijItem : darculaItem).setSelected(true);
+        console.applyTheme(newTheme);
+        (switch (newTheme) {
+            case INTELLIJ -> intellijItem;
+            case INTELLIJ_DARK -> intellijDarkItem;
+            case DARCULA -> darculaItem;
+        }).setSelected(true);
     }
 
     @Override

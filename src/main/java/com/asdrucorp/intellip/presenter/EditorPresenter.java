@@ -96,6 +96,13 @@ public class EditorPresenter implements EditorView.Listener {
         scheduleAnalysis();
     }
 
+    /** Moves the caret to a 1-based line of the open document. Must be called on the UI thread. */
+    public void goToLine(int line) {
+        if (view != null && line > 0) {
+            view.goToLine(line);
+        }
+    }
+
     /** The file being edited, or empty for the sample. */
     public Optional<Path> currentFile() {
         return Optional.ofNullable(file);

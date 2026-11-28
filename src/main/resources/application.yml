@@ -31,3 +31,14 @@ intellip:
     exclude: [.git, .DS_Store, Thumbs.db, desktop.ini]
     # With two or more packs in the project folder (datapack/, resourcepack/), show each one as a tab
     pack-tabs: true
+  console:
+    # Follow the running game's log (<game dir>/logs/latest.log) in the bottom tool window
+    enabled: true
+    # Blank = logs/latest.log in the game directory (intellip.projects.minecraft-dir)
+    log-file: ""
+    # How many log entries the console keeps
+    max-entries: 5000
+    # Open the console when a running game is detected
+    reveal-on-session: true
+    # A log not written for this long counts as a game that is no longer running
+    idle-after: 30m

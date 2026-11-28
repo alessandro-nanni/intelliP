@@ -30,5 +30,8 @@ public interface EditorView {
     /** Replaces the problems shown as squiggles and error-strip marks. */
     void showDiagnostics(List<Diagnostic> diagnostics);
 
+    /** Moves the caret to the start of a 1-based line and scrolls it into view; out-of-range lines are clamped. */
+    void goToLine(int line);
+
     void applyTheme(Theme theme);
 }

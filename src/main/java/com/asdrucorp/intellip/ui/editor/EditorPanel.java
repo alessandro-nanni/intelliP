@@ -20,7 +20,9 @@ import javax.swing.JPanel;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.event.HyperlinkEvent;
+import javax.swing.text.BadLocationException;
 import java.awt.BorderLayout;
+import java.awt.Rectangle;
 import java.util.List;
 
 /**
@@ -143,6 +145,22 @@ public class EditorPanel extends JPanel implements EditorView {
     public void showDiagnostics(List<Diagnostic> problems) {
         diagnostics.setDiagnostics(problems);
         area.forceReparsing(diagnostics);
+    }
+
+    @Override
+    public void goToLine(int line) {
+        try {
+            int offset = area.getLineStartOffset(Math.clamp(line - 1, 0, Math.max(0, area.getLineCount() - 1)));
+            area.setCaretPosition(offset);
+            // Center the line, like JetBrains' navigation does.
+            Rectangle target = area.modelToView2D(offset).getBounds();
+            Rectangle visible = area.getVisibleRect();
+            target.y = Math.max(0, target.y - (visible.height - target.height) / 2);
+            target.height = visible.height;
+            area.scrollRectToVisible(target);
+        } catch (BadLocationException e) {
+            area.setCaretPosition(0);
+        }
     }
 
     @Override

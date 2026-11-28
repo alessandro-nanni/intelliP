@@ -45,6 +45,13 @@ class EditorPresenterTest {
             this.diagnostics = diagnostics;
         }
 
+        int line;
+
+        @Override
+        public void goToLine(int line) {
+            this.line = line;
+        }
+
         @Override
         public void applyTheme(Theme theme) {
         }

@@ -1,0 +1,5 @@
+-automatically add extension based on folder, but should still be able to specify it manually by putting the . (i.e. mcmeta)
+-png editor
+-json autocorrect, dont default to mcfunction syntax in json.
+-misode editor integration
+-cicd pipeline to make jar/local pipeline too?

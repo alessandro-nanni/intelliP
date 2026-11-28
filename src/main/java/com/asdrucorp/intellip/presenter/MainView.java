@@ -24,6 +24,9 @@ public interface MainView {
 
     ProjectTreeView projectTree();
 
+    /** The Minecraft log tool window. */
+    ConsoleView console();
+
     /** Asks for a folder to open; blocks until chosen or cancelled. */
     Optional<Path> chooseFolder(String title, Path start);
 

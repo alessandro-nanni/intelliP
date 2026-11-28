@@ -96,14 +96,17 @@ com.asdrucorp.intellip
 ├── project/                  MODEL: ProjectGenerator, PackMcmeta, PackFormats, MinecraftWorlds, PackLinker,
 │                             GitInitializer, ProjectService, ProjectFiles, DirectoryWatcher
 │                             (plain Java, wired in app/ProjectConfiguration)
+├── gamelog/                  MODEL: LogTailer (PollingLogTailer), GameLogParser, LogEntry, GameSession, LogReference
+│                             (plain Java, wired in app/GameLogConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
-├── presenter/                MainPresenter, EditorPresenter, view interfaces, UiExecutor, Debouncer, Theme
+├── presenter/                MainPresenter, EditorPresenter, ConsolePresenter, view interfaces, UiExecutor, Debouncer, Theme
 └── ui/                       VIEWS: MainFrame, FlatLafThemes
     ├── editor/               EditorPanel + RSyntaxTextArea adapters (TokenMaker, CompletionProvider,
     │                         DiagnosticsParser, CompletionCellRenderer, EditorTheme)
-    └── explorer/             ProjectTreePanel (the sidebar), InlineNameEditor, ExplorerIcons
+    ├── explorer/             ProjectTreePanel (the sidebar), InlineNameEditor, ExplorerIcons
+    └── console/              ConsolePanel (the Minecraft log tool window), ConsoleIcons
 ```
 
 Presenters depend on `LanguageSupportProvider` (implemented by `MinecraftDataService`), not on the service
@@ -117,7 +120,7 @@ Rules. These are hard constraints; check every change against them:
 2. **Presenters own behavior** and talk to the view only through its interface (`EditorView`, `MainView`),
    which lives in `presenter/`. Presenters must not import `javax.swing`, `java.awt` or `org.fife`. They
    can therefore be unit-tested with a fake view and a synchronous `UiExecutor`.
-3. **The model knows nothing about UI.** `language/`, `project/` and `minecraft/` never import Swing, AWT, fifesoft
+3. **The model knows nothing about UI.** `language/`, `project/`, `gamelog/` and `minecraft/` never import Swing, AWT, fifesoft
    or presenter types. `language/` is plain Java (no Spring annotations), so tests can build it with
    `new`. `minecraft/` may contain Spring `@Service`s.
 4. **The language port.** Highlighting and completion run synchronously inside RSyntaxTextArea's paint
@@ -152,8 +155,9 @@ Rules. These are hard constraints; check every change against them:
 
 ## Project tree (explorer sidebar)
 
-- On startup the IDE reopens the most recently opened folder (`RecentFolders`, `~/.intellip/recent-folders.json`,
-  `intellip.projects.reopen-last`).
+- On startup the IDE reopens the most recently opened folder and the file that was last open in it (`RecentFolders`,
+  `~/.intellip/recent-folders.json`, `intellip.projects.reopen-last`). The bundled sample shows only when there is no
+  such file.
 - Behaves like VS Code's explorer, driven by `ProjectTreePresenter` through the passive `ProjectTreeView`. File →
   Open Folder… or a new project sets the root. Clicking a file opens it; switching files saves a modified one first
   (JetBrains-style autosave in `EditorPresenter.openFile`).
@@ -169,6 +173,27 @@ Rules. These are hard constraints; check every change against them:
   tab, and the header toggle switches back to the whole project. Each section keeps its own `JTree`, so expansion
   survives tab switches; revealing a file in another pack switches tabs.
 - Hidden names come from `intellip.explorer.exclude`.
+
+## Minecraft log console (bottom tool window)
+
+- Every Minecraft client writes `<game dir>/logs/latest.log` while it runs, whatever the launcher. `ConsolePresenter`
+  follows it (`intellip.console.*`; the game dir is `intellip.projects.minecraft-dir`) and drives the passive
+  `ConsolePanel` at the bottom of `MainFrame`, like JetBrains' Run window: View → Minecraft Log (Alt+4) or the status bar
+  button. It opens by itself when a running game is detected (`reveal-on-session`).
+- `PollingLogTailer` **polls** the file (250 ms) and opens it only for each read, so the game can always write, rename and
+  compress it. The game replaces the log on every start: a changed first 128 bytes, a shorter file or a deleted file means
+  a new session, and the console starts over. The first read takes at most the last 4 MB.
+- `GameLogParser` splits `[HH:mm:ss] [thread/LEVEL]: message` lines (mod loader variants too); lines without a header are
+  the previous entry's details. The last entry is held until the next header or an idle poll.
+- Categories (`LogCategory`): Chat (`[System] [CHAT]` lines: tellraw, say, command feedback), Info, Warnings, Errors,
+  Debug, toggled like the launcher's log window, plus a text filter. Stack frames (`\tat …`, `... n more`) are not shown;
+  exception messages are. Only the last `max-entries` entries are kept.
+- `GameSession` reads the world (`ServerLevel[name]`, `Preparing level "name"`, `Connecting to host`), the integrated
+  server version and whether the game stopped (`Stopping!`, `Game crashed!`). Running = log exists, not stopped, written
+  within `idle-after`.
+- Ids in errors, warnings and chat become links when `LogReference.bestMatch` finds them among the project's data pack
+  files (the words before an id hint at function or tag). A function error's `on line N` opens the file at that line
+  (`EditorView.goToLine`). `MainPresenter` resolves the link through `DataPackIndexer.resolve`, like editor links.
 
 ## Syntax highlighting
 

@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.ui;
 
 import com.asdrucorp.intellip.presenter.Theme;
 import com.formdev.flatlaf.FlatDarculaLaf;
+import com.formdev.flatlaf.FlatDarkLaf;
 import com.formdev.flatlaf.FlatIntelliJLaf;
 import com.formdev.flatlaf.FlatLaf;
 
@@ -24,14 +25,19 @@ public final class FlatLafThemes {
         UIManager.put("Button.arc", 6);
         UIManager.put("TitlePane.unifiedBackground", true);
         UIManager.put("TitlePane.menuBarEmbedded", true);
-        if (theme == Theme.INTELLIJ) {
-            FlatIntelliJLaf.setup();
-        } else {
-            FlatDarculaLaf.setup();
+        switch (theme) {
+            case INTELLIJ -> FlatIntelliJLaf.setup();
+            case INTELLIJ_DARK -> FlatDarkLaf.setup();
+            case DARCULA -> FlatDarculaLaf.setup();
         }
     }
 
     public static Theme current() {
-        return UIManager.getLookAndFeel() instanceof FlatLaf laf && !laf.isDark() ? Theme.INTELLIJ : Theme.DARCULA;
+        return switch (UIManager.getLookAndFeel()) {
+            case FlatDarculaLaf _ -> Theme.DARCULA;
+            case FlatDarkLaf _ -> Theme.INTELLIJ_DARK;
+            case FlatLaf laf when !laf.isDark() -> Theme.INTELLIJ;
+            default -> Theme.DARCULA;
+        };
     }
 }

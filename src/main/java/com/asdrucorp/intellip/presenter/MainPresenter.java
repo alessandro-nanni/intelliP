@@ -17,7 +17,7 @@ import java.util.Optional;
 
 /**
  * Drives the main window and wires the editor and project tree presenters into it. On startup it reopens the folder
- * that was open last ({@code intellip.projects.reopen-last}).
+ * that was open last and the file that was last open in it ({@code intellip.projects.reopen-last}).
  */
 @Component
 public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Host {
@@ -25,6 +25,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final EditorPresenter editorPresenter;
     private final NewProjectPresenter newProjectPresenter;
     private final ProjectTreePresenter projectTreePresenter;
+    private final ConsolePresenter consolePresenter;
     private final DataPackIndexer dataPackIndexer;
     private final RecentFolders recentFolders;
     private final LanguageSupportProvider languages;
@@ -37,12 +38,14 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private volatile MainView view;
 
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
-                         ProjectTreePresenter projectTreePresenter, DataPackIndexer dataPackIndexer,
+                         ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
+                         DataPackIndexer dataPackIndexer,
                          RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
                          AppLifecycle lifecycle, IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
         this.newProjectPresenter = newProjectPresenter;
         this.projectTreePresenter = projectTreePresenter;
+        this.consolePresenter = consolePresenter;
         this.dataPackIndexer = dataPackIndexer;
         this.recentFolders = recentFolders;
         this.languages = languages;
@@ -65,11 +68,28 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         editorPresenter.setProblemObserver(view::setProblemCount);
         editorPresenter.setLinkObserver(this::openLink);
         editorPresenter.attach(view.editor());
-        dataPackIndexer.setListener(editorPresenter::setDataPackFiles);
+        dataPackIndexer.setListener(files -> {
+            editorPresenter.setDataPackFiles(files);
+            consolePresenter.setDataPackFiles(files);
+        });
         projectTreePresenter.attach(view.projectTree(), this);
+        consolePresenter.setLinkObserver(this::openConsoleLink);
+        consolePresenter.attach(view.console());
         view.open();
         if (reopenLast) {
-            recentFolders.list().stream().findFirst().ifPresent(this::openFolder);
+            recentFolders.list().stream().findFirst().ifPresent(folder -> {
+                openFolder(folder);
+                recentFolders.lastFile(folder).ifPresent(file -> openFile(file, false));
+            });
+        }
+    }
+
+    /** Remembers the editor's file as the open folder's last file, so the next startup reopens it. */
+    private void rememberOpenFile() {
+        Optional<Path> root = projectTreePresenter.root();
+        Optional<Path> file = editorPresenter.currentFile();
+        if (root.isPresent() && file.isPresent()) {
+            recentFolders.fileOpened(root.get(), file.get());
         }
     }
 
@@ -119,6 +139,19 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         }
     }
 
+    /** Opens the file a link in the Minecraft log points at, at the line the error names. */
+    void openConsoleLink(ConsoleLine.Link link) {
+        Optional<Path> target = dataPackIndexer.resolve(link.dataPath());
+        if (target.isPresent() && Files.isRegularFile(target.get())) {
+            openFile(target.get(), true);
+            if (target.get().equals(editorPresenter.currentFile().orElse(null))) {
+                editorPresenter.goToLine(link.line());
+            }
+        } else {
+            view.setBackgroundStatus("Cannot find " + link.target() + " (data/" + link.dataPath() + ") in the project", false);
+        }
+    }
+
     @Override
     public void openFile(Path file, boolean focusEditor) {
         if (!file.equals(editorPresenter.currentFile().orElse(null))) {
@@ -129,6 +162,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                 return;
             }
             view.setDocumentName(file.getFileName().toString());
+            rememberOpenFile();
         }
         projectTreePresenter.reveal(file);
         if (focusEditor) {
@@ -140,6 +174,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     public void pathMoved(Path from, Path to) {
         if (editorPresenter.fileMoved(from, to)) {
             editorPresenter.currentFile().ifPresent(file -> view.setDocumentName(file.getFileName().toString()));
+            rememberOpenFile();
         }
     }
 
@@ -174,6 +209,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             return;
         }
         view.setDocumentName(created.mainFunction().getFileName().toString());
+        rememberOpenFile();
         projectTreePresenter.reveal(created.mainFunction());
         StringBuilder status = new StringBuilder("Created project ").append(created.name());
         if (!created.notes().isEmpty()) {

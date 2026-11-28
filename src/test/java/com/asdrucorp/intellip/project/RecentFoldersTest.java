@@ -52,6 +52,56 @@ class RecentFoldersTest {
     }
 
     @Test
+    void remembersTheLastFileOfEachFolder() throws IOException {
+        Path a = Files.createDirectories(temp.resolve("a"));
+        Path b = Files.createDirectories(temp.resolve("b"));
+        Path aMain = Files.writeString(Files.createDirectories(a.resolve("data/x/function")).resolve("main.mcfunction"), "");
+        Path aTick = Files.writeString(a.resolve("data/x/function/tick.mcfunction"), "");
+        Path bLoad = Files.writeString(b.resolve("load.mcfunction"), "");
+        RecentFolders recent = new RecentFolders(temp.resolve("recent.json"));
+
+        recent.opened(a);
+        recent.fileOpened(a, aMain);
+        recent.fileOpened(a, aTick);
+        recent.opened(b);
+        recent.fileOpened(b, bLoad);
+        recent.opened(a);
+
+        RecentFolders reloaded = new RecentFolders(temp.resolve("recent.json"));
+        assertThat(reloaded.list()).containsExactly(a, b);
+        assertThat(reloaded.lastFile(a)).contains(aTick);
+        assertThat(reloaded.lastFile(b)).contains(bLoad);
+    }
+
+    @Test
+    void lastFileIsEmptyWhenDeletedOrOutsideTheFolder() throws IOException {
+        Path a = Files.createDirectories(temp.resolve("a"));
+        Path outside = Files.writeString(temp.resolve("outside.mcfunction"), "");
+        Path gone = Files.writeString(a.resolve("gone.mcfunction"), "");
+        RecentFolders recent = new RecentFolders(temp.resolve("recent.json"));
+        recent.opened(a);
+
+        recent.fileOpened(a, outside);
+        assertThat(recent.lastFile(a)).isEmpty();
+
+        recent.fileOpened(a, gone);
+        Files.delete(gone);
+        assertThat(recent.lastFile(a)).isEmpty();
+    }
+
+    @Test
+    void readsTheOlderListOfPlainFolders() throws IOException {
+        Path a = Files.createDirectories(temp.resolve("a"));
+        Path json = temp.resolve("recent.json");
+        Files.writeString(json, new com.google.gson.Gson().toJson(java.util.List.of(a.toString())));
+
+        RecentFolders recent = new RecentFolders(json);
+
+        assertThat(recent.list()).containsExactly(a);
+        assertThat(recent.lastFile(a)).isEmpty();
+    }
+
+    @Test
     void missingOrBrokenFileMeansNoRecentFolders() throws IOException {
         assertThat(new RecentFolders(temp.resolve("none.json")).list()).isEmpty();
         Path broken = Files.writeString(temp.resolve("broken.json"), "{not json");

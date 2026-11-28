@@ -42,6 +42,14 @@ public final class EditorTheme {
             new Color(0x067D17), new Color(0x871094), new Color(0x9E880D), new Color(0x2D7A2D), new Color(0x8C8C8C),
             new Color(0xA626A4), new Color(0xE53935));
 
+    /** The "Dark" theme of the new IntelliJ UI: cooler and bluer than Darcula. */
+    private static final Palette INTELLIJ_DARK = new Palette(
+            new Color(0x1E1F22), new Color(0xBCBEC4), new Color(0x26282E), new Color(0x214283), new Color(0xCED0D6),
+            new Color(0x1E1F22), new Color(0x4B5059), new Color(0x43454A),
+            new Color(0xCF8E6D), new Color(0xCF8E6D), new Color(0x16BAAC), new Color(0x2AACB8), new Color(0x56A8F5),
+            new Color(0x6AAB73), new Color(0xC77DBB), new Color(0xB3AE60), new Color(0x5F826B), new Color(0x7A7E85),
+            new Color(0xED94FF), new Color(0xF75464));
+
     private static final List<String> PREFERRED_FONTS = List.of("JetBrains Mono", "Cascadia Mono", "Consolas", "Menlo");
 
     private EditorTheme() {
@@ -105,7 +113,32 @@ public final class EditorTheme {
         area.setSyntaxScheme(scheme);
     }
 
+    /** Colors of the Minecraft log console, which shares the editor's background and font. */
+    public record ConsoleColors(Color background, Color foreground, Color dim, Color chat, Color warning, Color error,
+                                Color debug, Color link, Color selection) {
+    }
+
+    public static ConsoleColors consoleColors(Theme theme) {
+        Palette p = palette(theme);
+        Color link = switch (theme) {
+            case INTELLIJ -> new Color(0x2470B3);
+            case INTELLIJ_DARK -> new Color(0x548AF7);
+            case DARCULA -> new Color(0x287BDE);
+        };
+        Color warning = switch (theme) {
+            case INTELLIJ -> new Color(0x9E7A00);
+            case INTELLIJ_DARK -> new Color(0xE0C46C);
+            case DARCULA -> new Color(0xD9A343);
+        };
+        return new ConsoleColors(p.background(), p.foreground(), p.comment(), p.string(), warning, p.error(),
+                p.lineNumbers(), link, p.selection());
+    }
+
     private static Palette palette(Theme theme) {
-        return theme == Theme.INTELLIJ ? INTELLIJ : DARCULA;
+        return switch (theme) {
+            case INTELLIJ -> INTELLIJ;
+            case INTELLIJ_DARK -> INTELLIJ_DARK;
+            case DARCULA -> DARCULA;
+        };
     }
 }
