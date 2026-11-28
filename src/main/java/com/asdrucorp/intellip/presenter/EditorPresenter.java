@@ -18,24 +18,35 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
- * Drives one {@link EditorView}: gives it the active language support, re-analyzes the text off the UI
- * thread after edits, and pushes diagnostics back. The language support it hands the view is the active Minecraft
- * version's, extended with the open project's data pack files ({@link #setDataPackFiles}) so completion suggests the
- * project's own functions, advancements, loot tables and tags, and chosen for the open file
- * ({@link LanguageSupport#forFile}): functions, JSON that knows which kind of data pack file it is, or plain text.
+ * Drives the {@link EditorTabsView}: one tab, with its own {@link EditorView}, per open document. Each document gets
+ * the active language support, is re-analyzed off the UI thread after edits, and gets its diagnostics pushed back.
+ * The language support handed to an editor is the active Minecraft version's, extended with the open project's data
+ * pack files ({@link #setDataPackFiles}) so completion suggests the project's own functions, advancements, loot tables
+ * and tags, and chosen for the document's file ({@link LanguageSupport#forFile}): functions, JSON that knows which kind
+ * of data pack file it is, or plain text.
+ *
+ * <p>The public methods act on the <em>active</em> document, the selected tab's ({@link #text}, {@link #save},
+ * {@link #goToLine} …). Like JetBrains IDEs, a modified file is saved when its tab is left or closed. The bundled sample
+ * shows in a tab of its own until the first file is opened.
  */
 @Component
-public class EditorPresenter implements EditorView.Listener {
+public class EditorPresenter implements EditorTabsView.Listener {
 
-    /** Follows the document: which file is open and every change of its text. Called on the UI thread. */
+    /** Follows the active document: which file it is and every change of its text. Called on the UI thread. */
     public interface DocumentObserver {
-        /** A file (null for the sample) was opened, or the open file was renamed or moved. */
+        /**
+         * Another document became active (a file, or null for the sample or when no tab is left, then with an empty
+         * text), or the active document's file was renamed or moved.
+         */
         void documentOpened(Path file, String text);
 
         void textChanged(String text);
@@ -48,29 +59,101 @@ public class EditorPresenter implements EditorView.Listener {
     }
 
     private static final String SAMPLE = "/samples/example.mcfunction";
+    private static final String SAMPLE_TITLE = "example.mcfunction";
     /** Larger files are not opened: the editor re-analyzes the whole text on every edit. */
     private static final long MAX_FILE_BYTES = 4L * 1024 * 1024;
+
+    /** One open tab. Fields read by the analysis thread are volatile. */
+    private final class Document implements EditorView.Listener {
+        final EditorView view;
+        /** The file, or null for the sample. */
+        volatile Path file;
+        volatile String text;
+        /** The text as it is on disk; the document is modified while {@link #text} differs from it. */
+        String savedText;
+        volatile LanguageSupport language;
+        /** The file was deleted: the text stays, but leaving the tab no longer writes it back. */
+        boolean deleted;
+        /** Needs (re-)analysis. */
+        volatile boolean stale;
+        int problems;
+        int line = 1;
+        int column = 1;
+        /** When it was last activated, to pick the tab to show when the active one closes. */
+        long activated;
+
+        Document(EditorView view, Path file, String text) {
+            this.view = view;
+            this.file = file;
+            this.text = text;
+            this.savedText = text;
+        }
+
+        boolean modified() {
+            return file != null && !text.equals(savedText);
+        }
+
+        String name() {
+            return file == null ? SAMPLE_TITLE : nameOf(file);
+        }
+
+        String title() {
+            return deleted ? name() + " (deleted)" : name();
+        }
+
+        String tooltip() {
+            return file == null ? "The bundled sample; not a file" : file.toString();
+        }
+
+        void showTab() {
+            EditorPresenter.this.view.setTab(view, name(), tooltip(), deleted);
+        }
+
+        @Override
+        public void onTextChanged(String newText) {
+            text = newText;
+            scheduleAnalysis(this);
+            if (this == active) {
+                documentObserver.textChanged(newText);
+            }
+        }
+
+        @Override
+        public void onCaretMoved(int newLine, int newColumn) {
+            line = newLine;
+            column = newColumn;
+            if (this == active) {
+                caretObserver.caretMoved(newLine, newColumn);
+            }
+        }
+
+        @Override
+        public void onLinkActivated(DocumentLink link) {
+            linkObserver.accept(link);
+        }
+    }
 
     private final LanguageSupportProvider languages;
     private final UiExecutor ui;
     private final Debouncer analysis;
 
-    private volatile EditorView view;
+    private volatile EditorTabsView view;
     /** The active Minecraft version's language support, without project files. */
     private volatile LanguageSupport baseSupport;
     private volatile Collection<String> dataPackFiles = List.of();
     private volatile Collection<String> assetFiles = List.of();
     /** {@link #baseSupport} with {@link #dataPackFiles} and {@link #assetFiles}. */
     private volatile LanguageSupport projectSupport;
-    /** {@link #projectSupport} for the open file's language: what the view uses. */
-    private volatile LanguageSupport languageSupport;
-    private volatile String text = "";
-    private volatile Path file;
-    /** The text as it is on disk; the editor is modified while {@link #text} differs from it. */
-    private volatile String savedText = "";
+    /** The open documents in tab order. Changed on the UI thread, read by the analysis thread too. */
+    private final List<Document> documents = new CopyOnWriteArrayList<>();
+    /** The selected tab's document, or null when no tab is open. */
+    private volatile Document active;
+    private long activations;
     private CaretObserver caretObserver = (line, column) -> { };
     private IntConsumer problemObserver = count -> { };
     private Consumer<DocumentLink> linkObserver = link -> { };
+    private Consumer<String> messageObserver = message -> { };
+    private Runnable tabsObserver = () -> { };
     private DocumentObserver documentObserver = new DocumentObserver() {
         @Override
         public void documentOpened(Path file, String text) {
@@ -92,133 +175,163 @@ public class EditorPresenter implements EditorView.Listener {
         this.analysis = analysis;
     }
 
-    /** Binds the view. Must be called on the UI thread. */
-    public void attach(EditorView view) {
+    /** Binds the view and opens the sample in its first tab. Must be called on the UI thread. */
+    public void attach(EditorTabsView view) {
         this.view = view;
         this.baseSupport = languages.languageSupport();
         this.projectSupport = withProjectFiles(baseSupport);
-        this.languageSupport = projectSupport.forFile(filePath());
         view.setListener(this);
-        view.setLanguageSupport(languageSupport);
-        String sample = loadSample();
-        this.text = sample;
-        view.setText(sample);
-        documentObserver.documentOpened(null, sample);
+        activate(add(0, null, loadSample()));
     }
 
     /**
-     * Shows {@code path} in the editor; later saves write back to it. Like JetBrains IDEs, the file that was open
-     * is saved first if it was modified. Must be called on the UI thread.
+     * Shows {@code path} in the editor: selects its tab if it is open, else opens it in a new tab next to the active
+     * one (the sample's tab closes). Later saves write back to it. Like JetBrains IDEs, the tab that is left is saved
+     * first if it was modified. Must be called on the UI thread.
      *
-     * @throws IOException if the file cannot be read or is not text; the open file stays open and unsaved
+     * @throws IOException if the file cannot be read or is not text; the active tab stays active
      */
     public void openFile(Path path) throws IOException {
-        String content = readText(path);
-        saveIfModified();
-        this.file = path;
-        this.text = content;
-        this.savedText = content;
-        // The language goes first, so the new text is never highlighted as the previous file's language.
-        updateLanguage();
-        view.setText(content);
-        scheduleAnalysis();
-        documentObserver.documentOpened(path, content);
-    }
-
-    /** The editor's text now. */
-    public String text() {
-        return text;
-    }
-
-    /**
-     * Replaces the editor's text with {@code newText} from another source (misode), as the smallest edit so the caret,
-     * undo history and untouched lines stay. Must be called on the UI thread.
-     */
-    public void replaceText(String newText) {
-        String normalized = newText.replace("\r\n", "\n");
-        JsonSync.edit(text, normalized).ifPresent(edit -> view.replaceRange(edit.start(), edit.end(), edit.replacement()));
-    }
-
-    /** The language support the view uses now. */
-    public LanguageSupport languageSupport() {
-        return languageSupport;
-    }
-
-    private String filePath() {
-        Path current = file;
-        return current == null ? null : current.toString();
-    }
-
-    /** Re-selects the language for the open file and hands it to the view. */
-    private void updateLanguage() {
-        LanguageSupport project = projectSupport;
-        EditorView current = view;
-        if (project == null || current == null) {
+        Optional<Document> open = find(path);
+        if (open.isPresent()) {
+            activate(open.get());
             return;
         }
-        languageSupport = project.forFile(filePath());
-        current.setLanguageSupport(languageSupport);
+        String content = readText(path);
+        Document current = active;
+        int index = current == null ? documents.size() : documents.indexOf(current) + 1;
+        Document opened = add(index, path, content);
+        activate(opened);
+        documents.stream().filter(document -> document.file == null).toList().forEach(this::remove);
     }
 
-    /** Moves the caret to a 1-based line of the open document. Must be called on the UI thread. */
+    /** The open files in tab order (the sample is not a file). */
+    public List<Path> openFiles() {
+        return documents.stream().map(document -> document.file).filter(Objects::nonNull).toList();
+    }
+
+    /** The active document's text now; empty when no tab is open. */
+    public String text() {
+        Document current = active;
+        return current == null ? "" : current.text;
+    }
+
+    /** The active tab's title (the file name, marked when deleted), or empty when no tab is open. */
+    public Optional<String> activeTitle() {
+        return Optional.ofNullable(active).map(Document::title);
+    }
+
+    /**
+     * Replaces the active document's text with {@code newText} from another source (misode), as the smallest edit so
+     * the caret, undo history and untouched lines stay. Must be called on the UI thread.
+     */
+    public void replaceText(String newText) {
+        Document current = active;
+        if (current == null) {
+            return;
+        }
+        String normalized = newText.replace("\r\n", "\n");
+        JsonSync.edit(current.text, normalized)
+                .ifPresent(edit -> current.view.replaceRange(edit.start(), edit.end(), edit.replacement()));
+    }
+
+    /** Moves the caret to a 1-based line of the active document. Must be called on the UI thread. */
     public void goToLine(int line) {
-        if (view != null && line > 0) {
-            view.goToLine(line);
+        Document current = active;
+        if (current != null && line > 0) {
+            current.view.goToLine(line);
         }
     }
 
-    /** The file being edited, or empty for the sample. */
+    /** The active document's file, or empty for the sample or when no tab is open. */
     public Optional<Path> currentFile() {
-        return Optional.ofNullable(file);
+        Document current = active;
+        return current == null ? Optional.empty() : Optional.ofNullable(current.file);
     }
 
-    /** Writes the editor text to the open file. Returns the file, or empty if the text has no file (the sample). */
+    /**
+     * Writes the active document to its file, recreating it if it was deleted. Returns the file, or empty if there is
+     * nothing to save to (the sample, no tab).
+     */
     public Optional<Path> save() throws IOException {
-        Path target = file;
-        if (target == null) {
-            return Optional.empty();
-        }
-        String content = text;
-        Files.writeString(target, content, StandardCharsets.UTF_8);
-        savedText = content;
-        return Optional.of(target);
+        Document current = active;
+        return current == null || current.file == null ? Optional.empty() : Optional.of(save(current));
     }
 
-    /** Saves the open file if its text differs from what was last read or saved. */
+    private Path save(Document document) throws IOException {
+        Path target = document.file;
+        String content = document.text;
+        Files.writeString(target, content, StandardCharsets.UTF_8);
+        document.savedText = content;
+        if (document.deleted) {
+            document.deleted = false;
+            document.showTab();
+        }
+        return target;
+    }
+
+    /** Saves the active document if its text differs from what was last read or saved. */
     public void saveIfModified() throws IOException {
-        if (file != null && !text.equals(savedText)) {
-            save();
+        Document current = active;
+        if (current != null && current.modified()) {
+            save(current);
+        }
+    }
+
+    /** Saves {@code document} if modified; reports a failure and returns false. */
+    private boolean saveQuietly(Document document) {
+        if (!document.modified()) {
+            return true;
+        }
+        try {
+            save(document);
+            return true;
+        } catch (IOException e) {
+            messageObserver.accept("Could not save " + document.title() + ": " + e.getMessage());
+            return false;
         }
     }
 
     /**
-     * Follows a rename or move of the open file, or of a folder above it. Returns whether the open file was
-     * affected.
+     * Follows a rename or move of open files, or of a folder above them. Returns whether an open file was affected.
      */
     public boolean fileMoved(Path from, Path to) {
-        Path current = file;
-        if (current == null || !current.startsWith(from)) {
-            return false;
+        boolean affected = false;
+        for (Document document : documents) {
+            Path current = document.file;
+            if (current == null || !current.startsWith(from)) {
+                continue;
+            }
+            affected = true;
+            document.file = to.resolve(from.relativize(current).toString());
+            document.showTab();
+            // A rename can change the language (tick.txt -> tick.mcfunction) or the kind (moved into loot_table/).
+            updateLanguage(document);
+            scheduleAnalysis(document);
+            if (document == active) {
+                documentObserver.documentOpened(document.file, document.text);
+            }
         }
-        file = to.resolve(from.relativize(current).toString());
-        // A rename can change the language (tick.txt -> tick.mcfunction) or the kind (moved into loot_table/).
-        updateLanguage();
-        scheduleAnalysis();
-        documentObserver.documentOpened(file, text);
-        return true;
+        return affected;
     }
 
     /**
-     * The open file, or a folder above it, was deleted. The text stays in the editor, but switching to another
-     * file no longer writes it back (an explicit save still does). Returns whether the open file was affected.
+     * Open files, or a folder above them, were deleted. Their text stays in their tabs, but leaving or closing a tab
+     * no longer writes it back (an explicit save still does). Returns whether an open file was affected.
      */
     public boolean fileDeleted(Path path) {
-        Path current = file;
-        if (current == null || !current.startsWith(path)) {
-            return false;
+        boolean affected = false;
+        for (Document document : documents) {
+            Path current = document.file;
+            if (current == null || !current.startsWith(path)) {
+                continue;
+            }
+            affected = true;
+            document.savedText = document.text;
+            document.deleted = true;
+            document.showTab();
         }
-        savedText = text;
-        return true;
+        return affected;
     }
 
     public void setCaretObserver(CaretObserver observer) {
@@ -234,26 +347,127 @@ public class EditorPresenter implements EditorView.Listener {
         this.linkObserver = observer;
     }
 
-    /** Follows the open file and its text, e.g. to mirror it in misode. */
+    /** Receives problems for the status bar, e.g. that a file could not be saved when its tab was left. */
+    public void setMessageObserver(Consumer<String> observer) {
+        this.messageObserver = observer;
+    }
+
+    /** Called when the open files ({@link #openFiles}) or the active one changed. */
+    public void setTabsObserver(Runnable observer) {
+        this.tabsObserver = observer;
+    }
+
+    /** Follows the active document and its text, e.g. to mirror it in misode. */
     public void setDocumentObserver(DocumentObserver observer) {
         this.documentObserver = observer;
     }
 
     @Override
-    public void onTextChanged(String newText) {
-        this.text = newText;
-        scheduleAnalysis();
-        documentObserver.textChanged(newText);
+    public void onTabSelected(EditorView editor) {
+        byView(editor).ifPresent(this::activate);
     }
 
     @Override
-    public void onCaretMoved(int line, int column) {
-        caretObserver.caretMoved(line, column);
+    public void onTabCloseRequested(EditorView editor) {
+        byView(editor).ifPresent(this::close);
     }
 
     @Override
-    public void onLinkActivated(DocumentLink link) {
-        linkObserver.accept(link);
+    public void onCloseOthersRequested(EditorView editor) {
+        byView(editor).ifPresent(keep -> {
+            activate(keep);
+            documents.stream().filter(document -> document != keep).toList().forEach(this::close);
+        });
+    }
+
+    @Override
+    public void onCloseAllRequested() {
+        List.copyOf(documents).forEach(this::close);
+    }
+
+    /** Saves {@code document} if modified and closes its tab; a file that cannot be saved stays open. */
+    private void close(Document document) {
+        if (!document.deleted && !saveQuietly(document)) {
+            return;
+        }
+        if (document == active) {
+            Document next = documents.stream().filter(other -> other != document)
+                    .max(Comparator.comparingLong(other -> other.activated)).orElse(null);
+            if (next != null) {
+                activate(next);
+            } else {
+                active = null;
+                problemObserver.accept(0);
+                documentObserver.documentOpened(null, "");
+            }
+        }
+        remove(document);
+    }
+
+    private void remove(Document document) {
+        documents.remove(document);
+        view.closeTab(document.view);
+        tabsObserver.run();
+    }
+
+    /** Opens a tab for {@code text} at {@code index} without selecting it. */
+    private Document add(int index, Path file, String text) {
+        EditorView editor = view.addTab(index, file == null ? SAMPLE_TITLE : nameOf(file), null);
+        Document document = new Document(editor, file, text);
+        document.showTab();
+        editor.setListener(document);
+        // The language goes first, so the text is never highlighted as another language.
+        updateLanguage(document);
+        editor.setText(text);
+        documents.add(index, document);
+        scheduleAnalysis(document);
+        return document;
+    }
+
+    /** Makes {@code document} the active one, saving the document that is left if it was modified. */
+    private void activate(Document document) {
+        document.activated = ++activations;
+        Document previous = active;
+        view.selectTab(document.view);
+        if (previous == document) {
+            return;
+        }
+        if (previous != null && !previous.deleted) {
+            saveQuietly(previous);
+        }
+        active = document;
+        caretObserver.caretMoved(document.line, document.column);
+        problemObserver.accept(document.problems);
+        documentObserver.documentOpened(document.file, document.text);
+        tabsObserver.run();
+    }
+
+    private Optional<Document> find(Path file) {
+        return documents.stream().filter(document -> file.equals(document.file)).findFirst();
+    }
+
+    private Optional<Document> byView(EditorView editor) {
+        return documents.stream().filter(document -> document.view == editor).findFirst();
+    }
+
+    private static String nameOf(Path file) {
+        Path name = file.getFileName();
+        return name == null ? file.toString() : name.toString();
+    }
+
+    /** Re-selects the language for {@code document}'s file and hands it to its editor. */
+    private void updateLanguage(Document document) {
+        LanguageSupport project = projectSupport;
+        if (project == null) {
+            return;
+        }
+        Path file = document.file;
+        document.language = project.forFile(file == null ? null : file.toString());
+        document.view.setLanguageSupport(document.language);
+    }
+
+    private void updateLanguages() {
+        documents.forEach(this::updateLanguage);
     }
 
     /**
@@ -267,7 +481,7 @@ public class EditorPresenter implements EditorView.Listener {
             return;
         }
         projectSupport = withProjectFiles(base);
-        updateLanguage();
+        updateLanguages();
     }
 
     /**
@@ -281,7 +495,7 @@ public class EditorPresenter implements EditorView.Listener {
             return;
         }
         projectSupport = withProjectFiles(base);
-        updateLanguage();
+        updateLanguages();
     }
 
     private LanguageSupport withProjectFiles(LanguageSupport base) {
@@ -291,28 +505,37 @@ public class EditorPresenter implements EditorView.Listener {
     @EventListener
     public void onMinecraftDataChanged(MinecraftDataChangedEvent event) {
         baseSupport = event.languageSupport();
-        EditorView current = view;
-        if (current == null) {
+        if (view == null) {
             return;
         }
         ui.execute(() -> {
             projectSupport = withProjectFiles(baseSupport);
-            updateLanguage();
-            scheduleAnalysis();
+            updateLanguages();
+            documents.forEach(this::scheduleAnalysis);
         });
     }
 
-    private void scheduleAnalysis() {
+    /**
+     * Marks {@code document} for analysis. One debounced job analyzes every marked document, so a quick switch to
+     * another tab never drops the analysis of the one that was edited.
+     */
+    private void scheduleAnalysis(Document document) {
+        document.stale = true;
         analysis.submit(() -> {
-            EditorView current = view;
-            if (current == null) {
-                return;
+            for (Document stale : documents) {
+                if (!stale.stale) {
+                    continue;
+                }
+                stale.stale = false;
+                List<Diagnostic> diagnostics = stale.language.diagnose(stale.text);
+                ui.execute(() -> {
+                    stale.view.showDiagnostics(diagnostics);
+                    stale.problems = diagnostics.size();
+                    if (stale == active) {
+                        problemObserver.accept(diagnostics.size());
+                    }
+                });
             }
-            List<Diagnostic> diagnostics = languageSupport.diagnose(text);
-            ui.execute(() -> {
-                current.showDiagnostics(diagnostics);
-                problemObserver.accept(diagnostics.size());
-            });
         });
     }
 

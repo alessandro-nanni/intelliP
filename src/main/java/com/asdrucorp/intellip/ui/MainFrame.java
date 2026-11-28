@@ -1,14 +1,14 @@
 package com.asdrucorp.intellip.ui;
 
 import com.asdrucorp.intellip.presenter.ConsoleView;
-import com.asdrucorp.intellip.presenter.EditorView;
+import com.asdrucorp.intellip.presenter.EditorTabsView;
 import com.asdrucorp.intellip.presenter.MainView;
 import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.ui.console.ConsolePanel;
-import com.asdrucorp.intellip.ui.editor.EditorPanel;
+import com.asdrucorp.intellip.ui.editor.EditorTabsPanel;
 import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
 import com.asdrucorp.intellip.ui.misode.MisodePanel;
 import com.formdev.flatlaf.FlatClientProperties;
@@ -22,6 +22,7 @@ import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
 import javax.swing.ImageIcon;
 import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -33,7 +34,6 @@ import javax.swing.JProgressBar;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JSeparator;
 import javax.swing.JSplitPane;
-import javax.swing.JTabbedPane;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
@@ -58,13 +58,13 @@ import java.util.stream.IntStream;
 @Lazy
 public class MainFrame extends JFrame implements MainView {
 
-    private final EditorPanel editor;
+    private final EditorTabsPanel editors;
     private final ProjectTreePanel projectTree;
     private final JSplitPane split;
     private final ConsolePanel console;
     private final JSplitPane consoleSplit;
     private final MisodePanel misode;
-    /** The editor and misode side by side; one of them is hidden in the Text and misode modes. */
+    /** The editors and misode side by side; one of them is hidden in the Text and misode modes. */
     private final JSplitPane editorSplit;
     private MisodeView.Mode editorMode = MisodeView.Mode.TEXT;
     private double misodeShare = 0.5;
@@ -73,7 +73,6 @@ public class MainFrame extends JFrame implements MainView {
     private final JToggleButton consoleButton = new JToggleButton("Minecraft Log");
     private int sidebarWidth = 260;
     private int consoleHeight = 260;
-    private final JTabbedPane tabs = new JTabbedPane();
     private final JLabel backgroundStatus = new JLabel();
     private final JProgressBar progress = new JProgressBar();
     private final JLabel problems = new JLabel();
@@ -97,9 +96,9 @@ public class MainFrame extends JFrame implements MainView {
                 .toList();
     }
 
-    public MainFrame(EditorPanel editor, ProjectTreePanel projectTree, ConsolePanel console, MisodePanel misode) {
+    public MainFrame(EditorTabsPanel editors, ProjectTreePanel projectTree, ConsolePanel console, MisodePanel misode) {
         super("intelliP");
-        this.editor = editor;
+        this.editors = editors;
         this.projectTree = projectTree;
         this.console = console;
         this.misode = misode;
@@ -116,19 +115,21 @@ public class MainFrame extends JFrame implements MainView {
         });
 
         setJMenuBar(createMenuBar());
-        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, FlatClientProperties.TABBED_PANE_TAB_TYPE_UNDERLINED);
-        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SHOW_CONTENT_SEPARATOR, true);
-        editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editor, misode);
+        editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editors, misode);
         editorSplit.setBorder(BorderFactory.createEmptyBorder());
         editorSplit.setContinuousLayout(true);
         editorSplit.setResizeWeight(0.5);
         misode.setVisible(false);
         misode.setMinimumSize(new Dimension(200, 0));
         misode.setLayoutHandler(this::showEditorMode);
-        tabs.addTab("", editorSplit);
-        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, misode.modeSwitch());
+        // The tabs carry no content: the selected tab's editor shows in the split, next to misode.
+        JComponent tabStrip = editors.tabStrip();
+        tabStrip.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, misode.modeSwitch());
+        JPanel editorArea = new JPanel(new BorderLayout());
+        editorArea.add(tabStrip, BorderLayout.NORTH);
+        editorArea.add(editorSplit, BorderLayout.CENTER);
 
-        split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, projectTree, tabs);
+        split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, projectTree, editorArea);
         split.setBorder(BorderFactory.createEmptyBorder());
         split.setContinuousLayout(true);
         split.setResizeWeight(0);
@@ -195,6 +196,21 @@ public class MainFrame extends JFrame implements MainView {
         view.addSeparator();
         view.add(themeMenu);
 
+        JMenu window = new JMenu("Window");
+        window.setMnemonic('W');
+        JMenuItem closeTab = new JMenuItem("Close Tab");
+        closeTab.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F4, InputEvent.CTRL_DOWN_MASK));
+        closeTab.addActionListener(_ -> editors.closeSelected());
+        window.add(closeTab);
+        JMenuItem nextTab = new JMenuItem("Select Next Tab");
+        nextTab.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, InputEvent.ALT_DOWN_MASK));
+        nextTab.addActionListener(_ -> editors.selectAdjacent(1));
+        window.add(nextTab);
+        JMenuItem previousTab = new JMenuItem("Select Previous Tab");
+        previousTab.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK));
+        previousTab.addActionListener(_ -> editors.selectAdjacent(-1));
+        window.add(previousTab);
+
         JMenu code = new JMenu("Code");
         code.setMnemonic('C');
         JMenuItem completion = new JMenuItem("Basic Completion");
@@ -209,6 +225,7 @@ public class MainFrame extends JFrame implements MainView {
         bar.add(file);
         bar.add(view);
         bar.add(code);
+        bar.add(window);
         return bar;
     }
 
@@ -260,8 +277,8 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
-    public EditorView editor() {
-        return editor;
+    public EditorTabsView editors() {
+        return editors;
     }
 
     @Override
@@ -293,7 +310,7 @@ public class MainFrame extends JFrame implements MainView {
 
     @Override
     public void focusEditor() {
-        editor.requestFocusInWindow();
+        editors.requestFocusInWindow();
     }
 
     /** Lays out the editor area for a misode mode, remembering how wide misode was. Presentation only. */
@@ -305,7 +322,7 @@ public class MainFrame extends JFrame implements MainView {
             misodeShare = 1 - (double) editorSplit.getDividerLocation() / editorSplit.getWidth();
         }
         editorMode = mode;
-        editor.setVisible(mode != MisodeView.Mode.MISODE);
+        editors.setVisible(mode != MisodeView.Mode.MISODE);
         misode.setVisible(mode != MisodeView.Mode.TEXT);
         if (mode == MisodeView.Mode.SPLIT) {
             editorSplit.setDividerLocation(1 - misodeShare);
@@ -313,7 +330,7 @@ public class MainFrame extends JFrame implements MainView {
         editorSplit.revalidate();
         editorSplit.repaint();
         if (mode != MisodeView.Mode.MISODE) {
-            editor.requestFocusInWindow();
+            editors.requestFocusInWindow();
         }
     }
 
@@ -351,7 +368,6 @@ public class MainFrame extends JFrame implements MainView {
     @Override
     public void setDocumentName(String name) {
         documentName = name;
-        tabs.setTitleAt(0, name);
         updateTitle();
     }
 
@@ -362,7 +378,8 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     private void updateTitle() {
-        setTitle(projectName == null ? "intelliP – " + documentName : projectName + " – " + documentName + " – intelliP");
+        String document = documentName == null ? "" : " – " + documentName;
+        setTitle(projectName == null ? "intelliP" + document : projectName + document + " – intelliP");
     }
 
     @Override
@@ -401,7 +418,7 @@ public class MainFrame extends JFrame implements MainView {
             FlatLaf.updateUI();
         }
         theme = newTheme;
-        editor.applyTheme(newTheme);
+        editors.applyTheme(newTheme);
         console.applyTheme(newTheme);
         misode.applyTheme(newTheme);
         (switch (newTheme) {
@@ -414,6 +431,6 @@ public class MainFrame extends JFrame implements MainView {
     @Override
     public void open() {
         setVisible(true);
-        editor.requestFocusInWindow();
+        editors.requestFocusInWindow();
     }
 }

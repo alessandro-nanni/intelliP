@@ -23,7 +23,7 @@ import java.util.function.Function;
  * 16×16 vector icons for files in the project tree, one per kind of file a pack holds, in the colors of the
  * JetBrains new UI icon set. The light or dark variant is picked when painting, so they follow theme switches.
  */
-final class FileTypeIcons {
+public final class FileTypeIcons {
 
     /** A color in the light and dark theme. */
     private record Tint(Color light, Color dark) {
@@ -83,7 +83,7 @@ final class FileTypeIcons {
     }
 
     /** The icon for a file named {@code name}, by its extension; a plain page for unknown kinds. */
-    static Icon forName(String name) {
+    public static Icon forName(String name) {
         int dot = name.lastIndexOf('.');
         if (dot < 0 || dot == name.length() - 1) {
             return GENERIC;

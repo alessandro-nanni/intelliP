@@ -12,8 +12,6 @@ import org.fife.ui.rsyntaxtextarea.LinkGeneratorResult;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import javax.swing.BorderFactory;
 import javax.swing.JPanel;
@@ -30,9 +28,8 @@ import java.util.List;
  * The code editor view: RSyntaxTextArea with a token maker and completion popup driven by the language support the
  * presenter picks for the open file (functions, JSON, plain text), squiggles, and an error strip. Passive: it renders what the presenter pushes and reports edits, caret moves and link clicks.
  * Ctrl+hover underlines the links the language support reports; the click goes to the presenter, which opens the target.
+ * One per editor tab, created by {@link EditorTabsPanel}.
  */
-@Component
-@Lazy
 public class EditorPanel extends JPanel implements EditorView {
 
     private final RSyntaxTextArea area = new RSyntaxTextArea(30, 100);
@@ -216,5 +213,10 @@ public class EditorPanel extends JPanel implements EditorView {
     @Override
     public boolean requestFocusInWindow() {
         return area.requestFocusInWindow();
+    }
+
+    /** Releases the completion popup windows once the tab is closed. */
+    void dispose() {
+        autoCompletion.uninstall();
     }
 }

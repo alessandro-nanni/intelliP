@@ -18,9 +18,11 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The folders opened in the IDE, most recent first, each with the file that was last open in it, kept in a small JSON
- * file ({@code [{"folder": "C:\\...\\my_pack", "file": "C:\\...\\main.mcfunction"}, ...]}) so the IDE can reopen the
- * last folder and its file on startup. Entries written as plain strings (older versions) are folders without a file.
+ * The folders opened in the IDE, most recent first, each with the files that were open in its editor tabs and the one
+ * that was active, kept in a small JSON file
+ * ({@code [{"folder": "C:\\...\\my_pack", "file": "C:\\...\\main.mcfunction", "open": ["C:\\...", ...]}, ...]}) so the IDE
+ * can reopen the last folder and its tabs on startup. Entries written as plain strings (older versions) are folders
+ * without a file; entries without {@code open} (older versions) had only their {@code file} open.
  * Failing to read or write the file is never an error: the list is then empty or not updated.
  */
 public final class RecentFolders {
@@ -29,7 +31,8 @@ public final class RecentFolders {
     private static final Logger log = LoggerFactory.getLogger(RecentFolders.class);
     private static final Gson GSON = new Gson();
 
-    private record Entry(Path folder, Path file) {
+    /** {@code file} is the active one of the {@code open} files, or null. */
+    private record Entry(Path folder, Path file, List<Path> open) {
     }
 
     private final Path file;
@@ -44,26 +47,30 @@ public final class RecentFolders {
         return read().stream().map(Entry::folder).filter(Files::isDirectory).toList();
     }
 
-    /** Records that {@code folder} was opened: it moves to the front of the list and keeps its last file. */
+    /** Records that {@code folder} was opened: it moves to the front of the list and keeps its files. */
     public synchronized void opened(Path folder) {
         Path opened = normalize(folder);
         List<Entry> entries = read();
-        Path last = entries.stream().filter(entry -> entry.folder().equals(opened)).findFirst()
-                .map(Entry::file).orElse(null);
-        write(entries, new Entry(opened, last));
+        Entry kept = entries.stream().filter(entry -> entry.folder().equals(opened)).findFirst()
+                .orElse(new Entry(opened, null, List.of()));
+        write(entries, kept);
     }
 
     /**
-     * Records that {@code openFile} was opened in the editor while {@code folder} was the open folder; it becomes the
-     * folder's {@link #lastFile}. Ignored when the file is not inside the folder.
+     * Records the files open in the editor's tabs, in tab order, and the {@code active} one (null for none) while
+     * {@code folder} was the open folder; they become the folder's {@link #openFiles} and {@link #lastFile}. Files
+     * outside the folder are left out.
      */
-    public synchronized void fileOpened(Path folder, Path openFile) {
+    public synchronized void filesOpened(Path folder, List<Path> open, Path active) {
         Path opened = normalize(folder);
-        Path target = normalize(openFile);
-        if (!target.startsWith(opened) || target.equals(opened)) {
-            return;
-        }
-        write(read(), new Entry(opened, target));
+        List<Path> inside = open.stream().map(RecentFolders::normalize).filter(path -> isInside(path, opened))
+                .distinct().toList();
+        Path target = active == null ? null : normalize(active);
+        write(read(), new Entry(opened, target != null && inside.contains(target) ? target : null, inside));
+    }
+
+    private static boolean isInside(Path path, Path folder) {
+        return path.startsWith(folder) && !path.equals(folder);
     }
 
     /** The file that was last open in {@code folder}, if it still exists inside it. */
@@ -73,7 +80,20 @@ public final class RecentFolders {
                 .filter(entry -> entry.folder().equals(wanted))
                 .findFirst()
                 .map(Entry::file)
-                .filter(last -> last.startsWith(wanted) && Files.isRegularFile(last));
+                .filter(last -> isInside(last, wanted) && Files.isRegularFile(last));
+    }
+
+    /** The files that were open in {@code folder}'s editor tabs, in tab order, that still exist inside it. */
+    public synchronized List<Path> openFiles(Path folder) {
+        Path wanted = normalize(folder);
+        return read().stream()
+                .filter(entry -> entry.folder().equals(wanted))
+                .findFirst()
+                .map(Entry::open)
+                .orElse(List.of())
+                .stream()
+                .filter(path -> isInside(path, wanted) && Files.isRegularFile(path))
+                .toList();
     }
 
     private static Path normalize(Path path) {
@@ -92,6 +112,9 @@ public final class RecentFolders {
             if (entry.file() != null) {
                 object.addProperty("file", entry.file().toString());
             }
+            JsonArray open = new JsonArray();
+            entry.open().forEach(path -> open.add(path.toString()));
+            object.add("open", open);
             json.add(object);
         });
         try {
@@ -124,7 +147,7 @@ public final class RecentFolders {
 
     private static Optional<Entry> entry(JsonElement element) {
         if (element.isJsonPrimitive()) {
-            return Optional.of(new Entry(normalize(Path.of(element.getAsString())), null));
+            return Optional.of(new Entry(normalize(Path.of(element.getAsString())), null, List.of()));
         }
         if (!element.isJsonObject()) {
             return Optional.empty();
@@ -137,6 +160,16 @@ public final class RecentFolders {
         Path last = object.has("file") && object.get("file").isJsonPrimitive()
                 ? normalize(Path.of(object.get("file").getAsString()))
                 : null;
-        return Optional.of(new Entry(folder, last));
+        List<Path> open = new ArrayList<>();
+        if (object.has("open") && object.get("open").isJsonArray()) {
+            for (JsonElement path : object.getAsJsonArray("open")) {
+                if (path.isJsonPrimitive()) {
+                    open.add(normalize(Path.of(path.getAsString())));
+                }
+            }
+        } else if (last != null) {
+            open.add(last);
+        }
+        return Optional.of(new Entry(folder, last, List.copyOf(open)));
     }
 }

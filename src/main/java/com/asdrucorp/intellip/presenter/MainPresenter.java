@@ -13,11 +13,13 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 
 /**
  * Drives the main window and wires the editor and project tree presenters into it. On startup it reopens the folder
- * that was open last and the file that was last open in it ({@code intellip.projects.reopen-last}).
+ * that was open last and the editor tabs that were open in it ({@code intellip.projects.reopen-last}); opening a folder
+ * later reopens its tabs too.
  */
 @Component
 public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Host {
@@ -37,6 +39,8 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final boolean reopenLast;
 
     private volatile MainView view;
+    /** Reopening a folder's tabs: their files are remembered once, at the end. */
+    private boolean restoring;
 
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
                          ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
@@ -63,12 +67,13 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         this.view = view;
         view.setListener(this);
         view.applyTheme(initialTheme);
-        view.setDocumentName("example.mcfunction");
         view.setGrammarDescription(languages.languageSupport().description());
         view.setCaretPosition(1, 1);
         editorPresenter.setCaretObserver(view::setCaretPosition);
         editorPresenter.setProblemObserver(view::setProblemCount);
         editorPresenter.setLinkObserver(this::openLink);
+        editorPresenter.setMessageObserver(message -> view.setBackgroundStatus(message, false));
+        editorPresenter.setTabsObserver(this::rememberOpenFiles);
         misodePresenter.setStatusObserver(view::setBackgroundStatus);
         misodePresenter.attach(view.misode(), new MisodePresenter.Document() {
             @Override
@@ -81,8 +86,22 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                 editorPresenter.replaceText(text);
             }
         });
-        editorPresenter.setDocumentObserver(misodePresenter);
-        editorPresenter.attach(view.editor());
+        editorPresenter.setDocumentObserver(new EditorPresenter.DocumentObserver() {
+            @Override
+            public void documentOpened(Path file, String text) {
+                misodePresenter.documentOpened(file, text);
+                view.setDocumentName(editorPresenter.activeTitle().orElse(null));
+                if (file != null && !restoring) {
+                    projectTreePresenter.reveal(file);
+                }
+            }
+
+            @Override
+            public void textChanged(String text) {
+                misodePresenter.textChanged(text);
+            }
+        });
+        editorPresenter.attach(view.editors());
         dataPackIndexer.setListener(files -> {
             editorPresenter.setDataPackFiles(files);
             consolePresenter.setDataPackFiles(files);
@@ -93,20 +112,35 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         consolePresenter.attach(view.console());
         view.open();
         if (reopenLast) {
-            recentFolders.list().stream().findFirst().ifPresent(folder -> {
-                openFolder(folder);
-                recentFolders.lastFile(folder).ifPresent(file -> openFile(file, false));
-            });
+            recentFolders.list().stream().findFirst().ifPresent(this::openFolder);
         }
     }
 
-    /** Remembers the editor's file as the open folder's last file, so the next startup reopens it. */
-    private void rememberOpenFile() {
+    /** Remembers the editor's tabs as the open folder's, so the next startup or opening of the folder reopens them. */
+    private void rememberOpenFiles() {
         Optional<Path> root = projectTreePresenter.root();
-        Optional<Path> file = editorPresenter.currentFile();
-        if (root.isPresent() && file.isPresent()) {
-            recentFolders.fileOpened(root.get(), file.get());
+        if (root.isPresent() && !restoring) {
+            recentFolders.filesOpened(root.get(), editorPresenter.openFiles(), editorPresenter.currentFile().orElse(null));
         }
+    }
+
+    /** Reopens the tabs that were open in {@code folder}, the active one last. Tabs already open stay. */
+    private void reopenFiles(Path folder) {
+        List<Path> files = recentFolders.openFiles(folder);
+        Optional<Path> last = recentFolders.lastFile(folder);
+        restoring = true;
+        try {
+            for (Path file : files) {
+                try {
+                    editorPresenter.openFile(file);
+                } catch (IOException e) {
+                    view.setBackgroundStatus("Cannot open " + file.getFileName() + ": " + e.getMessage(), false);
+                }
+            }
+        } finally {
+            restoring = false;
+        }
+        last.ifPresentOrElse(file -> openFile(file, false), this::rememberOpenFiles);
     }
 
     @Override
@@ -135,7 +169,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         onOpenFolderRequested();
     }
 
-    /** Shows {@code folder} in the project tree; the editor keeps its file. */
+    /** Shows {@code folder} in the project tree and reopens its tabs; the tabs already open stay. */
     void openFolder(Path folder) {
         Path name = folder.getFileName();
         view.setProjectName(name == null ? folder.toString() : name.toString());
@@ -144,6 +178,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         misodePresenter.setProject(folder);
         recentFolders.opened(folder);
         view.setBackgroundStatus("Opened " + folder, false);
+        reopenFiles(folder);
     }
 
     /** Opens the file a Ctrl+clicked link points at, found in the open project's data or resource packs. */
@@ -179,8 +214,6 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                 view.setBackgroundStatus("Cannot open " + file.getFileName() + ": " + e.getMessage(), false);
                 return;
             }
-            view.setDocumentName(file.getFileName().toString());
-            rememberOpenFile();
         }
         projectTreePresenter.reveal(file);
         if (focusEditor) {
@@ -191,15 +224,15 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     @Override
     public void pathMoved(Path from, Path to) {
         if (editorPresenter.fileMoved(from, to)) {
-            editorPresenter.currentFile().ifPresent(file -> view.setDocumentName(file.getFileName().toString()));
-            rememberOpenFile();
+            view.setDocumentName(editorPresenter.activeTitle().orElse(null));
+            rememberOpenFiles();
         }
     }
 
     @Override
     public void pathDeleted(Path path) {
         if (editorPresenter.fileDeleted(path)) {
-            editorPresenter.currentFile().ifPresent(file -> view.setDocumentName(file.getFileName() + " (deleted)"));
+            view.setDocumentName(editorPresenter.activeTitle().orElse(null));
         }
     }
 
@@ -207,7 +240,8 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     public void onSaveRequested() {
         try {
             Optional<Path> saved = editorPresenter.save();
-            view.setBackgroundStatus(saved.map(path -> "Saved " + path.getFileName()).orElse("Nothing to save: the sample is not a file"), false);
+            view.setBackgroundStatus(saved.map(path -> "Saved " + path.getFileName())
+                    .orElse("Nothing to save: no file is open"), false);
         } catch (IOException e) {
             view.setBackgroundStatus("Could not save: " + e.getMessage(), false);
         }
@@ -226,8 +260,6 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                     + created.mainFunction().getFileName() + ": " + e.getMessage(), false);
             return;
         }
-        view.setDocumentName(created.mainFunction().getFileName().toString());
-        rememberOpenFile();
         projectTreePresenter.reveal(created.mainFunction());
         StringBuilder status = new StringBuilder("Created project ").append(created.name());
         if (!created.notes().isEmpty()) {

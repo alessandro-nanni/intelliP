@@ -106,8 +106,8 @@ com.asdrucorp.intellip
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
 ├── presenter/                MainPresenter, EditorPresenter, ConsolePresenter, view interfaces, UiExecutor, Debouncer, Theme
 └── ui/                       VIEWS: MainFrame, FlatLafThemes
-    ├── editor/               EditorPanel + RSyntaxTextArea adapters (TokenMaker, CompletionProvider,
-    │                         DiagnosticsParser, CompletionCellRenderer, EditorTheme)
+    ├── editor/               EditorTabsPanel (tab strip + one EditorPanel per tab), EditorPanel + RSyntaxTextArea
+    │                         adapters (TokenMaker, CompletionProvider, DiagnosticsParser, CompletionCellRenderer, EditorTheme)
     ├── explorer/             ProjectTreePanel (the sidebar), InlineNameEditor, ExplorerIcons
     ├── console/              ConsolePanel (the Minecraft log tool window), ConsoleIcons
     └── misode/               MisodePanel (embedded Chromium showing misode) + /misode/bridge.js
@@ -159,12 +159,25 @@ Rules. These are hard constraints; check every change against them:
 
 ## Project tree (explorer sidebar)
 
-- On startup the IDE reopens the most recently opened folder and the file that was last open in it (`RecentFolders`,
-  `~/.intellip/recent-folders.json`, `intellip.projects.reopen-last`). The bundled sample shows only when there is no
-  such file.
+- On startup the IDE reopens the most recently opened folder and the editor tabs that were open in it, the active one
+  last (`RecentFolders`, `~/.intellip/recent-folders.json`, `intellip.projects.reopen-last`); Open Folder… reopens that
+  folder's tabs too. The bundled sample shows, in a tab of its own, only until the first file opens.
 - Behaves like VS Code's explorer, driven by `ProjectTreePresenter` through the passive `ProjectTreeView`. File →
-  Open Folder… or a new project sets the root. Clicking a file opens it; switching files saves a modified one first
-  (JetBrains-style autosave in `EditorPresenter.openFile`).
+  Open Folder… or a new project sets the root. Clicking a file opens it in a tab (or selects its tab).
+
+## Editor tabs
+
+- One tab per open file, like JetBrains: `EditorPresenter` drives the passive `EditorTabsView` (`EditorTabsPanel`), which
+  creates one `EditorView` (`EditorPanel`) per tab. The presenter's public methods (`text`, `save`, `goToLine`,
+  `replaceText` …) act on the active tab; misode and the window title follow it through `DocumentObserver`.
+- New tabs open right of the active one. Leaving or closing a tab saves it if modified (JetBrains-style autosave); a tab
+  that cannot be saved stays open. Closing the active tab shows the one active before it.
+- The tab strip carries no content (`JTabbedPane` tabs with `null` components): `MainFrame` lays it out above the
+  editor/misode split, so the single misode browser stays put across tab switches.
+- Close button (Alt-click: close others), middle click, tab menu (Close, Close Other Tabs, Close All Tabs), Window →
+  Close Tab (Ctrl+F4), Select Next/Previous Tab (Alt+Right / Alt+Left). Renames and moves update every affected tab;
+  deleted files keep their text, marked "(deleted)".
+- One debounced analysis job re-analyzes every tab marked stale, so switching tabs never drops a pending analysis.
 - New File accepts `a/b/c.mcfunction` (folders are created on the way); a trailing `/` or `\` makes a folder. Names
   are checked against Windows rules on every OS (`ProjectFiles.validateNew`), live while typing. A file name without a `.`
   gets the extension its folder implies (`NewFileExtensions`: `function/` → `.mcfunction`, `structure/` → `.nbt`, other data

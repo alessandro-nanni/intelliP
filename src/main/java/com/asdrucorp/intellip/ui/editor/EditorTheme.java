@@ -66,6 +66,16 @@ public final class EditorTheme {
         return palette(theme).error();
     }
 
+    /** The editor's background, also behind the empty editor area. */
+    public static Color background(Theme theme) {
+        return palette(theme).background();
+    }
+
+    /** Dim text, like comments: the hints in the empty editor area. */
+    public static Color dimForeground(Theme theme) {
+        return palette(theme).comment();
+    }
+
     public static void apply(Theme theme, RSyntaxTextArea area, Gutter gutter) {
         Palette p = palette(theme);
         Font font = editorFont();

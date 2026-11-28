@@ -3,7 +3,7 @@ package com.asdrucorp.intellip.presenter;
 import java.nio.file.Path;
 import java.util.Optional;
 
-/** The main IDE window: chrome around the editor (menus, project tree, tab, status bar). */
+/** The main IDE window: chrome around the editor (menus, project tree, editor tabs, status bar). */
 public interface MainView {
 
     interface Listener {
@@ -20,7 +20,8 @@ public interface MainView {
 
     void setListener(Listener listener);
 
-    EditorView editor();
+    /** The editor area, one tab per open document. */
+    EditorTabsView editors();
 
     ProjectTreeView projectTree();
 
@@ -35,6 +36,7 @@ public interface MainView {
 
     void focusEditor();
 
+    /** The active document's name, for the window title; null when no document is open. */
     void setDocumentName(String name);
 
     /** The open project's name, or {@code null} for none. */

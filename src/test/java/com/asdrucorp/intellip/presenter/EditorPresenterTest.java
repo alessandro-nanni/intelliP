@@ -1,8 +1,11 @@
 package com.asdrucorp.intellip.presenter;
 
+import com.asdrucorp.intellip.language.CompletionItem;
 import com.asdrucorp.intellip.language.Diagnostic;
+import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.FallbackGrammar;
 import com.asdrucorp.intellip.language.LanguageSupport;
+import com.asdrucorp.intellip.language.json.JsonLanguageSupport;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,12 +21,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EditorPresenterTest {
 
-    /** Hand-written fake view: records what the presenter pushes. */
+    /** Hand-written fake editor: records what the presenter pushes. */
     static final class FakeEditorView implements EditorView {
         Listener listener;
+        String title;
         String text;
         LanguageSupport languageSupport;
         List<Diagnostic> diagnostics = List.of();
+        int line;
 
         @Override
         public void setListener(Listener listener) {
@@ -51,8 +56,6 @@ class EditorPresenterTest {
             this.diagnostics = diagnostics;
         }
 
-        int line;
-
         @Override
         public void goToLine(int line) {
             this.line = line;
@@ -61,69 +64,134 @@ class EditorPresenterTest {
         @Override
         public void applyTheme(Theme theme) {
         }
+
+        /** The user types: the whole new text. */
+        void type(String newText) {
+            text = newText;
+            listener.onTextChanged(newText);
+        }
+    }
+
+    /** Hand-written fake tab area: keeps the tabs in order and the selected one. */
+    static final class FakeTabsView implements EditorTabsView {
+        Listener listener;
+        final List<FakeEditorView> tabs = new ArrayList<>();
+        FakeEditorView selected;
+
+        @Override
+        public void setListener(Listener listener) {
+            this.listener = listener;
+        }
+
+        @Override
+        public EditorView addTab(int index, String name, String tooltip) {
+            FakeEditorView editor = new FakeEditorView();
+            editor.title = name;
+            tabs.add(index, editor);
+            return editor;
+        }
+
+        @Override
+        public void setTab(EditorView editor, String name, String tooltip, boolean deleted) {
+            ((FakeEditorView) editor).title = deleted ? name + " (deleted)" : name;
+        }
+
+        @Override
+        public void selectTab(EditorView editor) {
+            selected = (FakeEditorView) editor;
+        }
+
+        @Override
+        public void closeTab(EditorView editor) {
+            tabs.remove(editor);
+            if (selected == editor) {
+                selected = null;
+            }
+        }
+
+        List<String> titles() {
+            return tabs.stream().map(tab -> tab.title).toList();
+        }
+
+        FakeEditorView tab(String title) {
+            return tabs.stream().filter(tab -> tab.title.equals(title)).findFirst().orElseThrow();
+        }
     }
 
     private final LanguageSupport fallback = FallbackGrammar.languageSupport();
-    private final FakeEditorView view = new FakeEditorView();
+    private final FakeTabsView tabs = new FakeTabsView();
     private final EditorPresenter presenter = new EditorPresenter(() -> fallback, Runnable::run, Runnable::run);
 
+    /** The selected tab's editor. */
+    private FakeEditorView editor() {
+        return tabs.selected;
+    }
+
     @Test
-    void attachInstallsLanguageSupportAndSampleText() {
-        presenter.attach(view);
-        assertThat(view.listener).isSameAs(presenter);
-        assertThat(view.languageSupport).isSameAs(fallback);
-        assertThat(view.text).contains("scoreboard objectives add");
+    void attachOpensTheSampleInItsOwnTab() {
+        presenter.attach(tabs);
+        assertThat(tabs.listener).isSameAs(presenter);
+        assertThat(tabs.titles()).containsExactly("example.mcfunction");
+        assertThat(editor().languageSupport).isSameAs(fallback);
+        assertThat(editor().text).contains("scoreboard objectives add");
+        assertThat(presenter.currentFile()).isEmpty();
     }
 
     @Test
     void textChangesProduceDiagnosticsAndProblemCount() {
         List<Integer> counts = new ArrayList<>();
         presenter.setProblemObserver(counts::add);
-        presenter.attach(view);
+        presenter.attach(tabs);
+        counts.clear();
 
-        view.listener.onTextChanged("say ok\nnotacommand");
+        editor().type("say ok\nnotacommand");
 
-        assertThat(view.diagnostics).singleElement()
+        assertThat(editor().diagnostics).singleElement()
                 .satisfies(d -> assertThat(d.message()).contains("Unknown command"));
         assertThat(counts).containsExactly(1);
     }
 
     @Test
-    void newGrammarIsPushedToTheViewAndReanalyzes() {
-        presenter.attach(view);
-        view.listener.onTextChanged("say ok");
+    void newGrammarIsPushedToEveryTabAndReanalyzes(@TempDir Path dir) throws IOException {
+        Path first = Files.writeString(dir.resolve("first.mcfunction"), "say one");
+        Path second = Files.writeString(dir.resolve("second.mcfunction"), "say two");
+        presenter.attach(tabs);
+        presenter.openFile(first);
+        presenter.openFile(second);
         LanguageSupport other = FallbackGrammar.languageSupport();
 
         presenter.onMinecraftDataChanged(new MinecraftDataChangedEvent(other));
 
-        assertThat(view.languageSupport).isSameAs(other);
-        assertThat(view.diagnostics).isEmpty();
+        assertThat(tabs.tabs).allSatisfy(tab -> {
+            assertThat(tab.languageSupport).isSameAs(other);
+            assertThat(tab.diagnostics).isEmpty();
+        });
     }
 
     @Test
     void dataPackFilesExtendCompletionAndSurviveANewGrammar() {
-        presenter.attach(view);
+        presenter.attach(tabs);
         String text = "function my_pack:";
 
         presenter.setDataPackFiles(List.of("my_pack/function/tick.mcfunction"));
 
-        assertThat(view.languageSupport.complete(text, text.length()).items())
-                .extracting(com.asdrucorp.intellip.language.CompletionItem::insertText).containsExactly("my_pack:tick");
+        assertThat(editor().languageSupport.complete(text, text.length()).items())
+                .extracting(CompletionItem::insertText).containsExactly("my_pack:tick");
 
         presenter.onMinecraftDataChanged(new MinecraftDataChangedEvent(FallbackGrammar.languageSupport()));
 
-        assertThat(view.languageSupport.complete(text, text.length()).items())
-                .extracting(com.asdrucorp.intellip.language.CompletionItem::insertText).containsExactly("my_pack:tick");
+        assertThat(editor().languageSupport.complete(text, text.length()).items())
+                .extracting(CompletionItem::insertText).containsExactly("my_pack:tick");
     }
 
     @Test
     void linkClicksGoToTheLinkObserver() {
-        List<com.asdrucorp.intellip.language.DocumentLink> opened = new ArrayList<>();
+        List<DocumentLink> opened = new ArrayList<>();
         presenter.setLinkObserver(opened::add);
-        presenter.attach(view);
-        var link = new com.asdrucorp.intellip.language.DocumentLink(9, 21, "my_pack:tick", "my_pack/function/tick.mcfunction");
+        presenter.attach(tabs);
+        var link = new DocumentLink(9, 21, "my_pack:tick", "my_pack/function/tick.mcfunction");
 
-        view.listener.onLinkActivated(link);
+        editor().listener.onLinkActivated(link);
 
         assertThat(opened).containsExactly(link);
     }
@@ -132,23 +200,96 @@ class EditorPresenterTest {
     void caretMovesAreForwarded() {
         List<String> positions = new ArrayList<>();
         presenter.setCaretObserver((line, column) -> positions.add(line + ":" + column));
-        presenter.attach(view);
-        view.listener.onCaretMoved(3, 7);
+        presenter.attach(tabs);
+        positions.clear();
+        editor().listener.onCaretMoved(3, 7);
         assertThat(positions).containsExactly("3:7");
     }
 
     @Test
-    void switchingFilesSavesTheModifiedOneFirst(@TempDir Path dir) throws IOException {
+    void openingFilesAddsTabsNextToTheActiveOneAndClosesTheSample(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.mcfunction"), "say a");
+        Path b = Files.writeString(dir.resolve("b.mcfunction"), "say b");
+        Path c = Files.writeString(dir.resolve("c.mcfunction"), "say c");
+        presenter.attach(tabs);
+
+        presenter.openFile(a);
+        presenter.openFile(b);
+        tabs.listener.onTabSelected(tabs.tab("a.mcfunction"));
+        presenter.openFile(c);
+
+        assertThat(tabs.titles()).containsExactly("a.mcfunction", "c.mcfunction", "b.mcfunction");
+        assertThat(presenter.openFiles()).containsExactly(a, c, b);
+        assertThat(editor().text).isEqualTo("say c");
+        assertThat(presenter.currentFile()).contains(c);
+    }
+
+    @Test
+    void openingAnOpenFileSelectsItsTabWithItsEdits(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.json"), "{}");
+        Path b = Files.writeString(dir.resolve("b.json"), "{}");
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        presenter.openFile(b);
+        editor().type("{\"b\": 1}");
+
+        presenter.openFile(a);
+
+        assertThat(tabs.titles()).containsExactly("a.json", "b.json");
+        assertThat(presenter.currentFile()).contains(a);
+        assertThat(b).hasContent("{\"b\": 1}");
+    }
+
+    @Test
+    void theObserversFollowTheActiveTab(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.mcfunction"), "say a");
+        Path b = Files.writeString(dir.resolve("b.mcfunction"), "notacommand");
+        List<String> events = new ArrayList<>();
+        List<Integer> problems = new ArrayList<>();
+        List<String> carets = new ArrayList<>();
+        presenter.setDocumentObserver(new EditorPresenter.DocumentObserver() {
+            @Override
+            public void documentOpened(Path file, String text) {
+                events.add("opened " + (file == null ? null : file.getFileName()));
+            }
+
+            @Override
+            public void textChanged(String text) {
+                events.add("text " + text);
+            }
+        });
+        presenter.setProblemObserver(problems::add);
+        presenter.setCaretObserver((line, column) -> carets.add(line + ":" + column));
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        editor().listener.onCaretMoved(1, 4);
+        presenter.openFile(b);
+        FakeEditorView background = tabs.tab("a.mcfunction");
+        events.clear();
+        problems.clear();
+        carets.clear();
+
+        background.listener.onCaretMoved(1, 2);
+        tabs.listener.onTabSelected(background);
+
+        assertThat(events).containsExactly("opened a.mcfunction");
+        assertThat(problems).containsExactly(0);
+        assertThat(carets).containsExactly("1:2");
+        assertThat(presenter.text()).isEqualTo("say a");
+    }
+
+    @Test
+    void switchingTabsSavesTheModifiedOneFirst(@TempDir Path dir) throws IOException {
         Path first = Files.writeString(dir.resolve("first.mcfunction"), "say one");
         Path second = Files.writeString(dir.resolve("second.mcfunction"), "say two");
-        presenter.attach(view);
+        presenter.attach(tabs);
 
         presenter.openFile(first);
-        view.listener.onTextChanged("say edited");
+        editor().type("say edited");
         presenter.openFile(second);
 
         assertThat(first).hasContent("say edited");
-        assertThat(view.text).isEqualTo("say two");
+        assertThat(editor().text).isEqualTo("say two");
         assertThat(presenter.currentFile()).contains(second);
     }
 
@@ -156,7 +297,7 @@ class EditorPresenterTest {
     void unmodifiedFilesAreNotRewritten(@TempDir Path dir) throws IOException {
         Path first = Files.writeString(dir.resolve("first.mcfunction"), "say one");
         Path second = Files.writeString(dir.resolve("second.mcfunction"), "say two");
-        presenter.attach(view);
+        presenter.attach(tabs);
         presenter.openFile(first);
         Files.writeString(first, "changed elsewhere");
 
@@ -166,67 +307,198 @@ class EditorPresenterTest {
     }
 
     @Test
+    void closingATabSavesItAndShowsTheTabActiveBefore(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.mcfunction"), "say a");
+        Path b = Files.writeString(dir.resolve("b.mcfunction"), "say b");
+        Path c = Files.writeString(dir.resolve("c.mcfunction"), "say c");
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        presenter.openFile(b);
+        presenter.openFile(c);
+        tabs.listener.onTabSelected(tabs.tab("a.mcfunction"));
+        tabs.listener.onTabSelected(tabs.tab("c.mcfunction"));
+        editor().type("say edited");
+
+        tabs.listener.onTabCloseRequested(editor());
+
+        assertThat(c).hasContent("say edited");
+        assertThat(tabs.titles()).containsExactly("a.mcfunction", "b.mcfunction");
+        assertThat(presenter.currentFile()).contains(a);
+        assertThat(editor()).isSameAs(tabs.tab("a.mcfunction"));
+    }
+
+    @Test
+    void closingABackgroundTabKeepsTheActiveOne(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.mcfunction"), "say a");
+        Path b = Files.writeString(dir.resolve("b.mcfunction"), "say b");
+        List<Integer> changes = new ArrayList<>();
+        presenter.setTabsObserver(() -> changes.add(presenter.openFiles().size()));
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        presenter.openFile(b);
+        changes.clear();
+
+        tabs.listener.onTabCloseRequested(tabs.tab("a.mcfunction"));
+
+        assertThat(presenter.openFiles()).containsExactly(b);
+        assertThat(presenter.currentFile()).contains(b);
+        assertThat(changes).containsExactly(1);
+    }
+
+    @Test
+    void closingTheLastTabLeavesNoDocument(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.mcfunction"), "say a");
+        List<String> opened = new ArrayList<>();
+        List<Integer> problems = new ArrayList<>();
+        presenter.setDocumentObserver(new EditorPresenter.DocumentObserver() {
+            @Override
+            public void documentOpened(Path file, String text) {
+                opened.add(file + "|" + text);
+            }
+
+            @Override
+            public void textChanged(String text) {
+            }
+        });
+        presenter.setProblemObserver(problems::add);
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        opened.clear();
+        problems.clear();
+
+        tabs.listener.onCloseAllRequested();
+
+        assertThat(tabs.tabs).isEmpty();
+        assertThat(opened).containsExactly("null|");
+        assertThat(problems).containsExactly(0);
+        assertThat(presenter.currentFile()).isEmpty();
+        assertThat(presenter.text()).isEmpty();
+        assertThat(presenter.activeTitle()).isEmpty();
+        assertThat(presenter.save()).isEmpty();
+        presenter.replaceText("{}");
+        presenter.goToLine(3);
+    }
+
+    @Test
+    void closeOthersKeepsOnlyThatTab(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.mcfunction"), "say a");
+        Path b = Files.writeString(dir.resolve("b.mcfunction"), "say b");
+        Path c = Files.writeString(dir.resolve("c.mcfunction"), "say c");
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        presenter.openFile(b);
+        presenter.openFile(c);
+
+        tabs.listener.onCloseOthersRequested(tabs.tab("b.mcfunction"));
+
+        assertThat(tabs.titles()).containsExactly("b.mcfunction");
+        assertThat(presenter.currentFile()).contains(b);
+    }
+
+    @Test
+    void aTabThatCannotBeSavedStaysOpen(@TempDir Path dir) throws IOException {
+        Path folder = Files.createDirectories(dir.resolve("folder"));
+        Path a = Files.writeString(folder.resolve("a.mcfunction"), "say a");
+        List<String> messages = new ArrayList<>();
+        presenter.setMessageObserver(messages::add);
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        editor().type("say edited");
+        // A folder where the file was: writing it fails.
+        Files.delete(a);
+        Files.createDirectory(a);
+
+        tabs.listener.onTabCloseRequested(editor());
+
+        assertThat(tabs.titles()).containsExactly("a.mcfunction");
+        assertThat(messages).singleElement().satisfies(message -> assertThat(message).startsWith("Could not save a.mcfunction"));
+    }
+
+    @Test
     void binaryFilesAreRefusedAndTheOpenFileStays(@TempDir Path dir) throws IOException {
         Path text = Files.writeString(dir.resolve("a.mcfunction"), "say one");
         Path binary = Files.write(dir.resolve("icon.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G', 0, 0});
-        presenter.attach(view);
+        presenter.attach(tabs);
         presenter.openFile(text);
 
         assertThatThrownBy(() -> presenter.openFile(binary)).hasMessageContaining("binary");
         assertThat(presenter.currentFile()).contains(text);
+        assertThat(tabs.titles()).containsExactly("a.mcfunction");
     }
 
     @Test
-    void followsMovesOfTheOpenFileAndItsFolders(@TempDir Path dir) throws IOException {
-        Path file = Files.writeString(Files.createDirectories(dir.resolve("old")).resolve("a.mcfunction"), "say one");
-        presenter.attach(view);
+    void followsMovesOfOpenFilesAndTheirFolders(@TempDir Path dir) throws IOException {
+        Path old = Files.createDirectories(dir.resolve("old"));
+        Path file = Files.writeString(old.resolve("a.mcfunction"), "say one");
+        Path other = Files.writeString(old.resolve("b.mcfunction"), "say two");
+        presenter.attach(tabs);
         presenter.openFile(file);
+        presenter.openFile(other);
 
         assertThat(presenter.fileMoved(dir.resolve("old"), dir.resolve("new"))).isTrue();
-        assertThat(presenter.currentFile()).contains(dir.resolve("new/a.mcfunction"));
+        assertThat(presenter.openFiles()).containsExactly(dir.resolve("new/a.mcfunction"), dir.resolve("new/b.mcfunction"));
+        assertThat(presenter.currentFile()).contains(dir.resolve("new/b.mcfunction"));
         assertThat(presenter.fileMoved(dir.resolve("other"), dir.resolve("x"))).isFalse();
     }
 
     @Test
-    void aDeletedFileIsNotRecreatedWhenSwitching(@TempDir Path dir) throws IOException {
+    void aDeletedFileIsMarkedAndNotRecreatedWhenSwitching(@TempDir Path dir) throws IOException {
         Path first = Files.writeString(dir.resolve("first.mcfunction"), "say one");
         Path second = Files.writeString(dir.resolve("second.mcfunction"), "say two");
-        presenter.attach(view);
+        presenter.attach(tabs);
         presenter.openFile(first);
-        view.listener.onTextChanged("say edited");
+        editor().type("say edited");
         Files.delete(first);
 
         assertThat(presenter.fileDeleted(first)).isTrue();
+        assertThat(presenter.activeTitle()).contains("first.mcfunction (deleted)");
         presenter.openFile(second);
+        tabs.listener.onTabCloseRequested(tabs.tab("first.mcfunction (deleted)"));
 
         assertThat(first).doesNotExist();
+        assertThat(tabs.titles()).containsExactly("second.mcfunction");
     }
 
     @Test
     void jsonFilesGetJsonSupportNotCommands(@TempDir Path dir) throws IOException {
         Path data = Files.createDirectories(dir.resolve("data/demo/loot_table"));
         Path json = Files.writeString(data.resolve("chest.json"), "{\"pools\": [],}");
-        presenter.attach(view);
+        presenter.attach(tabs);
 
         presenter.openFile(json);
 
-        assertThat(view.languageSupport).isInstanceOf(com.asdrucorp.intellip.language.json.JsonLanguageSupport.class);
-        assertThat(view.diagnostics).singleElement()
+        assertThat(editor().languageSupport).isInstanceOf(JsonLanguageSupport.class);
+        assertThat(editor().diagnostics).singleElement()
                 .satisfies(d -> assertThat(d.message()).contains("Trailing comma"));
     }
 
     @Test
-    void renamingTheOpenFileCanChangeItsLanguage(@TempDir Path dir) throws IOException {
+    void renamingAnOpenFileCanChangeItsLanguage(@TempDir Path dir) throws IOException {
         Path file = Files.writeString(dir.resolve("notes.txt"), "not a command");
-        presenter.attach(view);
+        presenter.attach(tabs);
         presenter.openFile(file);
-        assertThat(view.diagnostics).isEmpty();
+        assertThat(editor().diagnostics).isEmpty();
 
         presenter.fileMoved(file, dir.resolve("notes.mcfunction"));
 
-        assertThat(view.languageSupport).isSameAs(fallback);
-        assertThat(view.diagnostics).singleElement()
+        assertThat(editor().title).isEqualTo("notes.mcfunction");
+        assertThat(editor().languageSupport).isSameAs(fallback);
+        assertThat(editor().diagnostics).singleElement()
                 .satisfies(d -> assertThat(d.message()).contains("Unknown command"));
+    }
+
+    @Test
+    void replaceTextEditsTheActiveTab(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.json"), "{\"a\": 1}");
+        Path b = Files.writeString(dir.resolve("b.json"), "{\"b\": 1}");
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        presenter.openFile(b);
+
+        presenter.replaceText("{\"b\": 2}");
+
+        assertThat(editor().text).isEqualTo("{\"b\": 2}");
+        assertThat(tabs.tab("a.json").text).isEqualTo("{\"a\": 1}");
     }
 
     @Test
@@ -234,13 +506,13 @@ class EditorPresenterTest {
         Path items = Files.createDirectories(dir.resolve("resourcepack/assets/demo/items"));
         String text = "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"demo:item/wand\"}}";
         Path json = Files.writeString(items.resolve("wand.json"), text);
-        presenter.attach(view);
+        presenter.attach(tabs);
         presenter.openFile(json);
 
         presenter.setResourcePackFiles(List.of("demo/models/item/wand.json"));
         presenter.setDataPackFiles(List.of("demo/function/tick.mcfunction"));
 
-        assertThat(view.languageSupport.linkAt(text, text.indexOf("item/wand")))
-                .map(com.asdrucorp.intellip.language.DocumentLink::path).contains("demo/models/item/wand.json");
+        assertThat(editor().languageSupport.linkAt(text, text.indexOf("item/wand")))
+                .map(DocumentLink::path).contains("demo/models/item/wand.json");
     }
 }

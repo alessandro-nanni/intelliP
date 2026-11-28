@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,16 +62,50 @@ class RecentFoldersTest {
         RecentFolders recent = new RecentFolders(temp.resolve("recent.json"));
 
         recent.opened(a);
-        recent.fileOpened(a, aMain);
-        recent.fileOpened(a, aTick);
+        recent.filesOpened(a, List.of(aMain), aMain);
+        recent.filesOpened(a, List.of(aMain, aTick), aTick);
         recent.opened(b);
-        recent.fileOpened(b, bLoad);
+        recent.filesOpened(b, List.of(bLoad), bLoad);
         recent.opened(a);
 
         RecentFolders reloaded = new RecentFolders(temp.resolve("recent.json"));
         assertThat(reloaded.list()).containsExactly(a, b);
         assertThat(reloaded.lastFile(a)).contains(aTick);
+        assertThat(reloaded.openFiles(a)).containsExactly(aMain, aTick);
         assertThat(reloaded.lastFile(b)).contains(bLoad);
+    }
+
+    @Test
+    void openFilesSkipDeletedAndOutsideFiles() throws IOException {
+        Path a = Files.createDirectories(temp.resolve("a"));
+        Path kept = Files.writeString(a.resolve("kept.mcfunction"), "");
+        Path gone = Files.writeString(a.resolve("gone.mcfunction"), "");
+        Path outside = Files.writeString(temp.resolve("outside.mcfunction"), "");
+        RecentFolders recent = new RecentFolders(temp.resolve("recent.json"));
+
+        recent.filesOpened(a, List.of(outside, gone, kept), outside);
+        Files.delete(gone);
+
+        assertThat(recent.openFiles(a)).containsExactly(kept);
+        assertThat(recent.lastFile(a)).isEmpty();
+    }
+
+    @Test
+    void anOlderEntryHadOnlyItsLastFileOpen() throws IOException {
+        Path a = Files.createDirectories(temp.resolve("a"));
+        Path main = Files.writeString(a.resolve("main.mcfunction"), "");
+        Path json = temp.resolve("recent.json");
+        com.google.gson.JsonObject entry = new com.google.gson.JsonObject();
+        entry.addProperty("folder", a.toString());
+        entry.addProperty("file", main.toString());
+        com.google.gson.JsonArray list = new com.google.gson.JsonArray();
+        list.add(entry);
+        Files.writeString(json, list.toString());
+
+        RecentFolders recent = new RecentFolders(json);
+
+        assertThat(recent.openFiles(a)).containsExactly(main);
+        assertThat(recent.lastFile(a)).contains(main);
     }
 
     @Test
@@ -81,10 +116,10 @@ class RecentFoldersTest {
         RecentFolders recent = new RecentFolders(temp.resolve("recent.json"));
         recent.opened(a);
 
-        recent.fileOpened(a, outside);
+        recent.filesOpened(a, List.of(outside), outside);
         assertThat(recent.lastFile(a)).isEmpty();
 
-        recent.fileOpened(a, gone);
+        recent.filesOpened(a, List.of(gone), gone);
         Files.delete(gone);
         assertThat(recent.lastFile(a)).isEmpty();
     }
