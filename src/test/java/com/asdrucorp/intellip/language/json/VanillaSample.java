@@ -39,7 +39,9 @@ final class VanillaSample {
                     {"type": "minecraft:chest", "pools": [{"rolls": {"type": "minecraft:uniform", "min": 1, "max": 3},
                       "entries": [
                         {"type": "minecraft:item", "name": "minecraft:diamond", "weight": 5,
-                         "functions": [{"function": "minecraft:set_count", "count": 2}]},
+                         "functions": [{"function": "minecraft:set_count", "count": 2},
+                                       {"function": "minecraft:set_components",
+                                        "components": {"minecraft:trim": {"pattern": "minecraft:coast"}}}]},
                         {"type": "minecraft:empty", "weight": 1}]}]}""",
             "minecraft/recipe/oak_planks.json", """
                     {"type": "minecraft:crafting_shapeless", "category": "building", "ingredients": ["#minecraft:logs"],
@@ -67,9 +69,16 @@ final class VanillaSample {
     private VanillaSample() {
     }
 
+    /** Default components of two items, shaped like the data generator's item components report. */
+    static final List<String> ITEM_COMPONENTS = List.of(
+            "{\"minecraft:item_model\": \"minecraft:diamond\", \"minecraft:max_stack_size\": 64}",
+            "{\"minecraft:item_model\": \"minecraft:diamond_sword\", \"minecraft:max_stack_size\": 1,"
+                    + " \"minecraft:max_damage\": 1561}");
+
     static JsonSchema schema() {
         JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
         FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        ITEM_COMPONENTS.forEach(components -> builder.addItemComponents(JsonParser.parseString(components)));
         return builder.build(REGISTRIES, RESOURCES);
     }
 
@@ -82,6 +91,12 @@ final class VanillaSample {
     /** JSON support for {@code path} in a project with {@code projectFiles} (relative to {@code data/}). */
     static JsonLanguageSupport json(String path, String... projectFiles) {
         LanguageSupport support = languages().withDataPackFiles(List.of(projectFiles)).forFile(path);
+        return (JsonLanguageSupport) support;
+    }
+
+    /** JSON support for {@code path} in a project whose resource packs hold {@code assetFiles} (relative to {@code assets/}). */
+    static JsonLanguageSupport jsonWithAssets(String path, String... assetFiles) {
+        LanguageSupport support = languages().withResourcePackFiles(List.of(assetFiles)).forFile(path);
         return (JsonLanguageSupport) support;
     }
 

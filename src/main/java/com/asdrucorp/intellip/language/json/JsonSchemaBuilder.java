@@ -39,6 +39,8 @@ public final class JsonSchemaBuilder {
 
     private final DataPackLayout layout;
     private final Map<String, Shape> roots = new HashMap<>();
+    /** The shape of an item's data components, from the data generator's item components report. */
+    private final Shape itemComponents = new Shape();
     private int files;
 
     public JsonSchemaBuilder(DataPackLayout layout) {
@@ -60,6 +62,16 @@ public final class JsonSchemaBuilder {
         });
     }
 
+    /**
+     * Learns the default data components of one item: the {@code components} object of a file of the data generator's
+     * {@code reports/minecraft/components/item/} folder. Every {@code components} object in the learned files then
+     * knows every component and its value shape (vanilla loot tables alone only ever set a few). Defaults show what a
+     * component looks like, not what it must be, so they never make a position strict.
+     */
+    public void addItemComponents(JsonElement components) {
+        merge(itemComponents, components, 0);
+    }
+
     /** Number of files learned so far. */
     public int files() {
         return files;
@@ -72,11 +84,50 @@ public final class JsonSchemaBuilder {
     public JsonSchema build(RegistryData registries, DataResources vanilla) {
         Resolver resolver = new Resolver(registries, vanilla);
         Set<Shape> done = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (itemComponents.count > 0) {
+            markDefaults(itemComponents);
+            List<Shape> targets = new ArrayList<>();
+            roots.values().forEach(root -> componentMaps(root, targets));
+            targets.forEach(target -> target.mergeFrom(itemComponents));
+        }
         for (Map.Entry<String, Shape> root : roots.entrySet()) {
             collapseMaps(root.getValue());
             resolve(root.getValue(), "", resolver, done);
         }
         return new JsonSchema(roots);
+    }
+
+    private static void markDefaults(Shape shape) {
+        shape.defaults = true;
+        children(shape).forEach(JsonSchemaBuilder::markDefaults);
+    }
+
+    /** Collects every {@code components} object below {@code shape}. */
+    private static void componentMaps(Shape shape, List<Shape> found) {
+        if (shape.fields != null) {
+            Shape components = shape.fields.get("components");
+            if (components != null && components.has(Shape.OBJECT)) {
+                found.add(components);
+            }
+        }
+        children(shape).forEach(child -> componentMaps(child, found));
+    }
+
+    private static List<Shape> children(Shape shape) {
+        List<Shape> children = new ArrayList<>();
+        if (shape.fields != null) {
+            children.addAll(shape.fields.values());
+        }
+        if (shape.variants != null) {
+            children.addAll(shape.variants.values());
+        }
+        if (shape.items != null) {
+            children.add(shape.items);
+        }
+        if (shape.any != null) {
+            children.add(shape.any);
+        }
+        return children;
     }
 
     /**
@@ -157,14 +208,15 @@ public final class JsonSchemaBuilder {
                     Shape typeField = variant.getValue().fields == null ? null
                             : variant.getValue().fields.get(entry.getKey());
                     if (typeField != null && Discriminators.keyOf(variant.getKey()).equals(entry.getKey())) {
-                        typeField.reference = reference;
+                        typeField.reference = typeField.defaults ? lenient(reference) : reference;
                         done.add(typeField);
                     }
                 }
             }
         }
         if (shape.strings != null && !done.contains(shape)) {
-            shape.reference = resolver.reference(key, shape.strings);
+            Reference reference = resolver.reference(key, shape.strings);
+            shape.reference = shape.defaults ? lenient(reference) : reference;
         }
         if (shape.fields != null) {
             shape.fields.forEach((name, field) -> resolve(field, name, resolver, done));
@@ -178,6 +230,11 @@ public final class JsonSchemaBuilder {
         if (shape.any != null) {
             resolve(shape.any, key, resolver, done);
         }
+    }
+
+    private static Reference lenient(Reference reference) {
+        return reference == null ? null
+                : new Reference(reference.id(), reference.registry(), reference.tags(), false);
     }
 
     /** Matches the strings of a position against every registry and data pack kind. */

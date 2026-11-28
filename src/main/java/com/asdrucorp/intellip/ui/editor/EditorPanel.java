@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 
 import javax.swing.BorderFactory;
 import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.event.HyperlinkEvent;
@@ -39,6 +40,7 @@ public class EditorPanel extends JPanel implements EditorView {
     private final McFunctionTokenMaker tokenMaker = new McFunctionTokenMaker();
     private final McFunctionCompletionProvider completions = new McFunctionCompletionProvider();
     private final DiagnosticsParser diagnostics = new DiagnosticsParser();
+    private final AutoCompletion autoCompletion;
     private LanguageSupport languageSupport;
 
     private Listener listener = new Listener() {
@@ -68,7 +70,8 @@ public class EditorPanel extends JPanel implements EditorView {
         area.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 0));
         area.addParser(diagnostics);
 
-        AutoCompletion autoCompletion = new AutoCompletion(completions);
+        area.setTabsEmulated(true);
+        autoCompletion = new AutoCompletion(completions);
         autoCompletion.setAutoActivationEnabled(true);
         autoCompletion.setAutoActivationDelay(120);
         autoCompletion.setAutoCompleteSingleChoices(false);
@@ -86,6 +89,7 @@ public class EditorPanel extends JPanel implements EditorView {
             @Override
             public void insertUpdate(DocumentEvent e) {
                 listener.onTextChanged(area.getText());
+                completeAfterPair(e);
             }
 
             @Override
@@ -101,6 +105,32 @@ public class EditorPanel extends JPanel implements EditorView {
                 : languageSupport.linkAt(textArea.getText(), offset).map(this::linkResult).orElse(null));
         area.addCaretListener(_ -> listener.onCaretMoved(area.getCaretLineNumber() + 1,
                 area.getCaretOffsetFromLineStart() + 1));
+    }
+
+    /**
+     * Typing {@code "} or {@code [} also inserts the closing character and puts the caret back between the two. That
+     * caret move cancels the completion library's own auto-popup, so when the closing half of such a pair arrives,
+     * completion opens here once the caret has settled between them, like typing the opening character alone would
+     * (no popup, and no beep, when there is nothing to suggest).
+     */
+    private void completeAfterPair(DocumentEvent e) {
+        int closing = e.getOffset();
+        if (e.getLength() != 1 || closing == 0) {
+            return;
+        }
+        try {
+            String pair = area.getDocument().getText(closing - 1, 2);
+            if (!pair.equals("\"\"") && !pair.equals("[]")) {
+                return;
+            }
+        } catch (BadLocationException ex) {
+            return;
+        }
+        SwingUtilities.invokeLater(() -> {
+            if (area.getCaretPosition() == closing && !completions.getCompletions(area).isEmpty()) {
+                autoCompletion.doCompletion();
+            }
+        });
     }
 
     /** RSyntaxTextArea underlines the token that starts at the result's source offset. */
@@ -136,6 +166,8 @@ public class EditorPanel extends JPanel implements EditorView {
         this.languageSupport = languageSupport;
         tokenMaker.setLanguageSupport(languageSupport);
         completions.setLanguageSupport(languageSupport);
+        // JSON indents its blocks by two spaces, like the vanilla files.
+        area.setTabSize(languageSupport.indentsBlocks() ? 2 : 4);
         // Re-installing the token maker makes the document drop cached line state and re-highlight.
         ((RSyntaxDocument) area.getDocument()).setSyntaxStyle(tokenMaker);
         area.repaint();

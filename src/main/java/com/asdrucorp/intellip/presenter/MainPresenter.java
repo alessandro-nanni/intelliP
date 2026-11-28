@@ -72,6 +72,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             editorPresenter.setDataPackFiles(files);
             consolePresenter.setDataPackFiles(files);
         });
+        dataPackIndexer.setAssetListener(editorPresenter::setResourcePackFiles);
         projectTreePresenter.attach(view.projectTree(), this);
         consolePresenter.setLinkObserver(this::openConsoleLink);
         consolePresenter.attach(view.console());
@@ -129,13 +130,14 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         view.setBackgroundStatus("Opened " + folder, false);
     }
 
-    /** Opens the file a Ctrl+clicked link points at, found in the open project's data packs. */
+    /** Opens the file a Ctrl+clicked link points at, found in the open project's data or resource packs. */
     void openLink(DocumentLink link) {
-        Optional<Path> target = dataPackIndexer.resolve(link.path());
+        Optional<Path> target = link.root() == DocumentLink.Root.ASSETS
+                ? dataPackIndexer.resolveAsset(link.path()) : dataPackIndexer.resolve(link.path());
         if (target.isPresent() && Files.isRegularFile(target.get())) {
             openFile(target.get(), true);
         } else {
-            view.setBackgroundStatus("Cannot find " + link.target() + " (data/" + link.path() + ") in the project", false);
+            view.setBackgroundStatus("Cannot find " + link.target() + " (" + link.displayPath() + ") in the project", false);
         }
     }
 

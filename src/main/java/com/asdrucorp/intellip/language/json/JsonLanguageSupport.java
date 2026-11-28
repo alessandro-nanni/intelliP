@@ -42,6 +42,10 @@ import java.util.Set;
  *       {@code name}, the project's own functions in a function tag.</li>
  *   <li>Links: strings naming a file of the project's data packs (an advancement's {@code parent}, a function tag's
  *       values, a loot table reference) are Ctrl+click links.</li>
+ *   <li>Resource pack assets: the game's server jar knows nothing about assets, so a value whose key names a folder of
+ *       the project's resource packs suggests and links that folder's files. The key's name, or its first word, is
+ *       the folder in singular: {@code item_model} names {@code items/}, {@code model} names {@code models/},
+ *       {@code texture} names {@code textures/}.</li>
  * </ul>
  *
  * <p>Tags are not learned from vanilla: every tag has the same documented format, {@code {"replace": bool, "values":
@@ -54,6 +58,7 @@ public final class JsonLanguageSupport implements LanguageSupport {
     private final JsonResources json;
     private final DataResources resources;
     private final DataPackContents project;
+    private final DataPackContents assets;
     private final DataPackLayout.ResourceFile file;
     private final Shape root;
     private volatile Parsed parsed;
@@ -67,15 +72,17 @@ public final class JsonLanguageSupport implements LanguageSupport {
      * @param path      the file's path, kept for {@link #withDataPackFiles}
      * @param resources the version's resources plus the project's: what completion suggests
      * @param project   the project's data pack files alone: links only point at files the IDE can open
+     * @param assets    the project's resource pack files, relative to {@code assets/}
      * @param file      what the file is in its data pack, or null when it is not in one
      */
     public JsonLanguageSupport(LanguageSupport home, String path, JsonResources json, DataResources resources,
-                               DataPackContents project, DataPackLayout.ResourceFile file) {
+                               DataPackContents project, DataPackContents assets, DataPackLayout.ResourceFile file) {
         this.home = home;
         this.path = path;
         this.json = json;
         this.resources = resources;
         this.project = project;
+        this.assets = assets;
         this.file = file;
         this.root = file == null ? null : file.tag() ? tagShape(file.kind().id()) : json.schema().root(file.kind().id());
     }
@@ -91,6 +98,11 @@ public final class JsonLanguageSupport implements LanguageSupport {
     }
 
     @Override
+    public boolean indentsBlocks() {
+        return true;
+    }
+
+    @Override
     public LanguageSupport forFile(String otherPath) {
         return home.forFile(otherPath);
     }
@@ -98,6 +110,11 @@ public final class JsonLanguageSupport implements LanguageSupport {
     @Override
     public LanguageSupport withDataPackFiles(Collection<String> dataPackFiles) {
         return home.withDataPackFiles(dataPackFiles).forFile(path);
+    }
+
+    @Override
+    public LanguageSupport withResourcePackFiles(Collection<String> assetFiles) {
+        return home.withResourcePackFiles(assetFiles).forFile(path);
     }
 
     private Shape tagShape(String kind) {
@@ -312,13 +329,13 @@ public final class JsonLanguageSupport implements LanguageSupport {
         Set<String> present = new HashSet<>();
         for (Member member : context.object().members()) {
             if (member.key() != context.node()) {
-                present.add(member.key().value());
+                present.add(componentKey(member.key().value()));
             }
         }
         List<CompletionItem> items = new ArrayList<>();
         for (Map.Entry<String, Integer> entry : types.entrySet()) {
             String key = entry.getKey();
-            if (present.contains(key) || !matches(key, typed)) {
+            if (present.contains(componentKey(key)) || !matches(key, typed)) {
                 continue;
             }
             String insert = quoted ? (closed ? key : key + "\": ") : "\"" + key + "\": ";
@@ -359,7 +376,13 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 }
             }
         }
-        if (references.isEmpty()) {
+        AssetFolder folder = namesAssets(shapes) ? assetFolder(lastKey(context.path())) : null;
+        if (folder != null) {
+            for (String id : assets.ids(folder.name(), folder.extension())) {
+                addValue(items, id, folder.name() + " · resource pack", typed, quoted, closed);
+            }
+        }
+        if (references.isEmpty() && folder == null) {
             for (String string : strings) {
                 addValue(items, string, "value", typed, quoted, closed);
             }
@@ -384,6 +407,16 @@ public final class JsonLanguageSupport implements LanguageSupport {
         String escaped = value.replace("\\", "\\\\").replace("\"", "\\\"");
         String insert = quoted ? (closed ? escaped : escaped + "\"") : "\"" + escaped + "\"";
         items.put(value, new CompletionItem(value, insert, detail, CompletionItem.Kind.VALUE));
+    }
+
+    /**
+     * A key as the game reads it in a map keyed by ids (data components): {@code item_model} and
+     * {@code !minecraft:item_model} (which removes the component) both mean {@code minecraft:item_model}.
+     */
+    static String componentKey(String key) {
+        String id = key.startsWith("!") ? key.substring(1) : key;
+        return id.isEmpty() || id.indexOf(':') >= 0 || !id.chars().allMatch(c -> c >= 'a' && c <= 'z'
+                || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-' || c == '/') ? id : "minecraft:" + id;
     }
 
     /** Whether {@code candidate} starts with what was typed, with or without the {@code minecraft:} namespace. */
@@ -482,7 +515,8 @@ public final class JsonLanguageSupport implements LanguageSupport {
         if (string == null) {
             return Optional.empty();
         }
-        for (Shape shape : shapesAt(path, false)) {
+        List<Shape> shapes = shapesAt(path, false);
+        for (Shape shape : shapes) {
             Reference reference = shape.reference;
             if (reference == null) {
                 continue;
@@ -492,7 +526,66 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 return Optional.of(new DocumentLink(string.start(), string.end(), string.value(), target.get()));
             }
         }
-        return Optional.empty();
+        AssetFolder folder = namesAssets(shapes) ? assetFolder(lastKey(path)) : null;
+        String id = RegistryData.normalize(string.value());
+        int colon = id.indexOf(':');
+        if (folder == null || colon == id.length() - 1) {
+            return Optional.empty();
+        }
+        String asset = id.substring(0, colon) + "/" + folder.name() + "/" + id.substring(colon + 1) + folder.extension();
+        return assets.contains(asset)
+                ? Optional.of(new DocumentLink(string.start(), string.end(), string.value(), asset,
+                DocumentLink.Root.ASSETS))
+                : Optional.empty();
+    }
+
+    /**
+     * Whether a value may name a resource pack asset by its key: not where it must be a registry entry, and in a data
+     * pack file only at positions vanilla uses (a guess from the key alone is too weak there).
+     */
+    private boolean namesAssets(List<Shape> shapes) {
+        boolean strict = shapes.stream().anyMatch(shape -> shape.reference != null && shape.reference.strict());
+        return !strict && (file == null || !shapes.isEmpty());
+    }
+
+    /** A folder below {@code assets/<namespace>/} and the extension of the files a reference names there. */
+    record AssetFolder(String name, String extension) {
+    }
+
+    private static final List<String> ASSET_EXTENSIONS = List.of(".json", ".png", ".ogg");
+
+    /**
+     * The resource pack folder that values of {@code key} name, if the project has files there: the key's name or its
+     * first word, plural like the game's folders ({@code item_model -> items}, {@code texture -> textures}).
+     */
+    AssetFolder assetFolder(String key) {
+        if (key == null || assets.isEmpty()) {
+            return null;
+        }
+        String id = componentKey(key);
+        String name = id.substring(id.indexOf(':') + 1);
+        int underscore = name.indexOf('_');
+        List<String> words = underscore > 0 ? List.of(name, name.substring(0, underscore)) : List.of(name);
+        for (String word : words) {
+            for (String folder : List.of(word + "s", word)) {
+                for (String extension : ASSET_EXTENSIONS) {
+                    if (!assets.ids(folder, extension).isEmpty()) {
+                        return new AssetFolder(folder, extension);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The key the value at the end of {@code path} is written under (an array item's key is its array's). */
+    private static String lastKey(List<Step> path) {
+        for (int i = path.size() - 1; i >= 0; i--) {
+            if (path.get(i).key() != null) {
+                return path.get(i).key();
+            }
+        }
+        return null;
     }
 
     /** The string value (not a key) covering {@code offset}, filling {@code path} with the steps to it. */
@@ -583,6 +676,9 @@ public final class JsonLanguageSupport implements LanguageSupport {
         List<Shape> result = new ArrayList<>();
         for (Shape object : objects) {
             Shape field = object.fields().get(key);
+            if (field == null) {
+                field = object.fields().get(componentKey(key));
+            }
             if (field == null) {
                 field = object.any();
             }

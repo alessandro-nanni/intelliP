@@ -41,6 +41,8 @@ public final class Shape {
     /** For maps (objects keyed by free names, like advancement criteria): the shape of every value. */
     Shape any;
     Reference reference;
+    /** Learned from default values (the item components report) while building: never strict. Not saved. */
+    boolean defaults;
 
     Shape() {
     }
@@ -139,6 +141,7 @@ public final class Shape {
             other.strings.forEach(this::addString);
         }
         manyStrings |= other.manyStrings;
+        defaults |= other.defaults;
         if (other.fields != null) {
             other.fields.forEach((key, field) -> field(key).mergeFrom(field));
         }

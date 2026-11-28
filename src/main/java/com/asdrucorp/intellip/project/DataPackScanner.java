@@ -15,7 +15,9 @@ import java.util.stream.Stream;
 /**
  * Lists the files of the data packs in a project folder, so the editor can suggest the project's functions,
  * advancements, loot tables, tags and so on. A data pack is a folder with a {@code pack.mcmeta} and a {@code data/}
- * folder: the project folder itself, or one of its direct sub folders ({@code datapack/} in a new project).
+ * folder: the project folder itself, or one of its direct sub folders ({@code datapack/} in a new project). Resource
+ * packs (a {@code pack.mcmeta} and an {@code assets/} folder, {@code resourcepack/} in a new project) are listed the same
+ * way, so data pack files can link to the item models and textures they name.
  *
  * <p>Only names are read. Symbolic links and junctions are not followed.
  */
@@ -30,12 +32,23 @@ public final class DataPackScanner {
      * @param directories the folders whose changes can change {@link #files}: the project folder, the packs, and
      *                    every folder below their {@code data/}
      * @param packs       the data pack folders, in the order their files were listed
+     * @param assetFiles  every file below the resource packs' {@code assets/} folders, relative to {@code assets/}
+     *                    ({@code my_pack/items/wand.json}); their folders are in {@link #directories} too
+     * @param resourcePacks the resource pack folders
      */
-    public record Result(List<String> files, Set<Path> directories, List<Path> packs) {
+    public record Result(List<String> files, Set<Path> directories, List<Path> packs, List<String> assetFiles,
+                         List<Path> resourcePacks) {
         public Result {
             files = List.copyOf(files);
             directories = Set.copyOf(directories);
             packs = List.copyOf(packs);
+            assetFiles = List.copyOf(assetFiles);
+            resourcePacks = List.copyOf(resourcePacks);
+        }
+
+        /** A result without resource packs. */
+        public Result(List<String> files, Set<Path> directories, List<Path> packs) {
+            this(files, directories, packs, List.of(), List.of());
         }
     }
 
@@ -49,24 +62,35 @@ public final class DataPackScanner {
             directories.add(pack);
             walk(pack.resolve("data"), files, directories);
         }
-        return new Result(files, directories, packs);
+        List<String> assetFiles = new ArrayList<>();
+        List<Path> resourcePacks = packs(root, "assets");
+        for (Path pack : resourcePacks) {
+            directories.add(pack);
+            walk(pack.resolve("assets"), assetFiles, directories);
+        }
+        return new Result(files, directories, packs, assetFiles, resourcePacks);
     }
 
     /** The project folder if it is a data pack, otherwise its direct sub folders that are. */
     static List<Path> dataPacks(Path root) throws IOException {
-        if (isDataPack(root)) {
+        return packs(root, "data");
+    }
+
+    /** The project folder if it is a pack with a {@code content} folder, otherwise its direct sub folders that are. */
+    private static List<Path> packs(Path root, String content) throws IOException {
+        if (isPack(root, content)) {
             return List.of(root);
         }
         if (!Files.isDirectory(root)) {
             return List.of();
         }
         try (Stream<Path> children = Files.list(root)) {
-            return children.filter(DataPackScanner::isDataPack).sorted().toList();
+            return children.filter(folder -> isPack(folder, content)).sorted().toList();
         }
     }
 
-    private static boolean isDataPack(Path folder) {
-        return Files.isRegularFile(folder.resolve("pack.mcmeta")) && Files.isDirectory(folder.resolve("data"));
+    private static boolean isPack(Path folder, String content) {
+        return Files.isRegularFile(folder.resolve("pack.mcmeta")) && Files.isDirectory(folder.resolve(content));
     }
 
     private static void walk(Path data, List<String> files, Set<Path> directories) throws IOException {

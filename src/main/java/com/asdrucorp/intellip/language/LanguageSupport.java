@@ -28,6 +28,14 @@ public interface LanguageSupport {
     }
 
     /**
+     * Whether {@code {} and {@code [} open indented blocks (JSON): Enter after them indents the next line, and Enter after
+     * {@code {} also closes the brace. Functions are one command per line, so they do not.
+     */
+    default boolean indentsBlocks() {
+        return false;
+    }
+
+    /**
      * The link at {@code offset} (absolute document offset): a reference to a file of the project's data packs, for
      * example the function in {@code function my_pack:tick}. Empty when there is none or the project has no such file.
      */
@@ -42,6 +50,17 @@ public interface LanguageSupport {
      *                      separators ({@code my_pack/function/tick.mcfunction}); replaces the previous project files
      */
     default LanguageSupport withDataPackFiles(Collection<String> dataPackFiles) {
+        return this;
+    }
+
+    /**
+     * This language support, also knowing the files of the open project's resource packs, so references to item models,
+     * textures and other assets can be suggested and linked.
+     *
+     * @param assetFiles every file in the project's {@code assets/} folders, relative to {@code assets/}
+     *                   ({@code my_pack/items/wand.json}); replaces the previous ones
+     */
+    default LanguageSupport withResourcePackFiles(Collection<String> assetFiles) {
         return this;
     }
 

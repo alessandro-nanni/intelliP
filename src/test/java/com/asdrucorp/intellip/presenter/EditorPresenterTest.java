@@ -222,4 +222,19 @@ class EditorPresenterTest {
         assertThat(view.diagnostics).singleElement()
                 .satisfies(d -> assertThat(d.message()).contains("Unknown command"));
     }
+
+    @Test
+    void resourcePackFilesReachTheLanguageAndSurviveDataPackChanges(@TempDir Path dir) throws IOException {
+        Path items = Files.createDirectories(dir.resolve("resourcepack/assets/demo/items"));
+        String text = "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"demo:item/wand\"}}";
+        Path json = Files.writeString(items.resolve("wand.json"), text);
+        presenter.attach(view);
+        presenter.openFile(json);
+
+        presenter.setResourcePackFiles(List.of("demo/models/item/wand.json"));
+        presenter.setDataPackFiles(List.of("demo/function/tick.mcfunction"));
+
+        assertThat(view.languageSupport.linkAt(text, text.indexOf("item/wand")))
+                .map(com.asdrucorp.intellip.language.DocumentLink::path).contains("demo/models/item/wand.json");
+    }
 }

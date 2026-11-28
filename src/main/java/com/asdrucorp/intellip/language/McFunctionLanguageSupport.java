@@ -58,6 +58,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     private final ParseSource completionSource;
     /** Registries and learned schemas for the version's JSON files. */
     private final JsonResources json;
+    /** The project's resource pack files, relative to {@code assets/}: JSON files link to and suggest them. */
+    private final DataPackContents assets;
     /** Shared by every {@link #withDataPackFiles} copy: line analysis does not depend on the resources. */
     private final Map<String, LineAnalysis> cache;
 
@@ -70,7 +72,7 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     }
 
     public McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, JsonResources json) {
-        this(grammar, builtIn, json, DataPackContents.EMPTY, Collections.synchronizedMap(
+        this(grammar, builtIn, json, DataPackContents.EMPTY, DataPackContents.EMPTY, Collections.synchronizedMap(
                 new LinkedHashMap<>(256, 0.75f, true) {
                     @Override
                     protected boolean removeEldestEntry(Map.Entry<String, LineAnalysis> eldest) {
@@ -80,12 +82,14 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     }
 
     private McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, JsonResources json,
-                                      DataPackContents project, Map<String, LineAnalysis> cache) {
+                                      DataPackContents project, DataPackContents assets,
+                                      Map<String, LineAnalysis> cache) {
         this.grammar = grammar;
         this.dispatcher = grammar.dispatcher();
         this.builtIn = builtIn;
         this.json = json;
         this.project = project;
+        this.assets = assets;
         this.completionSource = new ParseSource(builtIn.plus(project));
         this.cache = cache;
     }
@@ -95,7 +99,15 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         if (dataPackFiles.isEmpty() && project.isEmpty()) {
             return this;
         }
-        return new McFunctionLanguageSupport(grammar, builtIn, json, DataPackContents.of(dataPackFiles), cache);
+        return new McFunctionLanguageSupport(grammar, builtIn, json, DataPackContents.of(dataPackFiles), assets, cache);
+    }
+
+    @Override
+    public McFunctionLanguageSupport withResourcePackFiles(Collection<String> assetFiles) {
+        if (assetFiles.isEmpty() && assets.isEmpty()) {
+            return this;
+        }
+        return new McFunctionLanguageSupport(grammar, builtIn, json, project, DataPackContents.of(assetFiles), cache);
     }
 
     @Override
@@ -112,7 +124,7 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
             DataPackLayout layout = builtIn.layout();
             DataPackLayout.ResourceFile file = name.endsWith(".json")
                     ? layout.dataPath(normalized).flatMap(layout::locate).orElse(null) : null;
-            return new JsonLanguageSupport(this, path, json, completionSource.resources(), project, file);
+            return new JsonLanguageSupport(this, path, json, completionSource.resources(), project, assets, file);
         }
         return new PlainTextLanguageSupport(this, path);
     }

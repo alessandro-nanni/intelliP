@@ -50,7 +50,8 @@ public class EditorPresenter implements EditorView.Listener {
     /** The active Minecraft version's language support, without project files. */
     private volatile LanguageSupport baseSupport;
     private volatile Collection<String> dataPackFiles = List.of();
-    /** {@link #baseSupport} with {@link #dataPackFiles}. */
+    private volatile Collection<String> assetFiles = List.of();
+    /** {@link #baseSupport} with {@link #dataPackFiles} and {@link #assetFiles}. */
     private volatile LanguageSupport projectSupport;
     /** {@link #projectSupport} for the open file's language: what the view uses. */
     private volatile LanguageSupport languageSupport;
@@ -77,7 +78,7 @@ public class EditorPresenter implements EditorView.Listener {
     public void attach(EditorView view) {
         this.view = view;
         this.baseSupport = languages.languageSupport();
-        this.projectSupport = baseSupport.withDataPackFiles(dataPackFiles);
+        this.projectSupport = withProjectFiles(baseSupport);
         this.languageSupport = projectSupport.forFile(filePath());
         view.setListener(this);
         view.setLanguageSupport(languageSupport);
@@ -222,8 +223,26 @@ public class EditorPresenter implements EditorView.Listener {
         if (base == null) {
             return;
         }
-        projectSupport = base.withDataPackFiles(dataPackFiles);
+        projectSupport = withProjectFiles(base);
         updateLanguage();
+    }
+
+    /**
+     * The files of the open project's resource packs changed (paths relative to {@code assets/}, see
+     * {@code DataPackScanner.Result#assetFiles}). Must be called on the UI thread.
+     */
+    public void setResourcePackFiles(Collection<String> files) {
+        assetFiles = List.copyOf(files);
+        LanguageSupport base = baseSupport;
+        if (base == null) {
+            return;
+        }
+        projectSupport = withProjectFiles(base);
+        updateLanguage();
+    }
+
+    private LanguageSupport withProjectFiles(LanguageSupport base) {
+        return base.withDataPackFiles(dataPackFiles).withResourcePackFiles(assetFiles);
     }
 
     @EventListener
@@ -234,7 +253,7 @@ public class EditorPresenter implements EditorView.Listener {
             return;
         }
         ui.execute(() -> {
-            projectSupport = baseSupport.withDataPackFiles(dataPackFiles);
+            projectSupport = withProjectFiles(baseSupport);
             updateLanguage();
             scheduleAnalysis();
         });

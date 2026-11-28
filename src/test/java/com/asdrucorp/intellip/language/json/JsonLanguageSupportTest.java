@@ -296,4 +296,79 @@ class JsonLanguageSupportTest {
         assertThat(JsonLanguageSupport.closest("minecraft:dia", items)).isEmpty();
         assertThat(JsonLanguageSupport.closest("minecraft:banana", items)).isEmpty();
     }
+
+    // ---- data components ----
+
+    private static final String COMPONENTS = """
+            {"type": "minecraft:chest", "pools": [{"entries": [{"type": "minecraft:item", "name": "minecraft:stone",
+              "functions": [{"function": "minecraft:set_components", "components": {%s}}]}]}]}""";
+
+    @Test
+    void componentKeysComeFromTheItemComponentsReport() {
+        JsonLanguageSupport support = VanillaSample.json(LOOT_TABLE);
+
+        assertThat(labels(support, COMPONENTS.formatted("\"max|\""))).containsExactly(
+                "minecraft:max_damage", "minecraft:max_stack_size");
+        // Written without its namespace, or removed with '!', a component is still the same component.
+        assertThat(labels(support, COMPONENTS.formatted("\"max_stack_size\": 1, \"!minecraft:max_damage\": {}, \"max|\"")))
+                .isEmpty();
+        assertThat(labels(support, COMPONENTS.formatted("\"item_model\": \"minecraft:dia|\"")))
+                .containsExactly("minecraft:diamond", "minecraft:diamond_sword");
+    }
+
+    @Test
+    void customItemModelsAreNotUnknownItems() {
+        String text = COMPONENTS.formatted("\"item_model\": \"poopy:wanted\"");
+        assertThat(VanillaSample.json(LOOT_TABLE).diagnose(text)).isEmpty();
+    }
+
+    // ---- resource pack assets ----
+
+    @Test
+    void anItemModelLinksToTheResourcePacksItemDefinition() {
+        JsonLanguageSupport support = VanillaSample.jsonWithAssets(LOOT_TABLE, "poopy/items/wanted.json",
+                "poopy/lang/en_us.json");
+        String text = COMPONENTS.formatted("\"item_model\": \"poopy:wanted\"");
+
+        assertThat(support.linkAt(text, text.indexOf("wanted"))).contains(new DocumentLink(
+                text.indexOf("\"poopy:wanted\""), text.indexOf("\"poopy:wanted\"") + 14, "poopy:wanted",
+                "poopy/items/wanted.json", DocumentLink.Root.ASSETS));
+        assertThat(support.linkAt(text.replace("poopy:wanted", "poopy:missing"), text.indexOf("poopy") + 2)).isEmpty();
+    }
+
+    @Test
+    void anItemModelSuggestsTheResourcePacksItemDefinitions() {
+        JsonLanguageSupport support = VanillaSample.jsonWithAssets(LOOT_TABLE, "poopy/items/wanted.json",
+                "poopy/items/other.json");
+
+        assertThat(complete(support, COMPONENTS.formatted("\"item_model\": \"poo|\"")).items())
+                .extracting(CompletionItem::label, CompletionItem::detail).containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("poopy:other", "items · resource pack"),
+                        org.assertj.core.groups.Tuple.tuple("poopy:wanted", "items · resource pack"));
+    }
+
+    @Test
+    void positionsThatMustHoldARegistryEntryNameNoAssets() {
+        // A loot entry's "name" is strictly an item, even if the resource pack has a "names" folder.
+        JsonLanguageSupport support = VanillaSample.jsonWithAssets(LOOT_TABLE, "poopy/names/x.json");
+        String text = "{\"type\": \"minecraft:chest\", \"pools\": [{\"entries\": [{\"type\": \"minecraft:item\", \"name\": \"poopy:|\"}]}]}";
+
+        assertThat(labels(support, text)).isEmpty();
+    }
+
+    @Test
+    void resourcePackFilesLinkByTheirKeyEvenOutsideDataPacks() {
+        JsonLanguageSupport support = VanillaSample.jsonWithAssets("C:/p/resourcepack/assets/poopy/items/wanted.json",
+                "poopy/models/item/paper.json");
+        String text = "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"poopy:item/paper\"}}";
+
+        assertThat(support.linkAt(text, text.indexOf("item/paper"))).map(DocumentLink::path)
+                .contains("poopy/models/item/paper.json");
+    }
+
+    @Test
+    void jsonOpensIndentedBlocks() {
+        assertThat(VanillaSample.json(LOOT_TABLE).indentsBlocks()).isTrue();
+        assertThat(VanillaSample.languages().indentsBlocks()).isFalse();
+    }
 }

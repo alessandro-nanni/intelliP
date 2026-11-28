@@ -212,6 +212,7 @@ public class MinecraftDataService implements LanguageSupportProvider {
                     log.debug("Skipping unreadable vanilla file {}", path, e);
                 }
             });
+            addItemComponents(versionDir.resolve("generated/reports/minecraft/components/item"), builder);
             JsonSchema schema = builder.build(registries, resources);
             log.info("Learned {} shapes from {} vanilla JSON files of {} in {} ms", schema.size(), builder.files(),
                     versionDir.getFileName(), (System.nanoTime() - started) / 1_000_000);
@@ -251,6 +252,28 @@ public class MinecraftDataService implements LanguageSupportProvider {
     }
 
     /** Whether the version uses singular data folders, from its {@code version.json} (cached or in the server jar). */
+    /**
+     * Teaches the builder every data component from the data generator's item components report (one file per item
+     * with its default components). Versions without that report learn components from vanilla files only.
+     */
+    private static void addItemComponents(Path reportDir, JsonSchemaBuilder builder) throws IOException {
+        if (!Files.isDirectory(reportDir)) {
+            return;
+        }
+        try (Stream<Path> files = Files.list(reportDir)) {
+            for (Path file : files.filter(f -> f.toString().endsWith(".json")).toList()) {
+                try {
+                    JsonObject json = readJson(file);
+                    if (json.has("components")) {
+                        builder.addItemComponents(json.get("components"));
+                    }
+                } catch (RuntimeException e) {
+                    log.debug("Skipping unreadable component report {}", file, e);
+                }
+            }
+        }
+    }
+
     private static boolean singularDataFolders(Path versionDir) throws IOException {
         Path versionJson = versionDir.resolve("version.json");
         byte[] bytes = null;

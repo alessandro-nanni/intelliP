@@ -95,4 +95,17 @@ class JsonSchemaTest {
         assertThat(read.variants("type=minecraft:item")).isNotEmpty();
         assertThat(JsonSchemaCodec.read(new StringReader("{\"format\": 0, \"roots\": {}}"))).isEmpty();
     }
+
+    @Test
+    void itemComponentsFromTheReportReachEveryComponentsObject() {
+        Shape components = schema.root("minecraft:loot_table").variants().get("type=minecraft:chest").fields()
+                .get("pools").items().fields().get("entries").items().variants().get("type=minecraft:item").fields()
+                .get("functions").items().variants().get("function=minecraft:set_components").fields().get("components");
+
+        assertThat(components.fields()).containsOnlyKeys("minecraft:trim", "minecraft:item_model",
+                "minecraft:max_stack_size", "minecraft:max_damage");
+        // Defaults show what a component looks like, not what it must be: never strict.
+        assertThat(components.fields().get("minecraft:item_model").reference())
+                .isEqualTo(new Reference("minecraft:item", true, false, false));
+    }
 }

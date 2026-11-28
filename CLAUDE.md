@@ -224,7 +224,9 @@ Rules. These are hard constraints; check every change against them:
   for example `<targets> minecraft:entity`).
 - Registry-backed arguments (`minecraft:resource`, `item_stack`, `block_state` …) suggest from
   `registries.json`. Suggestions match with or without the `minecraft:` namespace.
-- Auto-popup triggers: letters, space, `@`, `:`, `#`, `~`, `^`, `[`, `,`. Ctrl+Space always works.
+- Auto-popup triggers: letters, space, `@`, `:`, `#`, `~`, `^`, `[`, `,`, `"`. Ctrl+Space always works. Typing `"` or `[`
+  also inserts the closing character and moves the caret back between them, which cancels the AutoComplete library's own
+  popup, so `EditorPanel.completeAfterPair` opens it once the caret has settled.
 
 ### Data pack resources (functions, advancements, loot tables, tags …)
 
@@ -268,6 +270,10 @@ Rules. These are hard constraints; check every change against them:
   serializer for a recipe's `type`, items for a loot entry's `name`). Objects keyed by free names (criteria) become maps
   (`Shape.any`). Learned once per version, cached as `<cache>/<version>/vanilla-json-schema.json` (`JsonSchemaCodec`;
   bump `FORMAT` when learning changes). Do not hand-write per-kind JSON schemas.
+- **Data components** come from the data generator's `reports/minecraft/components/item/*.json` (default components of
+  every item), merged into every `components` object the vanilla files have. Defaults never make a position strict (a
+  custom `item_model` is not an unknown item). Keys in such maps are read like the game: `item_model` and
+  `!minecraft:item_model` are `minecraft:item_model`.
 - Tags are the exception: their format is fixed and documented, so `JsonLanguageSupport` builds that shape itself, and its ids
   are of the kind the tag's folder names.
 - Where a position is unknown (deep nesting, kinds vanilla ships none of, like item modifiers), an object's type still finds
@@ -276,6 +282,12 @@ Rules. These are hard constraints; check every change against them:
   syntax errors (`JsonDocument`, a tolerant parser that keeps offsets), duplicate keys, and unknown entries where every vanilla
   value is a registry entry (`Reference.strict`), with a "did you mean". Data pack references are never warned about.
 - Links: strings whose position names a data pack kind link to the project's file, like command arguments.
+- **Resource pack assets**: the server jar knows nothing about assets, so a value whose key's name (or first word) is a
+  folder of the project's resource packs, in plural (`item_model` → `items/`, `model` → `models/`, `texture` → `textures/`),
+  suggests and links that folder's files (`DocumentLink.Root.ASSETS`, resolved by `DataPackIndexer.resolveAsset`). Not at
+  strict registry positions, and in data pack files only at positions vanilla uses. `DataPackScanner` lists resource packs
+  (`pack.mcmeta` + `assets/`) next to data packs; `EditorPresenter.setResourcePackFiles` → `LanguageSupport.withResourcePackFiles`.
+- `LanguageSupport.indentsBlocks()` (JSON): Enter after `{`/`[` indents, Enter after `{` closes it; JSON tabs are 2 spaces.
 
 ## Testing
 

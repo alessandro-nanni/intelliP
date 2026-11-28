@@ -50,4 +50,9 @@ public final class PlainTextLanguageSupport implements LanguageSupport {
     public LanguageSupport withDataPackFiles(Collection<String> dataPackFiles) {
         return home.withDataPackFiles(dataPackFiles).forFile(path);
     }
+
+    @Override
+    public LanguageSupport withResourcePackFiles(Collection<String> assetFiles) {
+        return home.withResourcePackFiles(assetFiles).forFile(path);
+    }
 }

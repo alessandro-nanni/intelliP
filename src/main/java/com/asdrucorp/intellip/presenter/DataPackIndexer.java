@@ -35,14 +35,19 @@ public class DataPackIndexer implements AutoCloseable {
     private final Debouncer scans;
 
     private volatile Consumer<List<String>> listener = files -> { };
+    private volatile Consumer<List<String>> assetListener = files -> { };
     private volatile Path root;
     /** The data packs of the last scan of {@link #root}. */
     private volatile List<Path> packs = List.of();
+    /** The resource packs of the last scan of {@link #root}. */
+    private volatile List<Path> resourcePacks = List.of();
     /** Touched only by scans, which the debouncer runs one at a time. */
     private FileWatcher watcher;
     private Path watchedRoot;
     /** The files last sent to the listener for {@link #watchedRoot}; null when nothing was sent yet. */
     private List<String> published;
+    /** The asset files last sent to the asset listener; null when nothing was sent yet. */
+    private List<String> publishedAssets;
 
     @Autowired
     public DataPackIndexer(DataPackScanner scanner, FileWatcher.Factory watchers, UiExecutor ui) {
@@ -61,10 +66,19 @@ public class DataPackIndexer implements AutoCloseable {
         this.listener = listener;
     }
 
+    /**
+     * Receives the files below the project's resource pack {@code assets/} folders (see
+     * {@link DataPackScanner.Result#assetFiles}), on the UI thread and only when they changed.
+     */
+    public void setAssetListener(Consumer<List<String>> assetListener) {
+        this.assetListener = assetListener;
+    }
+
     /** Indexes the project in {@code folder} and follows its changes. */
     public void open(Path folder) {
         root = folder.toAbsolutePath().normalize();
         packs = List.of();
+        resourcePacks = List.of();
         refresh();
     }
 
@@ -89,7 +103,18 @@ public class DataPackIndexer implements AutoCloseable {
             return;
         }
         packs = result.packs();
+        resourcePacks = result.resourcePacks();
         follow(current, result.directories());
+        List<String> assets = result.assetFiles();
+        if (!assets.equals(publishedAssets)) {
+            publishedAssets = assets;
+            Consumer<List<String>> target = assetListener;
+            ui.execute(() -> {
+                if (current.equals(root)) {
+                    target.accept(assets);
+                }
+            });
+        }
         List<String> files = result.files();
         if (files.equals(published)) {
             return;
@@ -117,11 +142,23 @@ public class DataPackIndexer implements AutoCloseable {
         return Optional.empty();
     }
 
+    /** The file at {@code assetPath} (relative to a resource pack's {@code assets/} folder) in the open project. */
+    public Optional<Path> resolveAsset(String assetPath) {
+        for (Path pack : resourcePacks) {
+            Path file = pack.resolve("assets").resolve(assetPath).normalize();
+            if (file.startsWith(pack.resolve("assets")) && Files.isRegularFile(file)) {
+                return Optional.of(file);
+            }
+        }
+        return Optional.empty();
+    }
+
     private void follow(Path current, Set<Path> directories) {
         if (!current.equals(watchedRoot)) {
             closeWatcher();
             watchedRoot = current;
             published = null;
+            publishedAssets = null;
             try {
                 watcher = watchers.start(current, changed -> refresh());
             } catch (IOException e) {

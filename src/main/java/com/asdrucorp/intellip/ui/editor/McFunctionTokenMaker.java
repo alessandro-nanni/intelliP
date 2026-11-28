@@ -91,6 +91,19 @@ public final class McFunctionTokenMaker extends TokenMakerBase {
     }
 
     @Override
+    public boolean getCurlyBracesDenoteCodeBlocks(int languageIndex) {
+        LanguageSupport support = languageSupport;
+        return support != null && support.indentsBlocks();
+    }
+
+    @Override
+    public boolean getShouldIndentNextLineAfter(Token token) {
+        LanguageSupport support = languageSupport;
+        return support != null && support.indentsBlocks() && token != null
+                && (token.isSingleChar(TokenTypes.SEPARATOR, '{') || token.isSingleChar(TokenTypes.SEPARATOR, '['));
+    }
+
+    @Override
     public boolean getMarkOccurrencesOfTokenType(int type) {
         return false;
     }
