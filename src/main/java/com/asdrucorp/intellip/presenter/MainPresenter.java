@@ -1,18 +1,24 @@
 package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.IntelliPProperties;
+import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.minecraft.MinecraftDataStatusEvent;
 import com.asdrucorp.intellip.project.CreatedProject;
+import com.asdrucorp.intellip.project.RecentFolders;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 
-/** Drives the main window and wires the editor and project tree presenters into it. */
+/**
+ * Drives the main window and wires the editor and project tree presenters into it. On startup it reopens the folder
+ * that was open last ({@code intellip.projects.reopen-last}).
+ */
 @Component
 public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Host {
 
@@ -20,27 +26,31 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final NewProjectPresenter newProjectPresenter;
     private final ProjectTreePresenter projectTreePresenter;
     private final DataPackIndexer dataPackIndexer;
+    private final RecentFolders recentFolders;
     private final LanguageSupportProvider languages;
     private final UiExecutor ui;
     private final AppLifecycle lifecycle;
     private final Theme initialTheme;
     private final Path projectsLocation;
+    private final boolean reopenLast;
 
     private volatile MainView view;
 
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
                          ProjectTreePresenter projectTreePresenter, DataPackIndexer dataPackIndexer,
-                         LanguageSupportProvider languages, UiExecutor ui, AppLifecycle lifecycle,
-                         IntelliPProperties properties) {
+                         RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
+                         AppLifecycle lifecycle, IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
         this.newProjectPresenter = newProjectPresenter;
         this.projectTreePresenter = projectTreePresenter;
         this.dataPackIndexer = dataPackIndexer;
+        this.recentFolders = recentFolders;
         this.languages = languages;
         this.ui = ui;
         this.lifecycle = lifecycle;
         this.initialTheme = Theme.fromConfig(properties.ui().theme());
         this.projectsLocation = properties.projects().resolvedLocation();
+        this.reopenLast = properties.projects().reopenLast();
     }
 
     /** Binds the view and shows it. Must be called on the UI thread. */
@@ -53,10 +63,14 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         view.setCaretPosition(1, 1);
         editorPresenter.setCaretObserver(view::setCaretPosition);
         editorPresenter.setProblemObserver(view::setProblemCount);
+        editorPresenter.setLinkObserver(this::openLink);
         editorPresenter.attach(view.editor());
         dataPackIndexer.setListener(editorPresenter::setDataPackFiles);
         projectTreePresenter.attach(view.projectTree(), this);
         view.open();
+        if (reopenLast) {
+            recentFolders.list().stream().findFirst().ifPresent(this::openFolder);
+        }
     }
 
     @Override
@@ -91,7 +105,18 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         view.setProjectName(name == null ? folder.toString() : name.toString());
         projectTreePresenter.open(folder);
         dataPackIndexer.open(folder);
+        recentFolders.opened(folder);
         view.setBackgroundStatus("Opened " + folder, false);
+    }
+
+    /** Opens the file a Ctrl+clicked link points at, found in the open project's data packs. */
+    void openLink(DocumentLink link) {
+        Optional<Path> target = dataPackIndexer.resolve(link.path());
+        if (target.isPresent() && Files.isRegularFile(target.get())) {
+            openFile(target.get(), true);
+        } else {
+            view.setBackgroundStatus("Cannot find " + link.target() + " (data/" + link.path() + ") in the project", false);
+        }
     }
 
     @Override
@@ -140,6 +165,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         view.setProjectName(created.name());
         projectTreePresenter.open(created.root());
         dataPackIndexer.open(created.root());
+        recentFolders.opened(created.root());
         try {
             editorPresenter.openFile(created.mainFunction());
         } catch (IOException e) {

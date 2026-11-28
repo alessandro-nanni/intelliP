@@ -1,12 +1,14 @@
 package com.asdrucorp.intellip.ui.editor;
 
 import com.asdrucorp.intellip.language.Diagnostic;
+import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.presenter.EditorView;
 import com.asdrucorp.intellip.presenter.Theme;
 import org.fife.ui.autocomplete.AutoCompletion;
 import org.fife.ui.autocomplete.DescWindowVisibility;
 import org.fife.ui.rsyntaxtextarea.ErrorStrip;
+import org.fife.ui.rsyntaxtextarea.LinkGeneratorResult;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
@@ -17,12 +19,14 @@ import javax.swing.BorderFactory;
 import javax.swing.JPanel;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.event.HyperlinkEvent;
 import java.awt.BorderLayout;
 import java.util.List;
 
 /**
  * The code editor view: RSyntaxTextArea with the mcfunction token maker, completion popup, squiggles,
- * and an error strip. Passive: it renders what the presenter pushes and reports edits and caret moves.
+ * and an error strip. Passive: it renders what the presenter pushes and reports edits, caret moves and link clicks.
+ * Ctrl+hover underlines the links the language support reports; the click goes to the presenter, which opens the target.
  */
 @Component
 @Lazy
@@ -33,6 +37,7 @@ public class EditorPanel extends JPanel implements EditorView {
     private final McFunctionTokenMaker tokenMaker = new McFunctionTokenMaker();
     private final McFunctionCompletionProvider completions = new McFunctionCompletionProvider();
     private final DiagnosticsParser diagnostics = new DiagnosticsParser();
+    private LanguageSupport languageSupport;
 
     private Listener listener = new Listener() {
         @Override
@@ -41,6 +46,10 @@ public class EditorPanel extends JPanel implements EditorView {
 
         @Override
         public void onCaretMoved(int line, int column) {
+        }
+
+        @Override
+        public void onLinkActivated(DocumentLink link) {
         }
     };
 
@@ -86,8 +95,26 @@ public class EditorPanel extends JPanel implements EditorView {
             public void changedUpdate(DocumentEvent e) {
             }
         });
+        area.setLinkGenerator((textArea, offset) -> languageSupport == null ? null
+                : languageSupport.linkAt(textArea.getText(), offset).map(this::linkResult).orElse(null));
         area.addCaretListener(_ -> listener.onCaretMoved(area.getCaretLineNumber() + 1,
                 area.getCaretOffsetFromLineStart() + 1));
+    }
+
+    /** RSyntaxTextArea underlines the token that starts at the result's source offset. */
+    private LinkGeneratorResult linkResult(DocumentLink link) {
+        return new LinkGeneratorResult() {
+            @Override
+            public HyperlinkEvent execute() {
+                listener.onLinkActivated(link);
+                return null;
+            }
+
+            @Override
+            public int getSourceOffset() {
+                return link.start();
+            }
+        };
     }
 
     @Override
@@ -104,6 +131,7 @@ public class EditorPanel extends JPanel implements EditorView {
 
     @Override
     public void setLanguageSupport(LanguageSupport languageSupport) {
+        this.languageSupport = languageSupport;
         tokenMaker.setLanguageSupport(languageSupport);
         completions.setLanguageSupport(languageSupport);
         // Re-installing the token maker makes the document drop cached line state and re-highlight.

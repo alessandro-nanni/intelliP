@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.language;
 
 import com.asdrucorp.intellip.language.argument.HighlightingArgumentType;
 import com.asdrucorp.intellip.language.argument.Readers;
+import com.asdrucorp.intellip.language.argument.ResourceArgument;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ImmutableStringReader;
 import com.mojang.brigadier.ParseResults;
@@ -29,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -38,13 +40,15 @@ import java.util.stream.Collectors;
 public final class McFunctionLanguageSupport implements LanguageSupport {
 
     private static final int CACHE_SIZE = 2048;
-    private static final LineAnalysis EMPTY = new LineAnalysis(List.of(), null);
+    private static final LineAnalysis EMPTY = new LineAnalysis(List.of(), null, List.of());
 
     private final CommandGrammar grammar;
     private final CommandDispatcher<ParseSource> dispatcher;
     /** The version's own resources (its layout and vanilla data pack). */
     private final DataResources builtIn;
-    /** {@link #builtIn} plus the project's data packs: what completion suggests from. */
+    /** The project's data packs alone: links only point at files the IDE can open. */
+    private final DataPackContents project;
+    /** {@link #builtIn} plus {@link #project}: what completion suggests from. */
     private final ParseSource completionSource;
     /** Shared by every {@link #withDataPackFiles} copy: line analysis does not depend on the resources. */
     private final Map<String, LineAnalysis> cache;
@@ -54,7 +58,7 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     }
 
     public McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn) {
-        this(grammar, builtIn, builtIn, Collections.synchronizedMap(
+        this(grammar, builtIn, DataPackContents.EMPTY, Collections.synchronizedMap(
                 new LinkedHashMap<>(256, 0.75f, true) {
                     @Override
                     protected boolean removeEldestEntry(Map.Entry<String, LineAnalysis> eldest) {
@@ -63,21 +67,22 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                 }));
     }
 
-    private McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, DataResources resources,
+    private McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, DataPackContents project,
                                       Map<String, LineAnalysis> cache) {
         this.grammar = grammar;
         this.dispatcher = grammar.dispatcher();
         this.builtIn = builtIn;
-        this.completionSource = new ParseSource(resources);
+        this.project = project;
+        this.completionSource = new ParseSource(builtIn.plus(project));
         this.cache = cache;
     }
 
     @Override
     public McFunctionLanguageSupport withDataPackFiles(Collection<String> dataPackFiles) {
-        if (dataPackFiles.isEmpty() && completionSource.resources() == builtIn) {
+        if (dataPackFiles.isEmpty() && project.isEmpty()) {
             return this;
         }
-        return new McFunctionLanguageSupport(grammar, builtIn, builtIn.plus(DataPackContents.of(dataPackFiles)), cache);
+        return new McFunctionLanguageSupport(grammar, builtIn, DataPackContents.of(dataPackFiles), cache);
     }
 
     /** The resources completion suggests from. */
@@ -85,8 +90,12 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         return completionSource.resources();
     }
 
-    /** Tokens and the first problem of one line. Offsets are line-relative. */
-    record LineAnalysis(List<SemanticToken> tokens, Problem problem) {
+    /** Tokens, the first problem and the resource references of one line. Offsets are line-relative. */
+    record LineAnalysis(List<SemanticToken> tokens, Problem problem, List<Reference> references) {
+    }
+
+    /** A parsed argument that names a data pack resource of {@code kind}: the id, with its {@code #} if a tag. */
+    record Reference(int start, int end, String kind) {
     }
 
     record Problem(int start, int end, String message) {
@@ -147,11 +156,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         char c = line.charAt(first);
         if (c == '#') {
             tokens.token(first, line.length(), TokenKind.COMMENT);
-            return new LineAnalysis(tokens.build(), null);
+            return new LineAnalysis(tokens.build(), null, List.of());
         }
         if (c == '$') {
             FallbackLexer.lexMacroLine(line, first, last, tokens);
-            return new LineAnalysis(tokens.build(), null);
+            return new LineAnalysis(tokens.build(), null, List.of());
         }
 
         Problem slashProblem = null;
@@ -164,7 +173,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
 
         String command = line.substring(commandStart, last);
         ParseResults<ParseSource> parse = dispatcher.parse(command, ParseSource.INSTANCE);
-        int covered = highlightParse(line, commandStart, parse, tokens);
+        List<Reference> references = new ArrayList<>();
+        int covered = highlightParse(line, commandStart, parse, tokens, references);
         if (covered < last) {
             FallbackLexer.lex(line, covered, last, tokens);
         }
@@ -176,11 +186,12 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                 problem = new Problem(commandStart + relative.start(), commandStart + relative.end(), relative.message());
             }
         }
-        return new LineAnalysis(tokens.build(), problem);
+        return new LineAnalysis(tokens.build(), problem, List.copyOf(references));
     }
 
     /** Emits tokens for every parsed node; returns the line offset where parsed text ends. */
-    private int highlightParse(String line, int offset, ParseResults<ParseSource> parse, TokenSink sink) {
+    private int highlightParse(String line, int offset, ParseResults<ParseSource> parse, TokenSink sink,
+                               List<Reference> references) {
         int covered = offset;
         CommandContextBuilder<ParseSource> context = parse.getContext();
         while (context != null) {
@@ -195,6 +206,15 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                     sink.token(start, end, rootLiteral ? TokenKind.COMMAND : TokenKind.LITERAL);
                 } else if (node instanceof ArgumentCommandNode<ParseSource, ?> argument) {
                     highlightArgument(argument.getType(), line, start, end, sink);
+                    if (argument.getType() instanceof ResourceArgument resource && resource.resourceKind() != null) {
+                        int idEnd = start;
+                        while (idEnd < end && line.charAt(idEnd) != '[' && line.charAt(idEnd) != '{') {
+                            idEnd++;
+                        }
+                        if (idEnd > start && line.charAt(start) != '*') {
+                            references.add(new Reference(start, idEnd, resource.resourceKind()));
+                        }
+                    }
                 }
                 covered = Math.max(covered, end);
             }
@@ -266,6 +286,44 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
             end = command.length();
         }
         return new Problem(start, end, message);
+    }
+
+    @Override
+    public Optional<DocumentLink> linkAt(String text, int offset) {
+        if (offset < 0 || offset > text.length()) {
+            return Optional.empty();
+        }
+        int lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+        int newline = text.indexOf('\n', offset);
+        String line = text.substring(lineStart, newline < 0 ? text.length() : newline);
+        if (line.endsWith("\r")) {
+            line = line.substring(0, line.length() - 1);
+        }
+        int column = offset - lineStart;
+        for (Reference reference : analyze(line).references()) {
+            if (reference.start() <= column && column < reference.end()) {
+                String written = line.substring(reference.start(), reference.end());
+                return resolve(written, reference.kind())
+                        .map(path -> new DocumentLink(lineStart + reference.start(), lineStart + reference.end(),
+                                written, path));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** The project file a resource reference points at, relative to {@code data/}; empty if the project has none. */
+    private Optional<String> resolve(String written, String kindId) {
+        boolean tag = written.startsWith("#");
+        String id = RegistryData.normalize(tag ? written.substring(1) : written);
+        int colon = id.indexOf(':');
+        DataPackLayout.Kind kind = builtIn.layout().kind(kindId);
+        String folder = tag ? kind.tagFolder() : kind.folder();
+        if (folder == null || colon == id.length() - 1) {
+            return Optional.empty();
+        }
+        String path = id.substring(0, colon) + "/" + folder + "/" + id.substring(colon + 1)
+                + (tag ? ".json" : kind.extension());
+        return project.contains(path) ? Optional.of(path) : Optional.empty();
     }
 
     @Override

@@ -12,6 +12,7 @@ import com.asdrucorp.intellip.project.ProjectCreator;
 import com.asdrucorp.intellip.project.ProjectFiles;
 import com.asdrucorp.intellip.project.ProjectGenerator;
 import com.asdrucorp.intellip.project.ProjectService;
+import com.asdrucorp.intellip.project.RecentFolders;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -45,6 +46,11 @@ public class ProjectConfiguration {
     @Bean
     public DataPackScanner dataPackScanner() {
         return new DataPackScanner();
+    }
+
+    @Bean
+    public RecentFolders recentFolders(IntelliPProperties properties) {
+        return new RecentFolders(properties.projects().resolvedRecentFile());
     }
 
     @Bean

@@ -152,6 +152,8 @@ Rules. These are hard constraints; check every change against them:
 
 ## Project tree (explorer sidebar)
 
+- On startup the IDE reopens the most recently opened folder (`RecentFolders`, `~/.intellip/recent-folders.json`,
+  `intellip.projects.reopen-last`).
 - Behaves like VS Code's explorer, driven by `ProjectTreePresenter` through the passive `ProjectTreeView`. File →
   Open Folder… or a new project sets the root. Clicking a file opens it; switching files saves a modified one first
   (JetBrains-style autosave in `EditorPresenter.openFile`).
@@ -211,15 +213,17 @@ Rules. These are hard constraints; check every change against them:
   `minecraft:loot_table`, `loot_predicate` → `minecraft:predicate`, `loot_modifier` → `minecraft:item_modifier`, `dialog`).
   Old `resource_location` arguments map by node name (`advancement`, `recipe`, `template` …).
 
-## Hyperlinks (next milestone, design agreed)
+## Hyperlinks
 
-- The analyzer will emit `DocumentLink(range, target)` for resource locations that point at datapack
-  files: `function`, `#tag` references, loot tables, predicates, advancements …
-- Resolution follows the datapack layout `data/<namespace>/<registry dir>/<path>.<ext>`. Since 1.21
-  folder names are singular (`function/`, `loot_table/`); older versions use plurals (`functions/`). The
-  pack format decides which, so do not hardcode one.
-- The view shows links with RSyntaxTextArea's `LinkGenerator` (Ctrl+hover underline, Ctrl+click). The click
-  goes to the presenter (`Listener.onLinkActivated`), which opens the target. The view does not resolve files.
+- Line analysis records every parsed `ResourceArgument` that has a resource kind (`Reference`). `LanguageSupport.linkAt`
+  turns the one under the mouse into a `DocumentLink(start, end, target, path)`, where `path` is the target file relative
+  to `data/`, built with the active version's `DataPackLayout` (tags → `tags/<kind>/…json`).
+- Links exist only for files in the **project's** packs. Vanilla targets live inside the server jar and are not linked.
+- `start` must be the start of the resource token: RSyntaxTextArea underlines the token whose offset equals
+  `LinkGeneratorResult.getSourceOffset()`.
+- The view's `LinkGenerator` asks the language port (Ctrl+hover underline, Ctrl+click) and sends the click to
+  `Listener.onLinkActivated`. `EditorPresenter` forwards it to `MainPresenter`, which resolves the path in the project's
+  packs (`DataPackIndexer.resolve`) and opens the file. The view does not resolve files.
 
 ## Testing
 

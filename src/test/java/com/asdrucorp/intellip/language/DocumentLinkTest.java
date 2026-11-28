@@ -1,0 +1,79 @@
+package com.asdrucorp.intellip.language;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** Ctrl+click links from resource references to the project's data pack files. */
+class DocumentLinkTest {
+
+    private static final DataPackContents VANILLA = DataPackContents.of(List.of("minecraft/advancement/story/root.json"));
+
+    private final LanguageSupport support = new McFunctionLanguageSupport(FallbackGrammar.grammar(),
+            new DataResources(FallbackGrammar.layout(), VANILLA)).withDataPackFiles(List.of(
+            "my_pack/function/tick.mcfunction",
+            "my_pack/function/util/math.mcfunction",
+            "minecraft/function/hello.mcfunction",
+            "minecraft/tags/function/load.json",
+            "my_pack/loot_table/treasure.json"));
+
+    private Optional<DocumentLink> linkAt(String text, String fragment) {
+        return support.linkAt(text, text.indexOf(fragment));
+    }
+
+    @Test
+    void functionReferenceLinksToItsFile() {
+        String text = "say hi\nfunction my_pack:util/math";
+
+        DocumentLink link = linkAt(text, "util").orElseThrow();
+
+        assertThat(link).isEqualTo(new DocumentLink(text.indexOf("my_pack"), text.length(), "my_pack:util/math",
+                "my_pack/function/util/math.mcfunction"));
+    }
+
+    @Test
+    void linkStartsAtTheTokenRSyntaxTextAreaUnderlines() {
+        String line = "function my_pack:tick";
+        int start = linkAt(line, "tick").orElseThrow().start();
+
+        assertThat(support.highlightLine(line)).anySatisfy(token -> {
+            assertThat(token.start()).isEqualTo(start);
+            assertThat(token.kind()).isEqualTo(TokenKind.RESOURCE_LOCATION);
+        });
+    }
+
+    @Test
+    void tagsLinkToTheTagFileAndIdsDefaultToMinecraft() {
+        assertThat(linkAt("function #minecraft:load", "load").orElseThrow().path())
+                .isEqualTo("minecraft/tags/function/load.json");
+        assertThat(linkAt("function hello", "hello").orElseThrow().path())
+                .isEqualTo("minecraft/function/hello.mcfunction");
+    }
+
+    @Test
+    void referencesAfterExecuteRunAndInOtherCommands() {
+        assertThat(linkAt("execute as @a run function my_pack:tick", "my_pack")).isPresent();
+        assertThat(linkAt("loot give @s loot my_pack:treasure", "treasure").orElseThrow().path())
+                .isEqualTo("my_pack/loot_table/treasure.json");
+    }
+
+    @Test
+    void noLinkWithoutAProjectFile() {
+        // Built into the game (in the server jar), missing, or not a resource reference at all.
+        assertThat(linkAt("advancement grant @s only minecraft:story/root", "story")).isEmpty();
+        assertThat(linkAt("function my_pack:missing", "missing")).isEmpty();
+        assertThat(linkAt("say my_pack:tick", "my_pack")).isEmpty();
+        assertThat(linkAt("function my_pack:tick", "function")).isEmpty();
+        assertThat(support.linkAt("function my_pack:tick", 999)).isEmpty();
+    }
+
+    @Test
+    void crlfLinesWork() {
+        String text = "say a\r\nfunction my_pack:tick\r\n";
+
+        assertThat(linkAt(text, "tick").orElseThrow().end()).isEqualTo(text.indexOf("\r\n", 7));
+    }
+}

@@ -1,6 +1,7 @@
 package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.language.Diagnostic;
+import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
 
 import java.util.List;
@@ -14,6 +15,9 @@ public interface EditorView {
 
         /** The caret moved. {@code line} and {@code column} are 1-based. */
         void onCaretMoved(int line, int column);
+
+        /** The user Ctrl+clicked a link the language support reported ({@link LanguageSupport#linkAt}). */
+        void onLinkActivated(DocumentLink link);
     }
 
     void setListener(Listener listener);

@@ -43,8 +43,17 @@ public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValu
      *                     exists, otherwise {@code ~/IntelliPProjects}
      * @param minecraftDir Minecraft game directory whose worlds are offered as test worlds; blank means the
      *                     vanilla launcher's default for this OS
+     * @param reopenLast   open the most recently opened folder on startup
+     * @param recentFile   where the recently opened folders are kept; blank means {@code ~/.intellip/recent-folders.json}
      */
-    public record Projects(@DefaultValue("") String location, @DefaultValue("") String minecraftDir) {
+    public record Projects(@DefaultValue("") String location, @DefaultValue("") String minecraftDir,
+                           @DefaultValue("true") boolean reopenLast, @DefaultValue("") String recentFile) {
+
+        public Path resolvedRecentFile() {
+            return recentFile.isBlank()
+                    ? Path.of(System.getProperty("user.home"), ".intellip", "recent-folders.json")
+                    : Path.of(recentFile);
+        }
 
         public Path resolvedLocation() {
             if (!location.isBlank()) {

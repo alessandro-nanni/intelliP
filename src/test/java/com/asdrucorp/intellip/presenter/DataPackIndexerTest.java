@@ -93,6 +93,18 @@ class DataPackIndexerTest {
     }
 
     @Test
+    void resolvesLinkPathsInThePacks() throws IOException {
+        Path project = temp.resolve("project");
+        file(project, "datapack/pack.mcmeta");
+        Path tick = file(project, "datapack/data/my_pack/function/tick.mcfunction");
+        indexer.open(project);
+
+        assertThat(indexer.resolve("my_pack/function/tick.mcfunction")).contains(tick);
+        assertThat(indexer.resolve("my_pack/function/missing.mcfunction")).isEmpty();
+        assertThat(indexer.resolve("../pack.mcmeta")).isEmpty();
+    }
+
+    @Test
     void openingAnotherFolderReplacesTheFilesEvenWithNone() throws IOException {
         Path project = temp.resolve("project");
         file(project, "datapack/pack.mcmeta");

@@ -52,6 +52,12 @@ public final class DataPackContents {
         return new DataPackContents(merged);
     }
 
+    /** Whether the file at {@code path} (relative to {@code data/}, {@code /} separators) is part of these contents. */
+    public boolean contains(String path) {
+        int slash = path.indexOf('/');
+        return slash > 0 && entries.contains(path.substring(slash + 1) + '\0' + path.substring(0, slash));
+    }
+
     public boolean isEmpty() {
         return entries.isEmpty();
     }

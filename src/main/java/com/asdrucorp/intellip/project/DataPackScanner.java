@@ -29,11 +29,13 @@ public final class DataPackScanner {
      *                    separators ({@code my_pack/function/tick.mcfunction})
      * @param directories the folders whose changes can change {@link #files}: the project folder, the packs, and
      *                    every folder below their {@code data/}
+     * @param packs       the data pack folders, in the order their files were listed
      */
-    public record Result(List<String> files, Set<Path> directories) {
+    public record Result(List<String> files, Set<Path> directories, List<Path> packs) {
         public Result {
             files = List.copyOf(files);
             directories = Set.copyOf(directories);
+            packs = List.copyOf(packs);
         }
     }
 
@@ -42,11 +44,12 @@ public final class DataPackScanner {
         List<String> files = new ArrayList<>();
         Set<Path> directories = new LinkedHashSet<>();
         directories.add(root);
-        for (Path pack : dataPacks(root)) {
+        List<Path> packs = dataPacks(root);
+        for (Path pack : packs) {
             directories.add(pack);
             walk(pack.resolve("data"), files, directories);
         }
-        return new Result(files, directories);
+        return new Result(files, directories, packs);
     }
 
     /** The project folder if it is a data pack, otherwise its direct sub folders that are. */

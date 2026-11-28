@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.language;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * The language port that presenters hand to editor views. Implementations are pure, thread-safe
@@ -20,6 +21,14 @@ public interface LanguageSupport {
 
     /** Short human-readable description of the grammar in use, e.g. "Minecraft 1.21.10". */
     String description();
+
+    /**
+     * The link at {@code offset} (absolute document offset): a reference to a file of the project's data packs, for
+     * example the function in {@code function my_pack:tick}. Empty when there is none or the project has no such file.
+     */
+    default Optional<DocumentLink> linkAt(String text, int offset) {
+        return Optional.empty();
+    }
 
     /**
      * This language support, also suggesting the resources of the open project's data packs.

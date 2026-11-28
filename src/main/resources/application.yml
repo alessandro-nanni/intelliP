@@ -22,6 +22,10 @@ intellip:
     # Minecraft game directory whose worlds are offered as test worlds. Blank = the launcher default
     # (%APPDATA%\.minecraft, ~/Library/Application Support/minecraft or ~/.minecraft)
     minecraft-dir: ""
+    # Open the most recently opened folder on startup
+    reopen-last: true
+    # Where recently opened folders are kept. Blank = ~/.intellip/recent-folders.json
+    recent-file: ""
   explorer:
     # File and folder names never shown in the project tree
     exclude: [.git, .DS_Store, Thumbs.db, desktop.ini]

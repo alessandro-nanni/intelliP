@@ -104,6 +104,18 @@ class EditorPresenterTest {
     }
 
     @Test
+    void linkClicksGoToTheLinkObserver() {
+        List<com.asdrucorp.intellip.language.DocumentLink> opened = new ArrayList<>();
+        presenter.setLinkObserver(opened::add);
+        presenter.attach(view);
+        var link = new com.asdrucorp.intellip.language.DocumentLink(9, 21, "my_pack:tick", "my_pack/function/tick.mcfunction");
+
+        view.listener.onLinkActivated(link);
+
+        assertThat(opened).containsExactly(link);
+    }
+
+    @Test
     void caretMovesAreForwarded() {
         List<String> positions = new ArrayList<>();
         presenter.setCaretObserver((line, column) -> positions.add(line + ":" + column));

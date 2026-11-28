@@ -62,7 +62,7 @@ class MinecraftVersionCatalogTest {
         IntelliPProperties properties = new IntelliPProperties(
                 new IntelliPProperties.Minecraft("latest-release", false, cache.toString(), "", Duration.ofMinutes(1)),
                 new IntelliPProperties.Ui("darcula"),
-                new IntelliPProperties.Projects("", ""),
+                new IntelliPProperties.Projects("", "", false, ""),
                 new IntelliPProperties.Explorer(List.of(), true));
         return new MinecraftVersionCatalog(new VersionManifestClient(), properties);
     }

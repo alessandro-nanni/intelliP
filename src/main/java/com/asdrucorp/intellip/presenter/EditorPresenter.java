@@ -1,6 +1,7 @@
 package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.language.Diagnostic;
+import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
@@ -18,6 +19,7 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
@@ -55,6 +57,7 @@ public class EditorPresenter implements EditorView.Listener {
     private volatile String savedText = "";
     private CaretObserver caretObserver = (line, column) -> { };
     private IntConsumer problemObserver = count -> { };
+    private Consumer<DocumentLink> linkObserver = link -> { };
 
     @Autowired
     public EditorPresenter(LanguageSupportProvider languages, UiExecutor ui) {
@@ -151,6 +154,11 @@ public class EditorPresenter implements EditorView.Listener {
         this.problemObserver = observer;
     }
 
+    /** Receives the links the user activates; the observer opens their target. */
+    public void setLinkObserver(Consumer<DocumentLink> observer) {
+        this.linkObserver = observer;
+    }
+
     @Override
     public void onTextChanged(String newText) {
         this.text = newText;
@@ -160,6 +168,11 @@ public class EditorPresenter implements EditorView.Listener {
     @Override
     public void onCaretMoved(int line, int column) {
         caretObserver.caretMoved(line, column);
+    }
+
+    @Override
+    public void onLinkActivated(DocumentLink link) {
+        linkObserver.accept(link);
     }
 
     /**

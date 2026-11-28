@@ -8,9 +8,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -34,6 +36,8 @@ public class DataPackIndexer implements AutoCloseable {
 
     private volatile Consumer<List<String>> listener = files -> { };
     private volatile Path root;
+    /** The data packs of the last scan of {@link #root}. */
+    private volatile List<Path> packs = List.of();
     /** Touched only by scans, which the debouncer runs one at a time. */
     private FileWatcher watcher;
     private Path watchedRoot;
@@ -60,6 +64,7 @@ public class DataPackIndexer implements AutoCloseable {
     /** Indexes the project in {@code folder} and follows its changes. */
     public void open(Path folder) {
         root = folder.toAbsolutePath().normalize();
+        packs = List.of();
         refresh();
     }
 
@@ -78,11 +83,12 @@ public class DataPackIndexer implements AutoCloseable {
             result = scanner.scan(current);
         } catch (IOException e) {
             log.warn("Cannot index the data packs in {}", current, e);
-            result = new DataPackScanner.Result(List.of(), Set.of(current));
+            result = new DataPackScanner.Result(List.of(), Set.of(current), List.of());
         }
         if (!current.equals(root)) {
             return;
         }
+        packs = result.packs();
         follow(current, result.directories());
         List<String> files = result.files();
         if (files.equals(published)) {
@@ -95,6 +101,20 @@ public class DataPackIndexer implements AutoCloseable {
                 target.accept(files);
             }
         });
+    }
+
+    /**
+     * The file at {@code dataPath} (relative to a pack's {@code data/} folder, as in {@code DocumentLink#path}) in the
+     * first data pack of the open project that has it.
+     */
+    public Optional<Path> resolve(String dataPath) {
+        for (Path pack : packs) {
+            Path file = pack.resolve("data").resolve(dataPath).normalize();
+            if (file.startsWith(pack.resolve("data")) && Files.isRegularFile(file)) {
+                return Optional.of(file);
+            }
+        }
+        return Optional.empty();
     }
 
     private void follow(Path current, Set<Path> directories) {
