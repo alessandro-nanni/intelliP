@@ -1,0 +1,19 @@
+package com.asdrucorp.intellip.language.json;
+
+/**
+ * What the strings at a {@link Shape} name.
+ *
+ * @param id       a registry id from {@code registries.json} ({@code minecraft:item}) or a data pack kind
+ *                 ({@code function}, {@code minecraft:loot_table}, {@code minecraft:worldgen/biome})
+ * @param registry whether {@code id} is a registry of {@code registries.json}, whose entries are known exactly; data pack
+ *                 kinds also take the project's own files
+ * @param tags     whether tags ({@code #minecraft:logs}) are written here
+ * @param strict   whether every string vanilla writes here is an entry of a registry, so an unknown one is worth a warning
+ */
+public record Reference(String id, boolean registry, boolean tags, boolean strict) {
+
+    /** {@code minecraft:item -> item}, {@code minecraft:worldgen/biome -> worldgen/biome}, others unchanged. */
+    public String shortName() {
+        return id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id;
+    }
+}

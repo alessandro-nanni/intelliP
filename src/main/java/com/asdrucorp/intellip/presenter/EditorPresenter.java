@@ -26,7 +26,8 @@ import java.util.function.IntConsumer;
  * Drives one {@link EditorView}: gives it the active language support, re-analyzes the text off the UI
  * thread after edits, and pushes diagnostics back. The language support it hands the view is the active Minecraft
  * version's, extended with the open project's data pack files ({@link #setDataPackFiles}) so completion suggests the
- * project's own functions, advancements, loot tables and tags.
+ * project's own functions, advancements, loot tables and tags, and chosen for the open file
+ * ({@link LanguageSupport#forFile}): functions, JSON that knows which kind of data pack file it is, or plain text.
  */
 @Component
 public class EditorPresenter implements EditorView.Listener {
@@ -49,7 +50,9 @@ public class EditorPresenter implements EditorView.Listener {
     /** The active Minecraft version's language support, without project files. */
     private volatile LanguageSupport baseSupport;
     private volatile Collection<String> dataPackFiles = List.of();
-    /** {@link #baseSupport} with {@link #dataPackFiles}: what the view uses. */
+    /** {@link #baseSupport} with {@link #dataPackFiles}. */
+    private volatile LanguageSupport projectSupport;
+    /** {@link #projectSupport} for the open file's language: what the view uses. */
     private volatile LanguageSupport languageSupport;
     private volatile String text = "";
     private volatile Path file;
@@ -74,7 +77,8 @@ public class EditorPresenter implements EditorView.Listener {
     public void attach(EditorView view) {
         this.view = view;
         this.baseSupport = languages.languageSupport();
-        this.languageSupport = baseSupport.withDataPackFiles(dataPackFiles);
+        this.projectSupport = baseSupport.withDataPackFiles(dataPackFiles);
+        this.languageSupport = projectSupport.forFile(filePath());
         view.setListener(this);
         view.setLanguageSupport(languageSupport);
         view.setText(loadSample());
@@ -92,8 +96,31 @@ public class EditorPresenter implements EditorView.Listener {
         this.file = path;
         this.text = content;
         this.savedText = content;
+        // The language goes first, so the new text is never highlighted as the previous file's language.
+        updateLanguage();
         view.setText(content);
         scheduleAnalysis();
+    }
+
+    /** The language support the view uses now. */
+    public LanguageSupport languageSupport() {
+        return languageSupport;
+    }
+
+    private String filePath() {
+        Path current = file;
+        return current == null ? null : current.toString();
+    }
+
+    /** Re-selects the language for the open file and hands it to the view. */
+    private void updateLanguage() {
+        LanguageSupport project = projectSupport;
+        EditorView current = view;
+        if (project == null || current == null) {
+            return;
+        }
+        languageSupport = project.forFile(filePath());
+        current.setLanguageSupport(languageSupport);
     }
 
     /** Moves the caret to a 1-based line of the open document. Must be called on the UI thread. */
@@ -137,6 +164,9 @@ public class EditorPresenter implements EditorView.Listener {
             return false;
         }
         file = to.resolve(from.relativize(current).toString());
+        // A rename can change the language (tick.txt -> tick.mcfunction) or the kind (moved into loot_table/).
+        updateLanguage();
+        scheduleAnalysis();
         return true;
     }
 
@@ -189,12 +219,11 @@ public class EditorPresenter implements EditorView.Listener {
     public void setDataPackFiles(Collection<String> files) {
         dataPackFiles = List.copyOf(files);
         LanguageSupport base = baseSupport;
-        EditorView current = view;
-        if (base == null || current == null) {
+        if (base == null) {
             return;
         }
-        languageSupport = base.withDataPackFiles(dataPackFiles);
-        current.setLanguageSupport(languageSupport);
+        projectSupport = base.withDataPackFiles(dataPackFiles);
+        updateLanguage();
     }
 
     @EventListener
@@ -205,8 +234,8 @@ public class EditorPresenter implements EditorView.Listener {
             return;
         }
         ui.execute(() -> {
-            languageSupport = baseSupport.withDataPackFiles(dataPackFiles);
-            current.setLanguageSupport(languageSupport);
+            projectSupport = baseSupport.withDataPackFiles(dataPackFiles);
+            updateLanguage();
             scheduleAnalysis();
         });
     }

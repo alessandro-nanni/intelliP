@@ -26,8 +26,8 @@ import java.awt.Rectangle;
 import java.util.List;
 
 /**
- * The code editor view: RSyntaxTextArea with the mcfunction token maker, completion popup, squiggles,
- * and an error strip. Passive: it renders what the presenter pushes and reports edits, caret moves and link clicks.
+ * The code editor view: RSyntaxTextArea with a token maker and completion popup driven by the language support the
+ * presenter picks for the open file (functions, JSON, plain text), squiggles, and an error strip. Passive: it renders what the presenter pushes and reports edits, caret moves and link clicks.
  * Ctrl+hover underlines the links the language support reports; the click goes to the presenter, which opens the target.
  */
 @Component

@@ -41,7 +41,7 @@ public final class McFunctionCompletionProvider extends CompletionProviderBase {
     private volatile LanguageSupport languageSupport;
 
     public McFunctionCompletionProvider() {
-        setAutoActivationRules(true, " @:#~^[,=");
+        setAutoActivationRules(true, " @:#~^[,=\"");
     }
 
     public void setLanguageSupport(LanguageSupport languageSupport) {

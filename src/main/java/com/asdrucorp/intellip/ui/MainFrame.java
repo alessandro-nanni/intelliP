@@ -18,6 +18,7 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.ImageIcon;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -38,13 +39,17 @@ import javax.swing.UIManager;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Image;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.IntStream;
 
 /** The main IDE window. Passive: menu actions go to the presenter, the presenter sets every label. */
 @Component
@@ -76,11 +81,21 @@ public class MainFrame extends JFrame implements MainView {
     private String projectName;
     private String documentName = "";
 
+    /** The app icon in every bundled size; the OS picks the best one for the title bar, taskbar and Alt+Tab. */
+    private static List<Image> appIcons() {
+        return IntStream.of(16, 32, 48, 64, 128, 256, 512)
+                .mapToObj(size -> MainFrame.class.getResource("/icons/intellip-" + size + ".png"))
+                .filter(Objects::nonNull)
+                .map(url -> new ImageIcon(url).getImage())
+                .toList();
+    }
+
     public MainFrame(EditorPanel editor, ProjectTreePanel projectTree, ConsolePanel console) {
         super("intelliP");
         this.editor = editor;
         this.projectTree = projectTree;
         this.console = console;
+        setIconImages(appIcons());
         console.setVisibilityHandlers(() -> setConsoleVisible(true), () -> setConsoleVisible(false));
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {

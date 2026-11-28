@@ -79,4 +79,59 @@ class DataPackLayoutTest {
         assertThat(singular.kind("minecraft:recipe").folder()).isEqualTo("recipe");
         assertThat(singular.kind("minecraft:item").tagFolder()).isEqualTo("tags/item");
     }
+
+    @Test
+    void locateTellsTheKindTagAndIdOfAFile() {
+        DataPackLayout layout = DataPackLayout.fromReport(REPORT);
+
+        assertThat(layout.locate("demo/advancement/story/first.json")).hasValueSatisfying(file -> {
+            assertThat(file.kind().id()).isEqualTo("minecraft:advancement");
+            assertThat(file.tag()).isFalse();
+            assertThat(file.id()).isEqualTo("demo:story/first");
+        });
+        assertThat(layout.locate("demo/worldgen/biome/hills.json")).map(f -> f.kind().id())
+                .contains("minecraft:worldgen/biome");
+        assertThat(layout.locate("demo/tags/worldgen/biome/hot.json")).hasValueSatisfying(file -> {
+            assertThat(file.kind().id()).isEqualTo("minecraft:worldgen/biome");
+            assertThat(file.tag()).isTrue();
+            assertThat(file.id()).isEqualTo("demo:hot");
+        });
+        assertThat(layout.locate("demo/tags/block/ores/gold.json")).map(f -> f.kind().id() + " " + f.id())
+                .contains("minecraft:block demo:ores/gold");
+        assertThat(layout.locate("demo/function/tick.mcfunction")).map(f -> f.kind().id()).contains("function");
+    }
+
+    @Test
+    void unknownFoldersFollowTheRegistryConvention() {
+        DataPackLayout layout = DataPackLayout.fromReport(REPORT);
+
+        assertThat(layout.locate("demo/painting_variant/sun.json")).map(f -> f.kind().id())
+                .contains("minecraft:painting_variant");
+        assertThat(layout.locate("demo/worldgen/noise/hills.json")).map(f -> f.kind().id())
+                .contains("minecraft:worldgen/noise");
+        assertThat(layout.locate("demo/loose.json")).isEmpty();
+        assertThat(layout.locate("loose.json")).isEmpty();
+    }
+
+    @Test
+    void dataPathFindsThePartBelowTheDataFolder() {
+        DataPackLayout layout = DataPackLayout.fromReport(REPORT);
+
+        assertThat(layout.dataPath("C:\\packs\\demo\\datapack\\data\\demo\\advancement\\a.json"))
+                .contains("demo/advancement/a.json");
+        // A "data" folder inside the pack does not win over the pack's own data folder.
+        assertThat(layout.dataPath("/x/data/demo/advancement/data/b.json")).contains("demo/advancement/data/b.json");
+        assertThat(layout.dataPath("/x/data/demo/function/data/sub/c.mcfunction"))
+                .contains("demo/function/data/sub/c.mcfunction");
+        assertThat(layout.dataPath("/x/datapack/pack.mcmeta")).isEmpty();
+    }
+
+    @Test
+    void pathOfAReference() {
+        DataPackLayout layout = DataPackLayout.fromReport(REPORT);
+
+        assertThat(layout.path("demo:tick", "function")).contains("demo/function/tick.mcfunction");
+        assertThat(layout.path("#logs", "minecraft:block")).contains("minecraft/tags/block/logs.json");
+        assertThat(layout.path("minecraft:stone", "minecraft:block")).isEmpty();
+    }
 }

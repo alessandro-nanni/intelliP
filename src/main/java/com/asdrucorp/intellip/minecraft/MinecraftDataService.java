@@ -11,6 +11,10 @@ import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.language.McFunctionLanguageSupport;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.argument.ArgumentTypeFactory;
+import com.asdrucorp.intellip.language.json.JsonResources;
+import com.asdrucorp.intellip.language.json.JsonSchema;
+import com.asdrucorp.intellip.language.json.JsonSchemaBuilder;
+import com.asdrucorp.intellip.language.json.JsonSchemaCodec;
 import com.asdrucorp.intellip.project.PackFormats;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -26,6 +30,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,16 +47,18 @@ import java.util.stream.Stream;
  *
  * <p>Besides the command grammar it loads the version's data pack resources ({@link DataResources}): where each kind
  * of resource lives (from {@code reports/datapack.json}, or the pack format for versions without that report) and the
- * vanilla data pack inside the server jar ({@link VanillaDataPack}).
+ * vanilla data pack inside the server jar ({@link VanillaDataPack}). The vanilla JSON files also teach JSON support what
+ * each kind of data pack file contains ({@link JsonSchema}).
  *
  * <p>Cache layout: {@code <cacheDir>/<version>/server.jar}, {@code <cacheDir>/<version>/generated/reports/*.json},
- * {@code <cacheDir>/<version>/vanilla-data.txt}.
+ * {@code <cacheDir>/<version>/vanilla-data.txt}, {@code <cacheDir>/<version>/vanilla-json-schema.json}.
  */
 @Service
 public class MinecraftDataService implements LanguageSupportProvider {
 
     private static final Logger log = LoggerFactory.getLogger(MinecraftDataService.class);
     private static final String FALLBACK = "/minecraft/fallback/";
+    private static final String SCHEMA_CACHE = "vanilla-json-schema.json";
 
     private final IntelliPProperties.Minecraft config;
     private final VersionManifestClient manifest;
@@ -91,9 +98,11 @@ public class MinecraftDataService implements LanguageSupportProvider {
             Path reports = obtainReports();
             Path versionDir = reports.getParent().getParent();
             String version = versionDir.getFileName().toString();
-            LanguageSupport generated = load(readJson(reports.resolve("commands.json")),
-                    readJson(reports.resolve("registries.json")), dataResources(versionDir, reports),
-                    "Minecraft " + version);
+            RegistryData registries = RegistryData.fromReport(readJson(reports.resolve("registries.json")));
+            DataResources resources = dataResources(versionDir, reports);
+            JsonSchema schema = jsonSchema(versionDir, registries, resources);
+            LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
+                    schema, "Minecraft " + version);
             current = generated;
             events.publishEvent(new MinecraftDataChangedEvent(generated));
             status("Loaded command grammar for Minecraft " + version, false);
@@ -165,14 +174,55 @@ public class MinecraftDataService implements LanguageSupportProvider {
     private static LanguageSupport loadBundled() {
         DataResources resources = new DataResources(
                 DataPackLayout.fromReport(readResource(FALLBACK + "datapack.json")), DataPackContents.EMPTY);
-        return load(readResource(FALLBACK + "commands.json"), readResource(FALLBACK + "registries.json"), resources,
+        return load(readResource(FALLBACK + "commands.json"),
+                RegistryData.fromReport(readResource(FALLBACK + "registries.json")), resources, JsonSchema.EMPTY,
                 "bundled fallback grammar");
     }
 
-    static LanguageSupport load(JsonObject commands, JsonObject registries, DataResources resources, String description) {
-        RegistryData registryData = RegistryData.fromReport(registries);
-        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registryData)).load(commands, description);
-        return new McFunctionLanguageSupport(grammar, resources);
+    static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
+                                String description) {
+        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries)).load(commands, description);
+        return new McFunctionLanguageSupport(grammar, resources, new JsonResources(registries, schema));
+    }
+
+    /**
+     * The shapes of the version's JSON files, learned from its vanilla data pack once and cached. Failing degrades to
+     * JSON support without a schema (syntax, tags and links still work).
+     */
+    private JsonSchema jsonSchema(Path versionDir, RegistryData registries, DataResources resources) {
+        Path cache = versionDir.resolve(SCHEMA_CACHE);
+        if (Files.isRegularFile(cache)) {
+            try (Reader reader = Files.newBufferedReader(cache, StandardCharsets.UTF_8)) {
+                Optional<JsonSchema> cached = JsonSchemaCodec.read(reader);
+                if (cached.isPresent()) {
+                    return cached.get();
+                }
+            } catch (IOException | RuntimeException e) {
+                log.warn("Cannot read {}, learning the JSON schema again", cache, e);
+            }
+        }
+        try {
+            status("Learning data pack JSON from the vanilla data of " + versionDir.getFileName() + "…", true);
+            long started = System.nanoTime();
+            JsonSchemaBuilder builder = new JsonSchemaBuilder(resources.layout());
+            VanillaDataPack.readJsonFiles(versionDir, (path, content) -> {
+                try {
+                    builder.add(path, JsonParser.parseReader(new InputStreamReader(content, StandardCharsets.UTF_8)));
+                } catch (RuntimeException e) {
+                    log.debug("Skipping unreadable vanilla file {}", path, e);
+                }
+            });
+            JsonSchema schema = builder.build(registries, resources);
+            log.info("Learned {} shapes from {} vanilla JSON files of {} in {} ms", schema.size(), builder.files(),
+                    versionDir.getFileName(), (System.nanoTime() - started) / 1_000_000);
+            try (Writer writer = Files.newBufferedWriter(cache, StandardCharsets.UTF_8)) {
+                JsonSchemaCodec.write(schema, writer);
+            }
+            return schema;
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot learn the JSON files of {}: JSON completion only knows tags", versionDir.getFileName(), e);
+            return JsonSchema.EMPTY;
+        }
     }
 
     /** The layout and vanilla data of the version in {@code versionDir}. Missing parts degrade, they never fail. */

@@ -100,6 +100,7 @@ com.asdrucorp.intellip
 │                             (plain Java, wired in app/GameLogConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers
+│   ├── json/                 JsonLanguageSupport, JsonDocument (parser), JsonLexer, JsonSchema(Builder/Codec), Shape
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
 ├── presenter/                MainPresenter, EditorPresenter, ConsolePresenter, view interfaces, UiExecutor, Debouncer, Theme
 └── ui/                       VIEWS: MainFrame, FlatLafThemes
@@ -249,6 +250,28 @@ Rules. These are hard constraints; check every change against them:
 - The view's `LinkGenerator` asks the language port (Ctrl+hover underline, Ctrl+click) and sends the click to
   `Listener.onLinkActivated`. `EditorPresenter` forwards it to `MainPresenter`, which resolves the path in the project's
   packs (`DataPackIndexer.resolve`) and opens the file. The view does not resolve files.
+
+## JSON files (advancements, recipes, loot tables, tags, worldgen …)
+
+- `LanguageSupport.forFile(path)` picks the language for the open file: `.mcfunction` → `McFunctionLanguageSupport`
+  (the version's root, also the result for documents without a file), `.json`/`.mcmeta` → `JsonLanguageSupport`, anything
+  else → `PlainTextLanguageSupport`. `EditorPresenter` calls it on open, rename, new project files and new grammar.
+  The data pack kind comes from the path (`DataPackLayout.dataPath` + `locate`: innermost `data/` followed by a known folder).
+- **The schema comes from the game**: the game ships no JSON schema, but it ships thousands of vanilla files of each kind.
+  `JsonSchemaBuilder` merges them into a `Shape` tree per kind (keys, value types, strings, array items), split into
+  variants by the object's own type key (`type`, `function`, `trigger`, `condition`). Each string position is matched
+  against `registries.json` and the vanilla resources of every kind, giving a `Reference` (for example: every recipe
+  serializer for a recipe's `type`, items for a loot entry's `name`). Objects keyed by free names (criteria) become maps
+  (`Shape.any`). Learned once per version, cached as `<cache>/<version>/vanilla-json-schema.json` (`JsonSchemaCodec`;
+  bump `FORMAT` when learning changes). Do not hand-write per-kind JSON schemas.
+- Tags are the exception: their format is fixed and documented, so `JsonLanguageSupport` builds that shape itself, and its ids
+  are of the kind the tag's folder names.
+- Where a position is unknown (deep nesting, kinds vanilla ships none of, like item modifiers), an object's type still finds
+  its keys through `JsonSchema.variants`.
+- Highlighting is lexical, like JetBrains JSON (`JsonLexer`: keys `NBT_KEY`, strings, numbers, keywords). Diagnostics: strict JSON
+  syntax errors (`JsonDocument`, a tolerant parser that keeps offsets), duplicate keys, and unknown entries where every vanilla
+  value is a registry entry (`Reference.strict`), with a "did you mean". Data pack references are never warned about.
+- Links: strings whose position names a data pack kind link to the project's file, like command arguments.
 
 ## Testing
 

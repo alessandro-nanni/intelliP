@@ -5,7 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /** Collects tokens in any order and returns them sorted, non-empty and non-overlapping. */
-final class TokenCollector implements TokenSink {
+public final class TokenCollector implements TokenSink {
 
     private final List<SemanticToken> tokens = new ArrayList<>();
 
@@ -16,7 +16,7 @@ final class TokenCollector implements TokenSink {
         }
     }
 
-    List<SemanticToken> build() {
+    public List<SemanticToken> build() {
         tokens.sort(Comparator.comparingInt(SemanticToken::start));
         List<SemanticToken> result = new ArrayList<>(tokens.size());
         int covered = 0;

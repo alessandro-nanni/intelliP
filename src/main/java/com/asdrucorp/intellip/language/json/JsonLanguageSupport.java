@@ -1,0 +1,638 @@
+package com.asdrucorp.intellip.language.json;
+
+import com.asdrucorp.intellip.language.CompletionItem;
+import com.asdrucorp.intellip.language.CompletionResult;
+import com.asdrucorp.intellip.language.DataPackContents;
+import com.asdrucorp.intellip.language.DataPackLayout;
+import com.asdrucorp.intellip.language.DataResources;
+import com.asdrucorp.intellip.language.Diagnostic;
+import com.asdrucorp.intellip.language.DocumentLink;
+import com.asdrucorp.intellip.language.LanguageSupport;
+import com.asdrucorp.intellip.language.RegistryData;
+import com.asdrucorp.intellip.language.SemanticToken;
+import com.asdrucorp.intellip.language.json.JsonNode.ArrayNode;
+import com.asdrucorp.intellip.language.json.JsonNode.LiteralNode;
+import com.asdrucorp.intellip.language.json.JsonNode.Member;
+import com.asdrucorp.intellip.language.json.JsonNode.ObjectNode;
+import com.asdrucorp.intellip.language.json.JsonNode.StringNode;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * {@link LanguageSupport} for the JSON files of data packs (advancements, recipes, loot tables, tags, worldgen …) and
+ * other JSON files such as {@code pack.mcmeta}.
+ *
+ * <ul>
+ *   <li>Highlighting is lexical, like JetBrains' JSON: keys, strings, numbers, keywords ({@link JsonLexer}).</li>
+ *   <li>Diagnostics: strict JSON syntax errors ({@link JsonDocument}), duplicate keys, and strings that should be an
+ *       entry of a registry but are not ({@code "item": "minecraft:stonee"}, with a "did you mean").</li>
+ *   <li>Completion suggests the keys and values the vanilla data pack uses at the caret's position, for the file's kind
+ *       ({@link JsonSchema}): every recipe serializer for a recipe's {@code type}, every item for a loot entry's
+ *       {@code name}, the project's own functions in a function tag.</li>
+ *   <li>Links: strings naming a file of the project's data packs (an advancement's {@code parent}, a function tag's
+ *       values, a loot table reference) are Ctrl+click links.</li>
+ * </ul>
+ *
+ * <p>Tags are not learned from vanilla: every tag has the same documented format, {@code {"replace": bool, "values":
+ * [id | "#tag" | {"id": …, "required": bool}]}}, whose ids are of the kind the tag's folder names.
+ */
+public final class JsonLanguageSupport implements LanguageSupport {
+
+    private final LanguageSupport home;
+    private final String path;
+    private final JsonResources json;
+    private final DataResources resources;
+    private final DataPackContents project;
+    private final DataPackLayout.ResourceFile file;
+    private final Shape root;
+    private volatile Parsed parsed;
+
+    private record Parsed(String text, JsonDocument document) {
+    }
+
+    /**
+     * @param home      the support of the same Minecraft version that {@link #forFile} and {@link #withDataPackFiles}
+     *                  go back to, which also gives the {@link #description}
+     * @param path      the file's path, kept for {@link #withDataPackFiles}
+     * @param resources the version's resources plus the project's: what completion suggests
+     * @param project   the project's data pack files alone: links only point at files the IDE can open
+     * @param file      what the file is in its data pack, or null when it is not in one
+     */
+    public JsonLanguageSupport(LanguageSupport home, String path, JsonResources json, DataResources resources,
+                               DataPackContents project, DataPackLayout.ResourceFile file) {
+        this.home = home;
+        this.path = path;
+        this.json = json;
+        this.resources = resources;
+        this.project = project;
+        this.file = file;
+        this.root = file == null ? null : file.tag() ? tagShape(file.kind().id()) : json.schema().root(file.kind().id());
+    }
+
+    /** What the file is in its data pack, if it is in one. */
+    public Optional<DataPackLayout.ResourceFile> file() {
+        return Optional.ofNullable(file);
+    }
+
+    @Override
+    public String description() {
+        return home.description();
+    }
+
+    @Override
+    public LanguageSupport forFile(String otherPath) {
+        return home.forFile(otherPath);
+    }
+
+    @Override
+    public LanguageSupport withDataPackFiles(Collection<String> dataPackFiles) {
+        return home.withDataPackFiles(dataPackFiles).forFile(path);
+    }
+
+    private Shape tagShape(String kind) {
+        boolean registry = !json.registries().entries(kind).isEmpty();
+        Shape value = Shape.of(Shape.STRING | Shape.OBJECT);
+        value.reference = new Reference(kind, registry, true, registry);
+        Shape id = value.field("id");
+        id.types = Shape.STRING;
+        // An entry with "required": false may name something that does not exist.
+        id.reference = new Reference(kind, registry, true, false);
+        value.field("required").types = Shape.BOOLEAN;
+        Shape tag = Shape.of(Shape.OBJECT);
+        tag.field("replace").types = Shape.BOOLEAN;
+        Shape values = tag.field("values");
+        values.types = Shape.ARRAY;
+        values.items = value;
+        return tag;
+    }
+
+    // ---- highlighting and diagnostics ----
+
+    @Override
+    public List<SemanticToken> highlightLine(String line) {
+        return JsonLexer.highlight(line);
+    }
+
+    @Override
+    public List<Diagnostic> diagnose(String text) {
+        JsonDocument document = parse(text);
+        int[] lineStarts = lineStarts(text);
+        List<Diagnostic> diagnostics = new ArrayList<>();
+        for (JsonDocument.Problem problem : document.problems()) {
+            diagnostics.add(diagnostic(lineStarts, problem.start(), problem.end(), problem.message(),
+                    Diagnostic.Severity.ERROR));
+        }
+        if (document.root() != null) {
+            check(document.root(), rootShapes(), lineStarts, diagnostics);
+        }
+        diagnostics.sort(Comparator.comparingInt(Diagnostic::start));
+        return diagnostics;
+    }
+
+    private void check(JsonNode node, List<Shape> shapes, int[] lineStarts, List<Diagnostic> diagnostics) {
+        switch (node) {
+            case ObjectNode object -> {
+                List<Shape> objects = objectShapes(shapes, object, false);
+                Set<String> seen = new HashSet<>();
+                for (Member member : object.members()) {
+                    StringNode key = member.key();
+                    if (!seen.add(key.value())) {
+                        diagnostics.add(diagnostic(lineStarts, key.start(), key.end(),
+                                "Duplicate key '" + key.value() + "'", Diagnostic.Severity.WARNING));
+                    }
+                    if (member.value() != null) {
+                        check(member.value(), fields(objects, key.value()), lineStarts, diagnostics);
+                    }
+                }
+            }
+            case ArrayNode array -> {
+                List<Shape> items = items(shapes);
+                for (JsonNode item : array.items()) {
+                    check(item, items, lineStarts, diagnostics);
+                }
+            }
+            case StringNode string -> checkReference(string, shapes, lineStarts, diagnostics);
+            default -> {
+            }
+        }
+    }
+
+    /** Warns about a string that every shape at its position says must be an entry of one registry, and is not. */
+    private void checkReference(StringNode string, List<Shape> shapes, int[] lineStarts, List<Diagnostic> diagnostics) {
+        if (shapes.isEmpty() || string.value().isEmpty() || string.value().startsWith("#")) {
+            return;
+        }
+        Reference reference = shapes.getFirst().reference;
+        for (Shape shape : shapes) {
+            Reference other = shape.reference;
+            if (other == null || !other.strict() || !other.registry() || !other.id().equals(reference.id())) {
+                return;
+            }
+        }
+        String id = RegistryData.normalize(string.value());
+        if (json.isEntry(reference.id(), id)) {
+            return;
+        }
+        StringBuilder message = new StringBuilder("Unknown ").append(reference.shortName()).append(" '")
+                .append(string.value()).append("'");
+        closest(id, json.registries().entries(reference.id()))
+                .ifPresent(best -> message.append(", did you mean '").append(best).append("'?"));
+        diagnostics.add(diagnostic(lineStarts, string.start(), string.end(), message.toString(),
+                Diagnostic.Severity.WARNING));
+    }
+
+    /** The entry closest to {@code id} by edit distance, if it is close enough to be a typo. */
+    static Optional<String> closest(String id, List<String> entries) {
+        String target = id.substring(id.indexOf(':') + 1);
+        int limit = Math.max(1, (target.length() + 2) / 4);
+        String best = null;
+        int bestDistance = limit + 1;
+        for (String entry : entries) {
+            String candidate = entry.substring(entry.indexOf(':') + 1);
+            if (Math.abs(candidate.length() - target.length()) >= bestDistance) {
+                continue;
+            }
+            int distance = distance(target, candidate, bestDistance);
+            if (distance < bestDistance) {
+                best = entry;
+                bestDistance = distance;
+            }
+        }
+        return Optional.ofNullable(best);
+    }
+
+    /**
+     * Edit distance where swapping two neighbouring letters is one typo (optimal string alignment), or something
+     * {@code >= limit} once it is known to be at least that.
+     */
+    private static int distance(String a, String b, int limit) {
+        int[] beforePrevious = new int[b.length() + 1];
+        int[] previous = new int[b.length() + 1];
+        int[] current = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) {
+            previous[j] = j;
+        }
+        for (int i = 1; i <= a.length(); i++) {
+            current[0] = i;
+            int rowMin = current[0];
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
+                if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) {
+                    current[j] = Math.min(current[j], beforePrevious[j - 2] + 1);
+                }
+                rowMin = Math.min(rowMin, current[j]);
+            }
+            if (rowMin >= limit) {
+                return limit;
+            }
+            int[] recycled = beforePrevious;
+            beforePrevious = previous;
+            previous = current;
+            current = recycled;
+        }
+        return previous[b.length()];
+    }
+
+    // ---- completion ----
+
+    /** One step from a value to a value inside it: a key of an object, or the items of an array ({@code key} null). */
+    record Step(JsonNode container, String key) {
+    }
+
+    /**
+     * What the caret is on.
+     *
+     * @param key    whether a key is being written; otherwise a value
+     * @param path   for a key, the steps to the object; for a value, the steps to the value
+     * @param object for a key, the object; for a value in an object, that object; else null
+     * @param node   the string or bare word being written, or null at an empty position
+     */
+    record Context(boolean key, List<Step> path, ObjectNode object, JsonNode node) {
+    }
+
+    @Override
+    public CompletionResult complete(String text, int caret) {
+        JsonDocument document = parse(text);
+        Context context = document.root() == null ? null : locate(document.root(), caret, List.of());
+        if (context == null || context.node() == null && !expectsInput(text, caret, context)) {
+            return CompletionResult.empty(caret);
+        }
+        int replaceStart = context.node() == null ? caret
+                : context.node() instanceof StringNode string ? string.contentStart() : context.node().start();
+        String typed = text.substring(Math.min(replaceStart, caret), caret);
+        boolean quoted = context.node() instanceof StringNode string && string.quoted();
+        boolean closed = quoted && ((StringNode) context.node()).closed();
+        List<CompletionItem> items = context.key()
+                ? keyItems(context, typed, quoted, closed)
+                : valueItems(context, typed, quoted, closed);
+        return items.isEmpty() ? CompletionResult.empty(caret) : new CompletionResult(replaceStart, items);
+    }
+
+    /**
+     * Whether an empty position really expects a key or value: after {@code {} or {@code ,} for a key, after {@code :}
+     * for a value in an object, after {@code [} or {@code ,} in an array. Right after a value nothing is expected but
+     * a comma.
+     */
+    private static boolean expectsInput(String text, int caret, Context context) {
+        int i = caret - 1;
+        while (i >= 0 && Character.isWhitespace(text.charAt(i))) {
+            i--;
+        }
+        char before = i < 0 ? ' ' : text.charAt(i);
+        if (context.key()) {
+            return before == '{' || before == ',';
+        }
+        return context.object() != null ? before == ':' : before == '[' || before == ',';
+    }
+
+    private List<CompletionItem> keyItems(Context context, String typed, boolean quoted, boolean closed) {
+        List<Shape> objects = objectShapes(shapesAt(context.path(), false), context.object(), false);
+        Map<String, Integer> types = new LinkedHashMap<>();
+        Map<String, Reference> references = new LinkedHashMap<>();
+        for (Shape object : objects) {
+            object.fields().forEach((key, field) -> {
+                types.merge(key, field.types, (a, b) -> a | b);
+                if (field.reference != null) {
+                    references.putIfAbsent(key, field.reference);
+                }
+            });
+        }
+        Set<String> present = new HashSet<>();
+        for (Member member : context.object().members()) {
+            if (member.key() != context.node()) {
+                present.add(member.key().value());
+            }
+        }
+        List<CompletionItem> items = new ArrayList<>();
+        for (Map.Entry<String, Integer> entry : types.entrySet()) {
+            String key = entry.getKey();
+            if (present.contains(key) || !matches(key, typed)) {
+                continue;
+            }
+            String insert = quoted ? (closed ? key : key + "\": ") : "\"" + key + "\": ";
+            Reference reference = references.get(key);
+            String detail = Shape.describe(entry.getValue()) + (reference == null ? "" : " · " + reference.shortName());
+            items.add(new CompletionItem(key, insert, detail, CompletionItem.Kind.LITERAL));
+        }
+        items.sort(Comparator.comparing(CompletionItem::label, String.CASE_INSENSITIVE_ORDER));
+        return items;
+    }
+
+    private List<CompletionItem> valueItems(Context context, String typed, boolean quoted, boolean closed) {
+        Step last = context.path().getLast();
+        boolean typeValue = context.object() != null && last.key() != null
+                && last.key().equals(Discriminators.keyOf(context.object()));
+        List<Shape> shapes = shapesAt(context.path(), typeValue);
+        Set<Reference> references = new LinkedHashSet<>();
+        Set<String> strings = new LinkedHashSet<>();
+        boolean booleans = false;
+        for (Shape shape : shapes) {
+            if (shape.reference != null) {
+                references.add(shape.reference);
+            } else if (shape.strings != null && !shape.manyStrings) {
+                strings.addAll(shape.strings);
+            }
+            booleans |= shape.has(Shape.BOOLEAN);
+        }
+        Map<String, CompletionItem> items = new LinkedHashMap<>();
+        for (Reference reference : references) {
+            List<String> entries = reference.registry() ? json.registries().entries(reference.id())
+                    : resources.elements(reference.id());
+            for (String entry : entries) {
+                addValue(items, entry, reference.shortName(), typed, quoted, closed);
+            }
+            if (reference.tags()) {
+                for (String tag : resources.tags(reference.id())) {
+                    addValue(items, "#" + tag, reference.shortName() + " tag", typed, quoted, closed);
+                }
+            }
+        }
+        if (references.isEmpty()) {
+            for (String string : strings) {
+                addValue(items, string, "value", typed, quoted, closed);
+            }
+        }
+        if (booleans && !quoted) {
+            for (String keyword : List.of("true", "false")) {
+                if (matches(keyword, typed)) {
+                    items.putIfAbsent(keyword, new CompletionItem(keyword, keyword, "boolean", CompletionItem.Kind.LITERAL));
+                }
+            }
+        }
+        List<CompletionItem> sorted = new ArrayList<>(items.values());
+        sorted.sort(Comparator.comparing(CompletionItem::label, String.CASE_INSENSITIVE_ORDER));
+        return sorted;
+    }
+
+    private static void addValue(Map<String, CompletionItem> items, String value, String detail, String typed,
+                                 boolean quoted, boolean closed) {
+        if (!matches(value, typed) || items.containsKey(value)) {
+            return;
+        }
+        String escaped = value.replace("\\", "\\\\").replace("\"", "\\\"");
+        String insert = quoted ? (closed ? escaped : escaped + "\"") : "\"" + escaped + "\"";
+        items.put(value, new CompletionItem(value, insert, detail, CompletionItem.Kind.VALUE));
+    }
+
+    /** Whether {@code candidate} starts with what was typed, with or without the {@code minecraft:} namespace. */
+    static boolean matches(String candidate, String typed) {
+        if (typed.isEmpty()) {
+            return true;
+        }
+        String lower = candidate.toLowerCase(Locale.ROOT);
+        String prefix = typed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith(prefix)) {
+            return true;
+        }
+        String bare = lower.startsWith("#") ? lower.substring(1) : lower;
+        String typedBare = prefix.startsWith("#") ? prefix.substring(1) : prefix;
+        return lower.startsWith("#") == prefix.startsWith("#") && bare.startsWith("minecraft:")
+                && bare.substring("minecraft:".length()).startsWith(typedBare);
+    }
+
+    /** What the caret is on inside {@code node}, or null if it is not inside it. */
+    static Context locate(JsonNode node, int caret, List<Step> path) {
+        if (node instanceof ObjectNode object) {
+            if (!insideContainer(object.start(), object.end(), object.closed(), caret)) {
+                return null;
+            }
+            for (Member member : object.members()) {
+                StringNode key = member.key();
+                if (insideString(key, caret)) {
+                    return new Context(true, path, object, key);
+                }
+                JsonNode value = member.value();
+                List<Step> inner = append(path, new Step(object, key.value()));
+                if (value != null && caret >= value.start() && caret <= value.end()) {
+                    Context found = locateValue(value, caret, inner, object);
+                    if (found != null) {
+                        return found;
+                    }
+                }
+                if (member.colon() >= 0 && caret > member.colon() && (value == null || caret < value.start())) {
+                    return new Context(false, inner, object, null);
+                }
+            }
+            return new Context(true, path, object, null);
+        }
+        if (node instanceof ArrayNode array) {
+            if (!insideContainer(array.start(), array.end(), array.closed(), caret)) {
+                return null;
+            }
+            List<Step> inner = append(path, new Step(array, null));
+            for (JsonNode item : array.items()) {
+                if (caret >= item.start() && caret <= item.end()) {
+                    Context found = locateValue(item, caret, inner, null);
+                    if (found != null) {
+                        return found;
+                    }
+                }
+            }
+            return new Context(false, inner, null, null);
+        }
+        return null;
+    }
+
+    private static Context locateValue(JsonNode value, int caret, List<Step> path, ObjectNode object) {
+        return switch (value) {
+            case ObjectNode _, ArrayNode _ -> locate(value, caret, path);
+            case StringNode string when insideString(string, caret) -> new Context(false, path, object, string);
+            case LiteralNode literal when caret > literal.start() -> new Context(false, path, object, literal);
+            default -> null;
+        };
+    }
+
+    private static boolean insideContainer(int start, int end, boolean closed, int caret) {
+        return caret > start && (!closed || caret < end);
+    }
+
+    private static boolean insideString(StringNode string, int caret) {
+        if (!string.quoted()) {
+            return caret > string.start() && caret <= string.end();
+        }
+        return caret > string.start() && (string.closed() ? caret < string.end() : caret <= string.end());
+    }
+
+    private static List<Step> append(List<Step> path, Step step) {
+        List<Step> result = new ArrayList<>(path.size() + 1);
+        result.addAll(path);
+        result.add(step);
+        return result;
+    }
+
+    // ---- links ----
+
+    @Override
+    public Optional<DocumentLink> linkAt(String text, int offset) {
+        JsonDocument document = parse(text);
+        List<Step> path = new ArrayList<>();
+        StringNode string = document.root() == null ? null : stringAt(document.root(), offset, path);
+        if (string == null) {
+            return Optional.empty();
+        }
+        for (Shape shape : shapesAt(path, false)) {
+            Reference reference = shape.reference;
+            if (reference == null) {
+                continue;
+            }
+            Optional<String> target = resources.layout().path(string.value(), reference.id()).filter(project::contains);
+            if (target.isPresent()) {
+                return Optional.of(new DocumentLink(string.start(), string.end(), string.value(), target.get()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** The string value (not a key) covering {@code offset}, filling {@code path} with the steps to it. */
+    private static StringNode stringAt(JsonNode node, int offset, List<Step> path) {
+        switch (node) {
+            case ObjectNode object -> {
+                for (Member member : object.members()) {
+                    JsonNode value = member.value();
+                    if (value != null && offset >= value.start() && offset < value.end()) {
+                        path.add(new Step(object, member.key().value()));
+                        return stringAt(value, offset, path);
+                    }
+                }
+                return null;
+            }
+            case ArrayNode array -> {
+                for (JsonNode item : array.items()) {
+                    if (offset >= item.start() && offset < item.end()) {
+                        path.add(new Step(array, null));
+                        return stringAt(item, offset, path);
+                    }
+                }
+                return null;
+            }
+            case StringNode string -> {
+                return string.quoted() ? string : null;
+            }
+            default -> {
+                return null;
+            }
+        }
+    }
+
+    // ---- schema navigation ----
+
+    private List<Shape> rootShapes() {
+        return root == null ? List.of() : List.of(root);
+    }
+
+    /**
+     * The shapes of the value at the end of {@code path}.
+     *
+     * @param typeValue whether that value is the type of its object: then every type is offered, not only its own
+     */
+    List<Shape> shapesAt(List<Step> path, boolean typeValue) {
+        List<Shape> shapes = rootShapes();
+        for (int i = 0; i < path.size(); i++) {
+            Step step = path.get(i);
+            if (step.container() instanceof ObjectNode object) {
+                boolean ignoreType = typeValue && i == path.size() - 1;
+                shapes = fields(objectShapes(shapes, object, ignoreType), step.key());
+            } else {
+                shapes = items(shapes);
+            }
+        }
+        return shapes;
+    }
+
+    /**
+     * The shapes that describe {@code object}: the variant of its type where known (at its position, or anywhere when
+     * its position is unknown or never had that type), otherwise every variant.
+     */
+    private List<Shape> objectShapes(List<Shape> shapes, ObjectNode object, boolean ignoreType) {
+        String variant = ignoreType ? null : Discriminators.of(object);
+        List<Shape> result = new ArrayList<>();
+        if (variant != null) {
+            for (Shape shape : shapes) {
+                Shape match = shape.variants().get(variant);
+                if (match != null) {
+                    result.add(match);
+                }
+            }
+            if (result.isEmpty()) {
+                result.addAll(json.schema().variants(variant));
+            }
+            if (!result.isEmpty()) {
+                return result;
+            }
+        }
+        for (Shape shape : shapes) {
+            result.add(shape);
+            result.addAll(shape.variants().values());
+        }
+        return result;
+    }
+
+    private static List<Shape> fields(List<Shape> objects, String key) {
+        List<Shape> result = new ArrayList<>();
+        for (Shape object : objects) {
+            Shape field = object.fields().get(key);
+            if (field == null) {
+                field = object.any();
+            }
+            if (field != null) {
+                result.add(field);
+            }
+        }
+        return result;
+    }
+
+    private static List<Shape> items(List<Shape> shapes) {
+        List<Shape> result = new ArrayList<>();
+        for (Shape shape : shapes) {
+            if (shape.items() != null) {
+                result.add(shape.items());
+            }
+        }
+        return result;
+    }
+
+    // ---- helpers ----
+
+    private JsonDocument parse(String text) {
+        Parsed last = parsed;
+        if (last != null && last.text().equals(text)) {
+            return last.document();
+        }
+        JsonDocument document = JsonDocument.parse(text);
+        parsed = new Parsed(text, document);
+        return document;
+    }
+
+    private static int[] lineStarts(String text) {
+        int[] starts = new int[16];
+        int count = 1;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == '\n') {
+                if (count == starts.length) {
+                    starts = Arrays.copyOf(starts, count * 2);
+                }
+                starts[count++] = i + 1;
+            }
+        }
+        return Arrays.copyOf(starts, count);
+    }
+
+    private static Diagnostic diagnostic(int[] lineStarts, int start, int end, String message,
+                                         Diagnostic.Severity severity) {
+        int line = Arrays.binarySearch(lineStarts, start);
+        line = line >= 0 ? line : -line - 2;
+        return new Diagnostic(line, start, end, message, severity);
+    }
+}

@@ -3,8 +3,11 @@ package com.asdrucorp.intellip.language;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -112,6 +115,112 @@ public final class DataPackLayout {
         String folder = registryFolder(registry);
         String tags = singularTagFallback || !RENAMED_TAG_FOLDERS.contains(folder) ? folder : folder + "s";
         return new Kind(registry, folder, ".json", "tags/" + tags);
+    }
+
+    /** The kinds this layout knows by name (from the report, or the legacy folders). */
+    public Collection<Kind> kinds() {
+        return kinds.values();
+    }
+
+    /**
+     * A file of a data pack: which kind of resource it is, whether it is a tag, and its id.
+     *
+     * @param kind the kind of resource; for a tag, the kind the tag groups (a block tag has kind {@code minecraft:block})
+     * @param tag  whether the file is a tag ({@code data/<ns>/tags/<kind folder>/…json})
+     * @param id   the resource id, {@code <ns>:<path>} without extension and without {@code #}
+     */
+    public record ResourceFile(Kind kind, boolean tag, String id) {
+    }
+
+    /**
+     * What the file at {@code dataPath} (relative to {@code data/}, {@code /} separators) is: an advancement, a block
+     * tag, a biome … The longest known folder wins ({@code worldgen/biome} over a hypothetical {@code worldgen}); folders
+     * this layout does not know follow the registry convention ({@code worldgen/<name>/} or {@code <name>/}). Empty when
+     * the path has no namespace and kind folder.
+     */
+    public Optional<ResourceFile> locate(String dataPath) {
+        String path = dataPath.replace('\\', '/');
+        int slash = path.indexOf('/');
+        if (slash <= 0) {
+            return Optional.empty();
+        }
+        String namespace = path.substring(0, slash);
+        String rest = path.substring(slash + 1);
+        boolean tag = rest.startsWith("tags/");
+        Kind best = null;
+        String bestFolder = null;
+        for (Kind kind : kinds.values()) {
+            String folder = tag ? kind.tagFolder() : kind.folder();
+            String extension = tag ? ".json" : kind.extension();
+            if (folder != null && rest.startsWith(folder + "/") && rest.endsWith(extension)
+                    && (bestFolder == null || folder.length() > bestFolder.length())) {
+                best = kind;
+                bestFolder = folder;
+            }
+        }
+        if (best == null) {
+            String below = tag ? rest.substring("tags/".length()) : rest;
+            String[] parts = below.split("/");
+            if (parts.length < 2) {
+                return Optional.empty();
+            }
+            String folder = parts[0].equals("worldgen") && parts.length > 2 ? parts[0] + "/" + parts[1] : parts[0];
+            best = kind(RegistryData.normalize(folder));
+            bestFolder = tag ? "tags/" + folder : folder;
+        }
+        String name = rest.substring(bestFolder.length() + 1);
+        int dot = name.lastIndexOf('.');
+        if (dot > name.lastIndexOf('/')) {
+            name = name.substring(0, dot);
+        }
+        return name.isEmpty() ? Optional.empty() : Optional.of(new ResourceFile(best, tag, namespace + ":" + name));
+    }
+
+    /**
+     * The part of a file path below a data pack's {@code data/} folder ({@code my_pack/advancement/root.json}), for
+     * any path ({@code C:\packs\datapack\data\my_pack\advancement\root.json}). With several {@code data} folders in the
+     * path, the innermost one followed by a folder this layout knows wins. Empty when the path is not in a {@code data/}
+     * folder.
+     */
+    public Optional<String> dataPath(String path) {
+        String[] parts = path.replace('\\', '/').split("/");
+        String fallback = null;
+        for (int i = parts.length - 1; i >= 0; i--) {
+            if (!parts[i].equals("data") || parts.length - i < 4) {
+                continue;
+            }
+            String candidate = String.join("/", Arrays.asList(parts).subList(i + 1, parts.length));
+            String rest = candidate.substring(candidate.indexOf('/') + 1);
+            boolean tag = rest.startsWith("tags/");
+            for (Kind kind : kinds.values()) {
+                String folder = tag ? kind.tagFolder() : kind.folder();
+                if (folder != null && rest.startsWith(folder + "/")) {
+                    return Optional.of(candidate);
+                }
+            }
+            if (fallback == null) {
+                fallback = candidate;
+            }
+        }
+        return Optional.ofNullable(fallback);
+    }
+
+    /**
+     * The file a resource reference points at, relative to {@code data/}: {@code my_pack:tick} of kind
+     * {@code function} is {@code my_pack/function/tick.mcfunction}, {@code #minecraft:logs} of kind
+     * {@code minecraft:block} is {@code minecraft/tags/block/logs.json}. Empty when the kind has no such folder.
+     */
+    public Optional<String> path(String written, String kindId) {
+        boolean tag = written.startsWith("#");
+        String id = RegistryData.normalize(tag ? written.substring(1) : written);
+        int colon = id.indexOf(':');
+        Kind kind = kind(kindId);
+        String folder = tag ? kind.tagFolder() : kind.folder();
+        if (folder == null || colon == id.length() - 1) {
+            return Optional.empty();
+        }
+        return Optional.of(id.substring(0, colon) + "/" + folder + "/" + id.substring(colon + 1)
+                + (tag ? ".json" : kind.extension()));
     }
 
     /** {@code minecraft:worldgen/biome -> worldgen/biome}, {@code foo:bar -> foo/bar}. */

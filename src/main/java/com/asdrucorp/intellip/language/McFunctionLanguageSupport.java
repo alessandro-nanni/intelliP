@@ -3,6 +3,8 @@ package com.asdrucorp.intellip.language;
 import com.asdrucorp.intellip.language.argument.HighlightingArgumentType;
 import com.asdrucorp.intellip.language.argument.Readers;
 import com.asdrucorp.intellip.language.argument.ResourceArgument;
+import com.asdrucorp.intellip.language.json.JsonLanguageSupport;
+import com.asdrucorp.intellip.language.json.JsonResources;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ImmutableStringReader;
 import com.mojang.brigadier.ParseResults;
@@ -36,6 +38,10 @@ import java.util.stream.Collectors;
 /**
  * {@link LanguageSupport} for {@code .mcfunction} files, backed by a Brigadier tree loaded from the game's
  * {@code commands.json}. Lines are trimmed before parsing, like the game does.
+ *
+ * <p>It is also the root of its Minecraft version's languages: {@link #forFile} hands out the JSON support (with the
+ * version's registries and learned {@link com.asdrucorp.intellip.language.json.JsonSchema}) and plain text support for
+ * the other files of a project.
  */
 public final class McFunctionLanguageSupport implements LanguageSupport {
 
@@ -50,6 +56,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     private final DataPackContents project;
     /** {@link #builtIn} plus {@link #project}: what completion suggests from. */
     private final ParseSource completionSource;
+    /** Registries and learned schemas for the version's JSON files. */
+    private final JsonResources json;
     /** Shared by every {@link #withDataPackFiles} copy: line analysis does not depend on the resources. */
     private final Map<String, LineAnalysis> cache;
 
@@ -58,7 +66,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     }
 
     public McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn) {
-        this(grammar, builtIn, DataPackContents.EMPTY, Collections.synchronizedMap(
+        this(grammar, builtIn, JsonResources.EMPTY);
+    }
+
+    public McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, JsonResources json) {
+        this(grammar, builtIn, json, DataPackContents.EMPTY, Collections.synchronizedMap(
                 new LinkedHashMap<>(256, 0.75f, true) {
                     @Override
                     protected boolean removeEldestEntry(Map.Entry<String, LineAnalysis> eldest) {
@@ -67,11 +79,12 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                 }));
     }
 
-    private McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, DataPackContents project,
-                                      Map<String, LineAnalysis> cache) {
+    private McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, JsonResources json,
+                                      DataPackContents project, Map<String, LineAnalysis> cache) {
         this.grammar = grammar;
         this.dispatcher = grammar.dispatcher();
         this.builtIn = builtIn;
+        this.json = json;
         this.project = project;
         this.completionSource = new ParseSource(builtIn.plus(project));
         this.cache = cache;
@@ -82,7 +95,26 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         if (dataPackFiles.isEmpty() && project.isEmpty()) {
             return this;
         }
-        return new McFunctionLanguageSupport(grammar, builtIn, DataPackContents.of(dataPackFiles), cache);
+        return new McFunctionLanguageSupport(grammar, builtIn, json, DataPackContents.of(dataPackFiles), cache);
+    }
+
+    @Override
+    public LanguageSupport forFile(String path) {
+        if (path == null) {
+            return this;
+        }
+        String normalized = path.replace('\\', '/');
+        String name = normalized.substring(normalized.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        if (name.endsWith(".mcfunction")) {
+            return this;
+        }
+        if (name.endsWith(".json") || name.endsWith(".mcmeta")) {
+            DataPackLayout layout = builtIn.layout();
+            DataPackLayout.ResourceFile file = name.endsWith(".json")
+                    ? layout.dataPath(normalized).flatMap(layout::locate).orElse(null) : null;
+            return new JsonLanguageSupport(this, path, json, completionSource.resources(), project, file);
+        }
+        return new PlainTextLanguageSupport(this, path);
     }
 
     /** The resources completion suggests from. */
@@ -104,6 +136,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     @Override
     public String description() {
         return grammar.description();
+    }
+
+    @Override
+    public String lineComment() {
+        return "#";
     }
 
     @Override
@@ -313,17 +350,7 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
 
     /** The project file a resource reference points at, relative to {@code data/}; empty if the project has none. */
     private Optional<String> resolve(String written, String kindId) {
-        boolean tag = written.startsWith("#");
-        String id = RegistryData.normalize(tag ? written.substring(1) : written);
-        int colon = id.indexOf(':');
-        DataPackLayout.Kind kind = builtIn.layout().kind(kindId);
-        String folder = tag ? kind.tagFolder() : kind.folder();
-        if (folder == null || colon == id.length() - 1) {
-            return Optional.empty();
-        }
-        String path = id.substring(0, colon) + "/" + folder + "/" + id.substring(colon + 1)
-                + (tag ? ".json" : kind.extension());
-        return project.contains(path) ? Optional.of(path) : Optional.empty();
+        return builtIn.layout().path(written, kindId).filter(project::contains);
     }
 
     @Override

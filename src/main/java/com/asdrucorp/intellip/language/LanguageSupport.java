@@ -22,6 +22,11 @@ public interface LanguageSupport {
     /** Short human-readable description of the grammar in use, e.g. "Minecraft 1.21.10". */
     String description();
 
+    /** What starts a line comment ({@code #} in functions), or null if the language has none (JSON). */
+    default String lineComment() {
+        return null;
+    }
+
     /**
      * The link at {@code offset} (absolute document offset): a reference to a file of the project's data packs, for
      * example the function in {@code function my_pack:tick}. Empty when there is none or the project has no such file.
@@ -37,6 +42,18 @@ public interface LanguageSupport {
      *                      separators ({@code my_pack/function/tick.mcfunction}); replaces the previous project files
      */
     default LanguageSupport withDataPackFiles(Collection<String> dataPackFiles) {
+        return this;
+    }
+
+    /**
+     * The language support of the same Minecraft version for the file at {@code path}: functions for
+     * {@code .mcfunction}, JSON for {@code .json} and {@code .mcmeta} (knowing, from the path, whether the file is an
+     * advancement, a loot table, a block tag …), plain text for anything else. The project files given to
+     * {@link #withDataPackFiles} carry over.
+     *
+     * @param path the file's path, absolute or relative, either separator; null for a document without a file (functions)
+     */
+    default LanguageSupport forFile(String path) {
         return this;
     }
 }

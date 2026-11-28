@@ -11,8 +11,9 @@ import javax.swing.text.Segment;
 import java.util.List;
 
 /**
- * Adapts {@link LanguageSupport#highlightLine} to RSyntaxTextArea's per-line token pipeline. This is the
- * only place that maps {@link TokenKind} to RSyntaxTextArea token types; colors live in {@link EditorTheme}.
+ * Adapts {@link LanguageSupport#highlightLine} to RSyntaxTextArea's per-line token pipeline, for whichever language the
+ * presenter handed over (functions, JSON, plain text). This is the only place that maps {@link TokenKind} to
+ * RSyntaxTextArea token types; colors live in {@link EditorTheme}.
  */
 public final class McFunctionTokenMaker extends TokenMakerBase {
 
@@ -84,7 +85,9 @@ public final class McFunctionTokenMaker extends TokenMakerBase {
 
     @Override
     public String[] getLineCommentStartAndEnd(int languageIndex) {
-        return new String[]{"#", null};
+        LanguageSupport support = languageSupport;
+        String comment = support == null ? null : support.lineComment();
+        return comment == null ? null : new String[]{comment, null};
     }
 
     @Override

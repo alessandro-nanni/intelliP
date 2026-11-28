@@ -182,4 +182,31 @@ class McFunctionLanguageSupportTest {
         assertThat(grammar.unknownParsers()).containsExactly("minecraft:brand_new_parser");
         assertThat(new McFunctionLanguageSupport(grammar).diagnose("future {a:[1,2]}")).isEmpty();
     }
+
+    @Test
+    void forFilePicksTheLanguageOfTheFile() {
+        assertThat(support.forFile(null)).isSameAs(support);
+        assertThat(support.forFile("C:\\p\\data\\demo\\function\\tick.mcfunction")).isSameAs(support);
+        assertThat(support.forFile("C:\\p\\data\\demo\\loot_table\\a.json"))
+                .isInstanceOf(com.asdrucorp.intellip.language.json.JsonLanguageSupport.class);
+        assertThat(support.forFile("/p/pack.mcmeta"))
+                .isInstanceOf(com.asdrucorp.intellip.language.json.JsonLanguageSupport.class);
+        assertThat(support.forFile("/p/README.md")).isInstanceOf(PlainTextLanguageSupport.class);
+        assertThat(support.forFile("/p/README.md").diagnose("say hi\nnot a command")).isEmpty();
+        // Every language goes back to the same version.
+        assertThat(support.forFile("/p/a.json").forFile("/p/b.mcfunction")).isSameAs(support);
+        assertThat(support.forFile("/p/a.json").description()).isEqualTo(support.description());
+    }
+
+    @Test
+    void projectFilesCarryOverToOtherLanguages() {
+        LanguageSupport tag = support.forFile("/p/data/demo/tags/function/load.json")
+                .withDataPackFiles(List.of("demo/function/init.mcfunction"));
+        String text = "{\"values\": [\"\"]}";
+
+        assertThat(tag.complete(text, text.indexOf("\"]")).items()).extracting(CompletionItem::label)
+                .containsExactly("demo:init");
+        assertThat(tag.forFile("/p/data/demo/function/x.mcfunction").complete("function demo:", 14).items())
+                .extracting(CompletionItem::insertText).containsExactly("demo:init");
+    }
 }

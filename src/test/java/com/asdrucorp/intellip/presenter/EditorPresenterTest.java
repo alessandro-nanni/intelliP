@@ -195,4 +195,31 @@ class EditorPresenterTest {
 
         assertThat(first).doesNotExist();
     }
+
+    @Test
+    void jsonFilesGetJsonSupportNotCommands(@TempDir Path dir) throws IOException {
+        Path data = Files.createDirectories(dir.resolve("data/demo/loot_table"));
+        Path json = Files.writeString(data.resolve("chest.json"), "{\"pools\": [],}");
+        presenter.attach(view);
+
+        presenter.openFile(json);
+
+        assertThat(view.languageSupport).isInstanceOf(com.asdrucorp.intellip.language.json.JsonLanguageSupport.class);
+        assertThat(view.diagnostics).singleElement()
+                .satisfies(d -> assertThat(d.message()).contains("Trailing comma"));
+    }
+
+    @Test
+    void renamingTheOpenFileCanChangeItsLanguage(@TempDir Path dir) throws IOException {
+        Path file = Files.writeString(dir.resolve("notes.txt"), "not a command");
+        presenter.attach(view);
+        presenter.openFile(file);
+        assertThat(view.diagnostics).isEmpty();
+
+        presenter.fileMoved(file, dir.resolve("notes.mcfunction"));
+
+        assertThat(view.languageSupport).isSameAs(fallback);
+        assertThat(view.diagnostics).singleElement()
+                .satisfies(d -> assertThat(d.message()).contains("Unknown command"));
+    }
 }

@@ -16,8 +16,8 @@ import java.util.zip.ZipInputStream;
 
 /**
  * Lists the vanilla data pack of one Minecraft version: the {@code data/} folder inside its server jar, which holds
- * the built-in advancements, loot tables, recipes, tags, worldgen files and so on. Only file names are read, never
- * contents, and nothing is extracted.
+ * the built-in advancements, loot tables, recipes, tags, worldgen files and so on. {@link #files} reads only names;
+ * {@link #readJsonFiles} reads the JSON files' contents, to learn their shapes. Nothing is extracted.
  *
  * <p>Since 1.18 the server jar is a bundler and the game jar is nested in it ({@code META-INF/versions/<id>/server-<id>.jar});
  * running the data generator extracts it to {@code <work>/versions/}, which is read when present. The listing is
@@ -57,6 +57,68 @@ final class VanillaDataPack {
         }
         Files.write(cache, files, StandardCharsets.UTF_8);
         return files;
+    }
+
+    /** Receives one vanilla JSON file. The stream is only valid during the call and must not be closed. */
+    @FunctionalInterface
+    interface JsonFileVisitor {
+        void visit(String dataPath, InputStream content) throws IOException;
+    }
+
+    /**
+     * Hands every JSON file of the vanilla data pack to {@code visitor}, with its path relative to {@code data/}.
+     * Reads the game jar the data generator extracted, or the one nested in {@code server.jar}.
+     */
+    static void readJsonFiles(Path versionDir, JsonFileVisitor visitor) throws IOException {
+        Optional<Path> extracted = extractedGameJar(versionDir.resolve("work").resolve("versions"));
+        Path jarPath = extracted.orElse(versionDir.resolve("server.jar"));
+        if (!Files.isRegularFile(jarPath)) {
+            throw new IOException("No server jar in " + versionDir);
+        }
+        try (ZipFile jar = new ZipFile(jarPath.toFile())) {
+            boolean direct = false;
+            Enumeration<? extends ZipEntry> entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String path = jsonPath(entry);
+                if (path != null) {
+                    direct = true;
+                    try (InputStream in = jar.getInputStream(entry)) {
+                        visitor.visit(path, in);
+                    }
+                }
+            }
+            if (direct) {
+                return;
+            }
+            entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry nested = entries.nextElement();
+                if (nested.getName().startsWith("META-INF/versions/") && nested.getName().endsWith(".jar")) {
+                    try (ZipInputStream in = new ZipInputStream(jar.getInputStream(nested))) {
+                        ZipEntry entry;
+                        while ((entry = in.getNextEntry()) != null) {
+                            String path = jsonPath(entry);
+                            if (path != null) {
+                                visitor.visit(path, in);
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+        throw new IOException("The server jar in " + versionDir + " contains no data pack");
+    }
+
+    /** The path below {@code data/} of a vanilla JSON resource, or null for anything else. */
+    private static String jsonPath(ZipEntry entry) {
+        String name = entry.getName();
+        if (entry.isDirectory() || !name.startsWith(DATA) || !name.endsWith(".json") || name.startsWith(FEATURE_PACKS)
+                || name.indexOf('/', DATA.length()) < 0) {
+            return null;
+        }
+        return name.substring(DATA.length());
     }
 
     private static Optional<Path> extractedGameJar(Path versions) throws IOException {
