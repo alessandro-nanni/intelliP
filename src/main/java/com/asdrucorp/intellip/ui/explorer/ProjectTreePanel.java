@@ -4,8 +4,8 @@ import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.project.FileEntry;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.icons.FlatTreeClosedIcon;
-import com.formdev.flatlaf.icons.FlatTreeLeafIcon;
 import com.formdev.flatlaf.icons.FlatTreeOpenIcon;
+import com.formdev.flatlaf.ui.FlatTreeUI;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
@@ -45,7 +45,9 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Graphics;
 import java.awt.GridLayout;
+import java.awt.Insets;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
@@ -374,7 +376,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     /** One section's tree: its folder is the hidden root, its children the top level. */
     private final class FileTree {
         final DefaultTreeModel model = new DefaultTreeModel(null, true);
-        final JTree tree = new JTree(model);
+        final JTree tree = new HandlelessTree(model);
         final JScrollPane scroll = new JScrollPane(tree);
         final InlineNameEditor nameEditor = new InlineNameEditor(tree);
         final Map<Path, FileNode> nodes = new HashMap<>();
@@ -382,8 +384,9 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
         FileTree(Path root, String name) {
             scroll.setBorder(BorderFactory.createEmptyBorder());
             tree.setRootVisible(false);
-            tree.setShowsRootHandles(true);
-            tree.setToggleClickCount(1);
+            // No expand arrows: a click anywhere on a folder's row opens or closes it (see mouseClicked).
+            tree.setShowsRootHandles(false);
+            tree.setToggleClickCount(0);
             tree.setEditable(false);
             tree.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
             tree.setCellRenderer(new Renderer());
@@ -432,8 +435,18 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                         return;
                     }
                     FileNode node = nodeAt(e.getY());
-                    if (node != null && node.kind == Kind.ENTRY && !node.directory) {
+                    if (node == null || node.kind != Kind.ENTRY) {
+                        return;
+                    }
+                    if (!node.directory) {
                         fire(l -> l.onOpenRequested(node.path));
+                        return;
+                    }
+                    TreePath row = new TreePath(node.getPath());
+                    if (tree.isExpanded(row)) {
+                        tree.collapsePath(row);
+                    } else {
+                        tree.expandPath(row);
                     }
                 }
             });
@@ -525,7 +538,8 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                 }
             };
             nameEditor.begin(row, "", 0,
-                    name -> listener.validateNewName(parent, name),
+                    name -> listener.validateNewName(parent, name, folder),
+                    name -> folder ? "" : listener.newFileExtension(parent, name),
                     name -> {
                         remove.run();
                         listener.onCreateCommitted(parent, name, folder);
@@ -544,6 +558,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
             int dot = node.directory ? -1 : node.name.lastIndexOf('.');
             nameEditor.begin(row, node.name, dot > 0 ? dot : node.name.length(),
                     name -> listener.validateRename(path, name),
+                    name -> "",
                     name -> {
                         if (!name.equals(node.name)) {
                             listener.onRenameCommitted(path, name);
@@ -705,11 +720,38 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
         }
     }
 
-    /** Labels rows with names; placeholders blank. FlatLaf hides the default tree icons, so they are set here. */
+    /**
+     * A tree without expand/collapse arrows: they are neither painted nor clickable, and rows are indented by depth
+     * only. The UI is replaced on every theme change, so this survives switching between light and dark.
+     */
+    private static final class HandlelessTree extends JTree {
+        HandlelessTree(DefaultTreeModel model) {
+            super(model);
+        }
+
+        @Override
+        public void updateUI() {
+            setUI(new FlatTreeUI() {
+                @Override
+                protected boolean isLocationInExpandControl(TreePath path, int mouseX, int mouseY) {
+                    return false;
+                }
+
+                @Override
+                protected void paintExpandControl(Graphics g, Rectangle clipBounds, Insets insets, Rectangle bounds,
+                                                  TreePath path, int row, boolean isExpanded, boolean hasBeenExpanded,
+                                                  boolean isLeaf) {
+                }
+            });
+            invalidate();
+        }
+    }
+
+    /** Labels rows with names and file type icons; placeholders blank. */
     private static final class Renderer extends DefaultTreeCellRenderer {
         private final Icon folder = new FlatTreeClosedIcon();
         private final Icon openFolder = new FlatTreeOpenIcon();
-        private final Icon file = new FlatTreeLeafIcon();
+        private final Icon file = FileTypeIcons.generic();
 
         @Override
         public java.awt.Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded,
@@ -728,7 +770,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                     setText(" ");
                     setIcon(node.directory ? folder : file);
                 }
-                case ROOT, ENTRY -> setIcon(node.directory ? (expanded ? openFolder : folder) : file);
+                case ROOT, ENTRY -> setIcon(node.directory ? (expanded ? openFolder : folder) : FileTypeIcons.forName(node.name));
             }
             return this;
         }

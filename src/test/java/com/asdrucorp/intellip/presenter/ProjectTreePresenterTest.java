@@ -284,7 +284,7 @@ class ProjectTreePresenterTest {
         presenter.open(root);
         Path function = root.resolve("datapack/data/ns/function");
 
-        assertThat(view.listener.validateNewName(function, "load.mcfunction")).contains("already exists");
+        assertThat(view.listener.validateNewName(function, "load.mcfunction", false)).contains("already exists");
         view.listener.onCreateCommitted(function, "util/math/sqrt.mcfunction", false);
 
         Path created = function.resolve("util/math/sqrt.mcfunction");
@@ -292,6 +292,32 @@ class ProjectTreePresenterTest {
         assertThat(view.revealed).isEqualTo(created);
         assertThat(view.names(function.resolve("util/math"))).containsExactly("sqrt.mcfunction");
         assertThat(host.events).containsExactly("open sqrt.mcfunction focused");
+    }
+
+    @Test
+    void aNewFileWithoutExtensionGetsTheOneItsFolderImplies() {
+        presenter.open(root);
+        Path function = root.resolve("datapack/data/ns/function");
+
+        assertThat(view.listener.newFileExtension(function, "tick")).isEqualTo(".mcfunction");
+        assertThat(view.listener.validateNewName(function, "load", false)).contains("already exists");
+        assertThat(view.listener.validateNewName(function, "load", true)).isNull();
+        view.listener.onCreateCommitted(function, "tick", false);
+        view.listener.onCreateCommitted(function, "notes.txt", false);
+
+        assertThat(function.resolve("tick.mcfunction")).isRegularFile();
+        assertThat(function.resolve("notes.txt")).isRegularFile();
+        assertThat(host.events).containsExactly("open tick.mcfunction focused", "open notes.txt focused");
+    }
+
+    @Test
+    void aNewFolderNeverGetsAnExtension() {
+        presenter.open(root);
+        Path function = root.resolve("datapack/data/ns/function");
+
+        view.listener.onCreateCommitted(function, "util", true);
+
+        assertThat(function.resolve("util")).isDirectory();
     }
 
     @Test

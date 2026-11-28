@@ -4,6 +4,7 @@ import com.asdrucorp.intellip.IntelliPProperties;
 import com.asdrucorp.intellip.project.FileEntry;
 import com.asdrucorp.intellip.project.FileManager;
 import com.asdrucorp.intellip.project.FileWatcher;
+import com.asdrucorp.intellip.project.NewFileExtensions;
 import com.asdrucorp.intellip.project.PackFolder;
 import com.asdrucorp.intellip.project.ProjectFiles;
 import org.slf4j.Logger;
@@ -172,12 +173,18 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
     }
 
     @Override
-    public String validateNewName(Path parent, String name) {
-        return files.validateNew(parent, name);
+    public String validateNewName(Path parent, String name, boolean folder) {
+        return files.validateNew(parent, withExtension(parent, name, folder));
     }
 
     @Override
-    public void onCreateCommitted(Path parent, String name, boolean folder) {
+    public String newFileExtension(Path parent, String name) {
+        return NewFileExtensions.forNewFile(parent, name);
+    }
+
+    @Override
+    public void onCreateCommitted(Path parent, String typed, boolean folder) {
+        String name = withExtension(parent, typed, folder);
         String problem = files.validateNew(parent, name);
         if (problem != null) {
             view.showError(problem);
@@ -502,6 +509,11 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
             }
         }
         return best;
+    }
+
+    /** {@code name} with the extension its folder implies, unless it is a folder or already has one. */
+    private static String withExtension(Path parent, String name, boolean folder) {
+        return folder ? name : name.strip() + NewFileExtensions.forNewFile(parent, name);
     }
 
     private static String displayName(Path folder) {

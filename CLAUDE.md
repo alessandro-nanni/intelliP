@@ -163,7 +163,11 @@ Rules. These are hard constraints; check every change against them:
   Open Folder… or a new project sets the root. Clicking a file opens it; switching files saves a modified one first
   (JetBrains-style autosave in `EditorPresenter.openFile`).
 - New File accepts `a/b/c.mcfunction` (folders are created on the way); a trailing `/` or `\` makes a folder. Names
-  are checked against Windows rules on every OS (`ProjectFiles.validateNew`), live while typing.
+  are checked against Windows rules on every OS (`ProjectFiles.validateNew`), live while typing. A file name without a `.`
+  gets the extension its folder implies (`NewFileExtensions`: `function/` → `.mcfunction`, `structure/` → `.nbt`, other data
+  folders → `.json`, `textures/` → `.png`, `sounds/` → `.ogg`), shown greyed in the name box; typing a `.` keeps the name as is.
+- Folders have no expand arrows (`HandlelessTree`): a single click anywhere on the row opens or closes them. Files get an icon
+  per type (`FileTypeIcons`, by extension).
 - Two-way sync: tree actions (create, rename, delete to trash, drag-and-drop move, external drops copy) change the
   disk, and `DirectoryWatcher` pushes outside changes back. Only folders the user expanded are listed and reported.
   On Windows the watcher uses one recursive `FILE_TREE` registration, because a handle per folder would stop Windows

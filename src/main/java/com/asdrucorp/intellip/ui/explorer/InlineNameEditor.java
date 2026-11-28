@@ -1,5 +1,7 @@
 package com.asdrucorp.intellip.ui.explorer;
 
+import com.formdev.flatlaf.ui.FlatUIUtils;
+
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
@@ -18,10 +20,14 @@ import javax.swing.event.TreeExpansionEvent;
 import javax.swing.event.TreeExpansionListener;
 import javax.swing.event.TreeModelEvent;
 import javax.swing.event.TreeModelListener;
+import javax.swing.text.BadLocationException;
 import javax.swing.tree.TreeNode;
 import javax.swing.tree.TreePath;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
@@ -30,6 +36,7 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
+import java.awt.geom.Rectangle2D;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -41,11 +48,14 @@ import java.util.function.Function;
 final class InlineNameEditor {
 
     private final JTree tree;
-    private final JTextField field = new JTextField();
+    private final JTextField field = new SuffixField();
     private final JLabel message = new JLabel();
 
     private TreePath path;
     private Function<String, String> validator;
+    private Function<String, String> suffixer;
+    /** Greyed text drawn after the typed name: the extension that will be added. */
+    private String suffix = "";
     private Consumer<String> onCommit;
     private Runnable onCancel;
     private Popup popup;
@@ -137,13 +147,16 @@ final class InlineNameEditor {
      * Shows the field over {@code row} with {@code text}, selecting its first {@code selectionEnd} characters.
      *
      * @param validator the problem with a name, or {@code null}
+     * @param suffixer  the greyed text to show after a name (the extension that will be added), or {@code ""}
      * @param onCommit  receives the typed name; not called for a blank name (that cancels)
      */
     void begin(TreePath row, String text, int selectionEnd, Function<String, String> validator,
-               Consumer<String> onCommit, Runnable onCancel) {
+               Function<String, String> suffixer, Consumer<String> onCommit, Runnable onCancel) {
         finish(false);
         this.path = row;
         this.validator = validator;
+        this.suffixer = suffixer;
+        this.suffix = "";
         this.onCommit = onCommit;
         this.onCancel = onCancel;
         this.problem = null;
@@ -186,6 +199,8 @@ final class InlineNameEditor {
             return;
         }
         String text = field.getText();
+        suffix = text.isBlank() ? "" : suffixer.apply(text);
+        field.repaint();
         problem = text.isBlank() ? null : validator.apply(text);
         field.putClientProperty("JComponent.outline", problem == null ? null : "error");
         field.setBorder(border());
@@ -274,6 +289,35 @@ final class InlineNameEditor {
     private static Color color(String key, Color fallback) {
         Color color = UIManager.getColor(key);
         return color == null ? fallback : color;
+    }
+
+    /** A text field that draws {@link #suffix} greyed right after its text, like an inline completion. */
+    private final class SuffixField extends JTextField {
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            if (suffix.isEmpty() || getText().isEmpty()) {
+                return;
+            }
+            try {
+                Rectangle2D end = modelToView2D(getDocument().getLength());
+                if (end == null) {
+                    return;
+                }
+                Graphics2D g2 = (Graphics2D) g.create();
+                try {
+                    g2.setFont(getFont());
+                    g2.setColor(color("TextField.placeholderForeground", color("Label.disabledForeground", Color.GRAY)));
+                    FontMetrics metrics = g2.getFontMetrics();
+                    int baseline = (int) Math.round(end.getY() + (end.getHeight() - metrics.getHeight()) / 2 + metrics.getAscent());
+                    FlatUIUtils.drawString(this, g2, suffix, (int) Math.round(end.getX()) + 1, baseline);
+                } finally {
+                    g2.dispose();
+                }
+            } catch (BadLocationException e) {
+                // the document changed while painting; the next paint draws it
+            }
+        }
     }
 
     private static AbstractAction action(Runnable runnable) {

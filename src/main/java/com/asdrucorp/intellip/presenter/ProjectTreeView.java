@@ -39,8 +39,15 @@ public interface ProjectTreeView {
         void onNewFolderRequested(Path selected);
 
         /** Asked while the user types a new name: the problem to show, or {@code null}. */
-        String validateNewName(Path parent, String name);
+        String validateNewName(Path parent, String name, boolean folder);
 
+        /**
+         * Asked while the user types a new file name: the extension that will be added to it (shown greyed after the
+         * name, e.g. {@code .mcfunction} inside a function folder), or {@code ""}.
+         */
+        String newFileExtension(Path parent, String name);
+
+        /** @param name what the user typed; the presenter adds the {@linkplain #newFileExtension extension} */
         void onCreateCommitted(Path parent, String name, boolean folder);
 
         void onRenameRequested(Path path);
