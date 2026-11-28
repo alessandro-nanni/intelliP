@@ -13,19 +13,19 @@ public interface Debouncer {
 
     /** A debouncer backed by a single daemon thread. */
     static Debouncer delayed(Duration delay, String threadName) {
-        try (ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(
-                Thread.ofPlatform().name(threadName).daemon(true).factory())) {
-            return new Debouncer() {
-                private ScheduledFuture<?> pending;
+        // Lives as long as the debouncer: never closed, the daemon thread ends with the JVM.
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().name(threadName).daemon(true).factory());
+        return new Debouncer() {
+            private ScheduledFuture<?> pending;
 
-                @Override
-                public synchronized void submit(Runnable task) {
-                    if (pending != null) {
-                        pending.cancel(false);
-                    }
-                    pending = scheduler.schedule(task, delay.toMillis(), TimeUnit.MILLISECONDS);
+            @Override
+            public synchronized void submit(Runnable task) {
+                if (pending != null) {
+                    pending.cancel(false);
                 }
-            };
-        }
+                pending = scheduler.schedule(task, delay.toMillis(), TimeUnit.MILLISECONDS);
+            }
+        };
     }
 }

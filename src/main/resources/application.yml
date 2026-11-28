@@ -16,3 +16,9 @@ intellip:
   ui:
     # darcula or intellij
     theme: darcula
+  projects:
+    # Default parent folder for new projects. Blank = ~/Documents/GitHub if it exists, else ~/IntelliPProjects
+    location: ""
+    # Minecraft game directory whose worlds are offered as test worlds. Blank = the launcher default
+    # (%APPDATA%\.minecraft, ~/Library/Application Support/minecraft or ~/.minecraft)
+    minecraft-dir: ""

@@ -17,7 +17,13 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Optional;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /** Talks to Mojang's public launcher metadata (piston-meta) to resolve versions and download server jars. */
 @Component
@@ -29,26 +35,86 @@ public class VersionManifestClient {
     public record VersionInfo(String id, URI serverJar, String serverSha1, long serverSize, int javaMajorVersion) {
     }
 
+    /** One entry of the version manifest. {@code type} is {@code release}, {@code snapshot}, {@code old_beta} … */
+    public record ManifestEntry(String id, String type, Instant releaseTime, URI url) {
+    }
+
+    /** The version manifest, newest version first. */
+    public record Manifest(String latestRelease, String latestSnapshot, List<ManifestEntry> versions) {
+
+        public Optional<ManifestEntry> find(String id) {
+            return versions.stream().filter(entry -> entry.id().equals(id)).findFirst();
+        }
+    }
+
     private final HttpClient http = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(15))
             .build();
 
+    /** Fetches the version manifest. */
+    public Manifest manifest() throws IOException, InterruptedException {
+        JsonObject json = getJson(MANIFEST);
+        JsonObject latest = json.getAsJsonObject("latest");
+        List<ManifestEntry> versions = new ArrayList<>();
+        for (JsonElement element : json.getAsJsonArray("versions")) {
+            JsonObject version = element.getAsJsonObject();
+            versions.add(new ManifestEntry(version.get("id").getAsString(), version.get("type").getAsString(),
+                    Instant.parse(version.get("releaseTime").getAsString()),
+                    URI.create(version.get("url").getAsString())));
+        }
+        return new Manifest(latest.get("release").getAsString(), latest.get("snapshot").getAsString(), versions);
+    }
+
     /** Resolves {@code latest-release}, {@code latest-snapshot} or an explicit version id. */
     public VersionInfo resolve(String requested) throws IOException, InterruptedException {
-        JsonObject manifest = getJson(MANIFEST);
+        Manifest manifest = manifest();
         String id = switch (requested) {
-            case "latest-release", "release" -> manifest.getAsJsonObject("latest").get("release").getAsString();
-            case "latest-snapshot", "snapshot" -> manifest.getAsJsonObject("latest").get("snapshot").getAsString();
+            case "latest-release", "release" -> manifest.latestRelease();
+            case "latest-snapshot", "snapshot" -> manifest.latestSnapshot();
             default -> requested;
         };
-        for (JsonElement element : manifest.getAsJsonArray("versions")) {
-            JsonObject version = element.getAsJsonObject();
-            if (version.get("id").getAsString().equals(id)) {
-                return readVersion(id, getJson(URI.create(version.get("url").getAsString())));
+        ManifestEntry entry = manifest.find(id).orElseThrow(() -> new IOException("Unknown Minecraft version '" + id + "'"));
+        return version(entry);
+    }
+
+    /** Fetches the version JSON of one manifest entry. */
+    public VersionInfo version(ManifestEntry entry) throws IOException, InterruptedException {
+        return readVersion(entry.id(), getJson(entry.url()));
+    }
+
+    /**
+     * Reads the game's own {@code version.json} (pack formats, protocol, Java version) from the server jar
+     * without downloading all of it: the entry is at the start of the jar, so the download stops right after it.
+     */
+    public byte[] readVersionJson(VersionInfo version) throws IOException, InterruptedException {
+        HttpResponse<InputStream> response = http.send(request(version.serverJar()), HttpResponse.BodyHandlers.ofInputStream());
+        try (InputStream body = response.body()) {
+            if (response.statusCode() != 200) {
+                throw new IOException("Server jar download failed: HTTP " + response.statusCode());
+            }
+            return versionJsonFromJar(body)
+                    .orElseThrow(() -> new IOException("The " + version.id() + " server jar has no version.json"));
+        }
+    }
+
+    /**
+     * Returns {@code version.json} from a jar stream. Stops at the first large bundled entry
+     * ({@code META-INF/versions/}, {@code META-INF/libraries/}) because {@code version.json} always comes before them.
+     */
+    public static Optional<byte[]> versionJsonFromJar(InputStream jar) throws IOException {
+        ZipInputStream zip = new ZipInputStream(jar);
+        ZipEntry entry;
+        while ((entry = zip.getNextEntry()) != null) {
+            if (entry.getName().equals("version.json")) {
+                return Optional.of(zip.readAllBytes());
+            }
+            if (entry.getName().startsWith("META-INF/versions/") && !entry.isDirectory()
+                    || entry.getName().startsWith("META-INF/libraries/") && !entry.isDirectory()) {
+                return Optional.empty();
             }
         }
-        throw new IOException("Unknown Minecraft version '" + id + "'");
+        return Optional.empty();
     }
 
     private static VersionInfo readVersion(String id, JsonObject json) throws IOException {

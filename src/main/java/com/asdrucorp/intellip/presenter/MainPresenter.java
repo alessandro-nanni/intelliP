@@ -4,14 +4,20 @@ import com.asdrucorp.intellip.IntelliPProperties;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.minecraft.MinecraftDataStatusEvent;
+import com.asdrucorp.intellip.project.CreatedProject;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Optional;
 
 /** Drives the main window and wires the editor presenter into it. */
 @Component
 public class MainPresenter implements MainView.Listener {
 
     private final EditorPresenter editorPresenter;
+    private final NewProjectPresenter newProjectPresenter;
     private final LanguageSupportProvider languages;
     private final UiExecutor ui;
     private final AppLifecycle lifecycle;
@@ -19,9 +25,11 @@ public class MainPresenter implements MainView.Listener {
 
     private volatile MainView view;
 
-    public MainPresenter(EditorPresenter editorPresenter, LanguageSupportProvider languages, UiExecutor ui,
-                         AppLifecycle lifecycle, IntelliPProperties properties) {
+    public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
+                         LanguageSupportProvider languages, UiExecutor ui, AppLifecycle lifecycle,
+                         IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
+        this.newProjectPresenter = newProjectPresenter;
         this.languages = languages;
         this.ui = ui;
         this.lifecycle = lifecycle;
@@ -50,6 +58,42 @@ public class MainPresenter implements MainView.Listener {
     @Override
     public void onExitRequested() {
         lifecycle.exit();
+    }
+
+    @Override
+    public void onNewProjectRequested() {
+        newProjectPresenter.attach(view.createNewProjectView(), this::openProject);
+    }
+
+    @Override
+    public void onSaveRequested() {
+        try {
+            Optional<Path> saved = editorPresenter.save();
+            view.setBackgroundStatus(saved.map(path -> "Saved " + path.getFileName()).orElse("Nothing to save: the sample is not a file"), false);
+        } catch (IOException e) {
+            view.setBackgroundStatus("Could not save: " + e.getMessage(), false);
+        }
+    }
+
+    /** Opens a project that was just created: its main function goes into the editor. */
+    void openProject(CreatedProject created) {
+        view.setProjectName(created.name());
+        view.setDocumentName(created.mainFunction().getFileName().toString());
+        try {
+            editorPresenter.openFile(created.mainFunction());
+        } catch (IOException e) {
+            view.setBackgroundStatus("Created " + created.root() + ", but could not open "
+                    + created.mainFunction().getFileName() + ": " + e.getMessage(), false);
+            return;
+        }
+        StringBuilder status = new StringBuilder("Created project ").append(created.name());
+        if (!created.notes().isEmpty()) {
+            status.append(", ").append(String.join(", ", created.notes()));
+        }
+        if (!created.warnings().isEmpty()) {
+            status.append(". Warnings: ").append(String.join("; ", created.warnings()));
+        }
+        view.setBackgroundStatus(status.toString(), false);
     }
 
     @EventListener

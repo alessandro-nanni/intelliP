@@ -12,8 +12,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.IntConsumer;
 
 /**
@@ -38,6 +41,7 @@ public class EditorPresenter implements EditorView.Listener {
     private volatile EditorView view;
     private volatile LanguageSupport languageSupport;
     private volatile String text = "";
+    private volatile Path file;
     private CaretObserver caretObserver = (line, column) -> { };
     private IntConsumer problemObserver = count -> { };
 
@@ -59,6 +63,25 @@ public class EditorPresenter implements EditorView.Listener {
         view.setListener(this);
         view.setLanguageSupport(languageSupport);
         view.setText(loadSample());
+    }
+
+    /** Shows {@code path} in the editor; later saves write back to it. Must be called on the UI thread. */
+    public void openFile(Path path) throws IOException {
+        String content = Files.readString(path, StandardCharsets.UTF_8).replace("\r\n", "\n");
+        this.file = path;
+        this.text = content;
+        view.setText(content);
+        scheduleAnalysis();
+    }
+
+    /** Writes the editor text to the open file. Returns the file, or empty if the text has no file (the sample). */
+    public Optional<Path> save() throws IOException {
+        Path target = file;
+        if (target == null) {
+            return Optional.empty();
+        }
+        Files.writeString(target, text, StandardCharsets.UTF_8);
+        return Optional.of(target);
     }
 
     public void setCaretObserver(CaretObserver observer) {

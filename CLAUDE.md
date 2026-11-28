@@ -93,6 +93,8 @@ com.asdrucorp.intellip
 ├── IntelliPProperties        all intellip.* configuration (records with defaults)
 ├── app/                      IdeLauncher (opens the UI on the EDT), SwingUiExecutor, SpringAppLifecycle
 ├── minecraft/                MODEL: VersionManifestClient, DataGeneratorRunner, MinecraftDataService, events
+├── project/                  MODEL: ProjectGenerator, PackMcmeta, PackFormats, MinecraftWorlds, PackLinker,
+│                             GitInitializer, ProjectService (plain Java, wired in app/ProjectConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
@@ -113,7 +115,7 @@ Rules. These are hard constraints; check every change against them:
 2. **Presenters own behavior** and talk to the view only through its interface (`EditorView`, `MainView`),
    which lives in `presenter/`. Presenters must not import `javax.swing`, `java.awt` or `org.fife`. They
    can therefore be unit-tested with a fake view and a synchronous `UiExecutor`.
-3. **The model knows nothing about UI.** `language/` and `minecraft/` never import Swing, AWT, fifesoft
+3. **The model knows nothing about UI.** `language/`, `project/` and `minecraft/` never import Swing, AWT, fifesoft
    or presenter types. `language/` is plain Java (no Spring annotations), so tests can build it with
    `new`. `minecraft/` may contain Spring `@Service`s.
 4. **The language port.** Highlighting and completion run synchronously inside RSyntaxTextArea's paint
@@ -128,6 +130,20 @@ Rules. These are hard constraints; check every change against them:
    `SwingUtilities` directly.
 6. **Events.** Model-level changes (for example "Minecraft data reloaded") are Spring application
    events (`MinecraftDataChangedEvent`) that presenters listen to. Views never listen to Spring events.
+
+## New Project
+
+- File → New Project… opens `NewProjectDialog`, driven by `NewProjectPresenter`. The project folder is the
+  repository root: `datapack/` and, optionally, `resourcepack/` side by side, plus an optional `git init`.
+- **Pack formats come from the game**, never from a hand-written table: the `pack_version` in the
+  `version.json` at the start of the server jar. `MinecraftVersionCatalog` reads `<cache>/<version>/version.json`,
+  then a cached `server.jar`, then streams only the first entry of the official jar download, and caches the
+  result. Formats ≥ 82 (data) / 65 (resource) get `min_format`/`max_format` as `[major, minor]`; older ones get
+  `pack_format`. Data format ≥ 45 uses singular folders (`function/`).
+- Test world links: `<world>/datapacks/<name>` and `<game dir>/resourcepacks/<name>`, where the game dir is the
+  parent of the world's `saves/` folder (works for launcher instances too). `PackLinker` tries a symbolic link,
+  then a junction (`mklink /J`) on Windows, and adds the data pack target to `allowed_symlinks.txt`, which
+  Minecraft 1.20+ requires for symlinks inside worlds. Link and git failures are warnings, not errors.
 
 ## Syntax highlighting
 

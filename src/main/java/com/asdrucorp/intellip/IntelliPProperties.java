@@ -3,12 +3,13 @@ package com.asdrucorp.intellip;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 
 /** All {@code intellip.*} configuration. Defaults live here; overrides go in {@code application.yml} or the command line. */
 @ConfigurationProperties("intellip")
-public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValue Ui ui) {
+public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValue Ui ui, @DefaultValue Projects projects) {
 
     /**
      * @param version         {@code latest-release}, {@code latest-snapshot} or an explicit id such as {@code 1.21.10}
@@ -33,5 +34,23 @@ public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValu
 
     /** @param theme {@code darcula} or {@code intellij} */
     public record Ui(@DefaultValue("darcula") String theme) {
+    }
+
+    /**
+     * @param location     default parent folder for new projects; blank means {@code ~/Documents/GitHub} if it
+     *                     exists, otherwise {@code ~/IntelliPProjects}
+     * @param minecraftDir Minecraft game directory whose worlds are offered as test worlds; blank means the
+     *                     vanilla launcher's default for this OS
+     */
+    public record Projects(@DefaultValue("") String location, @DefaultValue("") String minecraftDir) {
+
+        public Path resolvedLocation() {
+            if (!location.isBlank()) {
+                return Path.of(location);
+            }
+            Path home = Path.of(System.getProperty("user.home"));
+            Path github = home.resolve("Documents").resolve("GitHub");
+            return Files.isDirectory(github) ? github : home.resolve("IntelliPProjects");
+        }
     }
 }

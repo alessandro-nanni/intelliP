@@ -7,6 +7,10 @@ public interface MainView {
         void onThemeSelected(Theme theme);
 
         void onExitRequested();
+
+        void onNewProjectRequested();
+
+        void onSaveRequested();
     }
 
     void setListener(Listener listener);
@@ -14,6 +18,12 @@ public interface MainView {
     EditorView editor();
 
     void setDocumentName(String name);
+
+    /** The open project's name, or {@code null} for none. */
+    void setProjectName(String name);
+
+    /** A new, unopened New Project dialog owned by this window. */
+    NewProjectView createNewProjectView();
 
     void setCaretPosition(int line, int column);
 

@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.ui;
 
 import com.asdrucorp.intellip.presenter.EditorView;
 import com.asdrucorp.intellip.presenter.MainView;
+import com.asdrucorp.intellip.presenter.NewProjectView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.ui.editor.EditorPanel;
 import com.formdev.flatlaf.FlatClientProperties;
@@ -51,6 +52,8 @@ public class MainFrame extends JFrame implements MainView {
 
     private Listener listener;
     private Theme theme;
+    private String projectName;
+    private String documentName = "";
 
     public MainFrame(EditorPanel editor) {
         super("intelliP");
@@ -84,6 +87,15 @@ public class MainFrame extends JFrame implements MainView {
 
         JMenu file = new JMenu("File");
         file.setMnemonic('F');
+        JMenuItem newProject = new JMenuItem("New Project…");
+        newProject.setMnemonic('P');
+        newProject.addActionListener(_ -> listener.onNewProjectRequested());
+        file.add(newProject);
+        JMenuItem save = new JMenuItem("Save");
+        save.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK));
+        save.addActionListener(_ -> listener.onSaveRequested());
+        file.add(save);
+        file.addSeparator();
         JMenuItem exit = new JMenuItem("Exit");
         exit.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q, InputEvent.CTRL_DOWN_MASK));
         exit.addActionListener(_ -> listener.onExitRequested());
@@ -167,8 +179,24 @@ public class MainFrame extends JFrame implements MainView {
 
     @Override
     public void setDocumentName(String name) {
+        documentName = name;
         tabs.setTitleAt(0, name);
-        setTitle("intelliP – " + name);
+        updateTitle();
+    }
+
+    @Override
+    public void setProjectName(String name) {
+        projectName = name;
+        updateTitle();
+    }
+
+    private void updateTitle() {
+        setTitle(projectName == null ? "intelliP – " + documentName : projectName + " – " + documentName + " – intelliP");
+    }
+
+    @Override
+    public NewProjectView createNewProjectView() {
+        return new NewProjectDialog(this);
     }
 
     @Override
