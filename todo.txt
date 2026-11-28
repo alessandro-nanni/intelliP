@@ -1,2 +1,13 @@
--png editor
--cicd pipeline to make jar/local pipeline too?
+# missing
+draggable tabs for open editor files, right click actions for close all, close other, new file..
+png editor
+cicd pipeline to make jar/local pipeline too?
+basic git integration
+# QoL
+
+typing "this" when typing a function and then hitting tab replaces the text with the current function location
+typing /blah then tab creates a sibling function of the one which was written (name blah.mcfunction)
+if you ctrl+click a function that doesnt exist, you will be prompted to create it.
+show in italic resource names that dont match real datapack/resourcepack folders (ie. lot_tables, advencementS) to help prevent misspelling
+
+
