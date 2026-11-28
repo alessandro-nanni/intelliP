@@ -1,4 +1,2 @@
 -png editor
--json autocorrect, dont default to mcfunction syntax in json.
--misode editor integration
 -cicd pipeline to make jar/local pipeline too?

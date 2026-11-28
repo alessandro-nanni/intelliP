@@ -48,7 +48,11 @@ public class DataGeneratorRunner {
         if (!config.javaExecutable().isBlank()) {
             return config.javaExecutable();
         }
-        return ProcessHandle.current().info().command().orElse("java");
+        // Never ProcessHandle.current().info().command(): in a jpackage install that is the app launcher
+        // (intelliP.exe), so the generator would start another IDE, which starts another generator, and so on.
+        Path java = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name", "").startsWith("Windows") ? "java.exe" : "java");
+        return Files.isExecutable(java) ? java.toString() : "java";
     }
 
     /** Feature version of the configured Java, assumed to be the running JVM unless overridden. */
