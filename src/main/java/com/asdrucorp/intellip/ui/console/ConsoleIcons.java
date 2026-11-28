@@ -87,6 +87,19 @@ final class ConsoleIcons {
         });
     }
 
+    /** A circular arrow, like JetBrains' Rerun. */
+    static Icon reload() {
+        return icon((g, base) -> {
+            g.setColor(base);
+            g.draw(new java.awt.geom.Arc2D.Float(2.5f, 2.5f, 11, 11, 90, 270, java.awt.geom.Arc2D.OPEN));
+            Path2D head = new Path2D.Float();
+            head.moveTo(6, 0.5);
+            head.lineTo(8.2, 2.5);
+            head.lineTo(6, 4.5);
+            g.draw(head);
+        });
+    }
+
     static Icon hide() {
         return icon((g, base) -> {
             g.setColor(base);

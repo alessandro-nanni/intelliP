@@ -98,7 +98,7 @@ com.asdrucorp.intellip
 │                             (plain Java, wired in app/ProjectConfiguration)
 ├── misode/                   MODEL: MisodeGenerators (misode's config.json → generator per file), MisodeCatalog, JsonSync
 │                             (plain Java, wired in app/MisodeConfiguration)
-├── gamelog/                  MODEL: LogTailer (PollingLogTailer), GameLogParser, LogEntry, GameSession, LogReference
+├── gamelog/                  MODEL: LogTailer (PollingLogTailer), GameLogParser, LogEntry, GameSession, LogReference, GameOptions
 │                             (plain Java, wired in app/GameLogConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers
@@ -212,6 +212,16 @@ Rules. These are hard constraints; check every change against them:
 - `GameSession` reads the world (`ServerLevel[name]`, `Preparing level "name"`, `Connecting to host`), the integrated
   server version and whether the game stopped (`Stopping!`, `Game crashed!`). Running = log exists, not stopped, written
   within `idle-after`.
+- The **/reload** and **F3+T** toolbar buttons reload data packs and resource packs in the running game by typing into its
+  window, like the user would (no mod, any launcher). `ConsolePresenter` builds the keystrokes from the game's
+  `options.txt` (`GameOptions`: chat key, debug modifier, reload key) and plays them through the `GameKeyboard` port.
+  `app/Win32GameKeyboard` (user32 via FFM, Windows only) finds the visible GLFW (`GLFW30`, before 26.x) or SDL
+  (`SDL_app`, 26.x) window titled "Minecraft…", brings it to the front (SDL drops keys unless its window is the foreground
+  window), posts scancodes, and hands the focus back. Neither the chat nor F3+T works over a screen, and a blind Escape
+  would open the pause menu in play, so `Stroke.LeaveScreens` presses Escape until the game holds the mouse (`GetClipCursor`
+  smaller than the virtual screen; not "inside the window": a maximized window's borders stick out past the screen), and `Stroke.RestorePause` opens the pause menu again if it had to.
+  Enabled only while the game runs in a world. Do not try to embed the game window in a tab: a prototype showed SDL never
+  takes the keyboard or mouse as a child window, and an owned overlay window needs global hotkeys to free the mouse.
 - Ids in errors, warnings and chat become links when `LogReference.bestMatch` finds them among the project's data pack
   files (the words before an id hint at function or tag). A function error's `on line N` opens the file at that line
   (`EditorView.goToLine`). `MainPresenter` resolves the link through `DataPackIndexer.resolve`, like editor links.

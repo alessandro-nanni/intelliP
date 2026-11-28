@@ -5,7 +5,9 @@ import com.asdrucorp.intellip.gamelog.LogEntry;
 import com.asdrucorp.intellip.gamelog.LogLevel;
 import com.asdrucorp.intellip.gamelog.LogTailer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -65,6 +67,15 @@ class ConsolePresenterTest {
         @Override
         public void reveal() {
             reveals++;
+        }
+
+        boolean reloadsEnabled;
+        String reloadsReason;
+
+        @Override
+        public void setReloadsEnabled(boolean enabled, String reason) {
+            reloadsEnabled = enabled;
+            reloadsReason = reason;
         }
 
         List<String> texts() {
@@ -231,5 +242,107 @@ class ConsolePresenterTest {
         off.attach(view);
         assertThat(tailers.listener).isNull();
         assertThat(view.state).isEqualTo(ConsoleView.SessionState.NONE);
+        assertThat(view.reloadsEnabled).isFalse();
+    }
+
+    /** Hand-written fake keyboard: records what the presenter types. */
+    static final class FakeKeyboard implements GameKeyboard {
+        final List<List<Stroke>> played = new ArrayList<>();
+        boolean windowOpen = true;
+
+        @Override
+        public boolean supported() {
+            return true;
+        }
+
+        @Override
+        public boolean play(List<Stroke> strokes) {
+            played.add(strokes);
+            return windowOpen;
+        }
+
+        /** What was played, without waits and the screen handling around it. */
+        List<Stroke> keys(int index) {
+            return played.get(index).stream().filter(stroke -> !(stroke instanceof Stroke.Wait
+                    || stroke instanceof Stroke.LeaveScreens || stroke instanceof Stroke.RestorePause)).toList();
+        }
+    }
+
+    private ConsolePresenter withKeyboard(FakeKeyboard keyboard, Path gameDirectory) {
+        return new ConsolePresenter(tailers, keyboard, Runnable::run, Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC),
+                gameDirectory.resolve("logs").resolve("latest.log"), 100, true, Duration.ofMinutes(30));
+    }
+
+    private void inWorld() {
+        running();
+        tailers.listener.onEntries(List.of(entry(LogLevel.INFO, "Saving chunks for level 'ServerLevel[test]'/minecraft:overworld")));
+    }
+
+    @Test
+    void reloadsNeedARunningGameInAWorld(@TempDir Path game) {
+        withKeyboard(new FakeKeyboard(), game).attach(view);
+        assertThat(view.reloadsEnabled).isFalse();
+        assertThat(view.reloadsReason).isEqualTo("Minecraft is not running");
+
+        running();
+        assertThat(view.reloadsReason).isEqualTo("Open a world in Minecraft first");
+
+        inWorld();
+        assertThat(view.reloadsEnabled).isTrue();
+
+        new ConsolePresenter(tailers, Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), LOG, 100, true, Duration.ofMinutes(30))
+                .attach(view);
+        inWorld();
+        assertThat(view.reloadsReason).isEqualTo("Only available on Windows for now");
+    }
+
+    @Test
+    void reloadTypesInTheChatAndF3TUsesTheBindingsOfOptionsTxt(@TempDir Path game) throws Exception {
+        Files.writeString(game.resolve("options.txt"), """
+                key_key.chat:key.keyboard.y
+                key_key.debug.modifier:key.keyboard.f4
+                key_key.debug.reloadResourcePacks:key.keyboard.r
+                """);
+        FakeKeyboard keyboard = new FakeKeyboard();
+        withKeyboard(keyboard, game).attach(view);
+        inWorld();
+
+        view.listener.onReloadDataPacks();
+        view.listener.onReloadResourcePacks();
+
+        assertThat(keyboard.keys(0)).containsExactly(new GameKeyboard.Stroke.Press("key.keyboard.y"),
+                new GameKeyboard.Stroke.Type("/reload"), new GameKeyboard.Stroke.Press("key.keyboard.enter"));
+        assertThat(keyboard.keys(1)).containsExactly(new GameKeyboard.Stroke.Chord("key.keyboard.f4", "key.keyboard.r"));
+        assertThat(view.reloadsEnabled).isTrue();
+    }
+
+    @Test
+    void openScreensAreClosedFirstAndThePauseMenuRestoredAfter(@TempDir Path game) {
+        // No options.txt: the game's default bindings.
+        FakeKeyboard keyboard = new FakeKeyboard();
+        withKeyboard(keyboard, game).attach(view);
+        inWorld();
+
+        view.listener.onReloadResourcePacks();
+
+        List<GameKeyboard.Stroke> played = keyboard.played.getFirst();
+        assertThat(played.getFirst()).isEqualTo(new GameKeyboard.Stroke.LeaveScreens());
+        assertThat(played.getLast()).isEqualTo(new GameKeyboard.Stroke.RestorePause());
+        assertThat(keyboard.keys(0)).containsExactly(new GameKeyboard.Stroke.Chord("key.keyboard.f3", "key.keyboard.t"));
+    }
+
+    @Test
+    void aMissingGameWindowIsReportedInTheConsole(@TempDir Path game) {
+        FakeKeyboard keyboard = new FakeKeyboard();
+        keyboard.windowOpen = false;
+        withKeyboard(keyboard, game).attach(view);
+        inWorld();
+
+        view.listener.onReloadDataPacks();
+
+        ConsoleLine notice = view.lines.getLast();
+        assertThat(notice.text()).isEqualTo("No Minecraft window found to send /reload to.");
+        assertThat(notice.category()).isEqualTo(LogCategory.WARN);
+        assertThat(view.reloadsEnabled).isTrue();
     }
 }

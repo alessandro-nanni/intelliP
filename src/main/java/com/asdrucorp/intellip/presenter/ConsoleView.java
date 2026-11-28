@@ -19,6 +19,12 @@ public interface ConsoleView {
         void onClearRequested();
 
         void onLinkActivated(ConsoleLine.Link link);
+
+        /** Reload data packs in the running game ({@code /reload}). */
+        void onReloadDataPacks();
+
+        /** Reload resource packs in the running game (F3+T). */
+        void onReloadResourcePacks();
     }
 
     enum SessionState {
@@ -49,4 +55,11 @@ public interface ConsoleView {
 
     /** Opens the tool window if it is hidden. */
     void reveal();
+
+    /**
+     * Enables or disables the reload buttons.
+     *
+     * @param reason why they are disabled, shown as their tooltip; ignored when enabled
+     */
+    void setReloadsEnabled(boolean enabled, String reason);
 }
