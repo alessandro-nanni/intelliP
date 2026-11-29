@@ -81,7 +81,12 @@ public class ConsolePanel extends JPanel implements ConsoleView {
     private final JScrollPane scroll = new JScrollPane(text);
     private final JLabel sessionLabel = new JLabel();
     private final JTextField filter = new JTextField(16);
+    private static final String RELOAD_DATA_TOOLTIP = "Reload data packs in Minecraft (/reload)";
+    private static final String RELOAD_RESOURCES_TOOLTIP = "Reload resource packs in Minecraft (F3+T)";
+
     private final JToggleButton softWrap = new JToggleButton(ConsoleIcons.softWrap());
+    private final JButton reloadDataPacks = new JButton(ConsoleIcons.reload());
+    private final JButton reloadResourcePacks = new JButton(ConsoleIcons.reload());
     private final Map<LogCategory, JToggleButton> toggles = new EnumMap<>(LogCategory.class);
     private final Map<LogCategory, Integer> counts = new EnumMap<>(LogCategory.class);
     private final List<ConsoleLine> lines = new ArrayList<>();
@@ -128,6 +133,20 @@ public class ConsolePanel extends JPanel implements ConsoleView {
         toolbar.setFloatable(false);
         toolbar.setOpaque(false);
         toolbar.setBorder(BorderFactory.createEmptyBorder());
+        reloadDataPacks.setText("/reload");
+        toolbar.add(toolButton(reloadDataPacks, RELOAD_DATA_TOOLTIP, () -> {
+            if (listener != null) {
+                listener.onReloadDataPacks();
+            }
+        }));
+        reloadResourcePacks.setText("F3+T");
+        toolbar.add(toolButton(reloadResourcePacks, RELOAD_RESOURCES_TOOLTIP, () -> {
+            if (listener != null) {
+                listener.onReloadResourcePacks();
+            }
+        }));
+        setReloadsEnabled(false, "Minecraft is not running");
+        toolbar.addSeparator();
         for (LogCategory category : LogCategory.values()) {
             JToggleButton toggle = new JToggleButton(LABELS.get(category), ConsoleIcons.dot(() -> categoryColor(category)));
             toggle.setToolTipText("Show " + LABELS.get(category).toLowerCase(java.util.Locale.ROOT));
@@ -241,6 +260,14 @@ public class ConsolePanel extends JPanel implements ConsoleView {
         sessionLabel.setText(description);
         sessionLabel.setToolTipText(description);
         sessionLabel.repaint();
+    }
+
+    @Override
+    public void setReloadsEnabled(boolean enabled, String reason) {
+        reloadDataPacks.setEnabled(enabled);
+        reloadResourcePacks.setEnabled(enabled);
+        reloadDataPacks.setToolTipText(enabled ? RELOAD_DATA_TOOLTIP : RELOAD_DATA_TOOLTIP + ": " + reason);
+        reloadResourcePacks.setToolTipText(enabled ? RELOAD_RESOURCES_TOOLTIP : RELOAD_RESOURCES_TOOLTIP + ": " + reason);
     }
 
     @Override

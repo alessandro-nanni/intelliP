@@ -7,6 +7,7 @@
 - [ ] **CI/CD pipeline** to build the jar and wizard (@package.ps1)
 - [ ] **Basic git integration**
 - [ ] **Find and replace**
+
     - [ ] In the current file (`Ctrl+F`)
     - [ ] Across the project (`Ctrl+Shift+F`)
 
@@ -40,10 +41,9 @@
 ### Language files
 
 - [ ] Better lang file UI:
-    - [ ] Translation table for all languages (default `en_us`).
-    - [ ] Highlight missing translations.
-    - [ ] `Ctrl+click` on a missing translation prompts to add the default `en_us` value.
-
+  - [ ] Translation table for all languages (default `en_us`).
+  - [ ] Highlight missing translations.
+  - [ ] `Ctrl+click` on a missing translation prompts to add the default `en_us` value.
 ### Python runner
 - [] Register python files to be ran to generate files
     - [] Running should be relative to project root
