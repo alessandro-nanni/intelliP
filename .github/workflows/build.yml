@@ -16,10 +16,10 @@ jobs:
     name: Build JAR
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
@@ -28,7 +28,7 @@ jobs:
         run: chmod +x mvnw && ./mvnw clean package -DskipTests
 
       - name: Upload JAR
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: jar
           path: target/intelliP-*.jar
@@ -40,19 +40,22 @@ jobs:
     runs-on: windows-latest
     needs: build-jar            # reuses the JAR from the previous job
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
 
-      - name: Install WiX Toolset
-        run: dotnet tool install --global wix
+      - name: Install WiX Toolset + extensions
+        run: |
+          dotnet tool install --global wix
+          wix extension add -g WixToolset.UI.wixext
+          wix extension add -g WixToolset.Util.wixext
 
       - name: Download JAR
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           name: jar
           path: target
@@ -62,7 +65,7 @@ jobs:
         run: ./package.ps1 -SkipBuild   # JAR already built
 
       - name: Upload Installer (workflow artifact)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: intelliP-installer
           path: dist/intelliP-*
@@ -75,13 +78,13 @@ jobs:
     needs: [build-jar, build-installer]
     steps:
       - name: Download JAR
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           name: jar
           path: assets
 
       - name: Download Installer
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           name: intelliP-installer
           path: assets
