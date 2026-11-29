@@ -7,8 +7,9 @@
 - [ ] **CI/CD pipeline** to build the jar and wizard (@package.ps1)
 - [ ] **Basic git integration**
 - [ ] **Find and replace**
-  - [ ] In the current file (`Ctrl+F`)
-  - [ ] Across the project (`Ctrl+Shift+F`)
+
+    - [ ] In the current file (`Ctrl+F`)
+    - [ ] Across the project (`Ctrl+Shift+F`)
 
 ## Quality of life
 
@@ -43,3 +44,8 @@
   - [ ] Translation table for all languages (default `en_us`).
   - [ ] Highlight missing translations.
   - [ ] `Ctrl+click` on a missing translation prompts to add the default `en_us` value.
+### Python runner
+- [] Register python files to be ran to generate files
+    - [] Running should be relative to project root
+    - [] On screen button to run all of them
+    - [] Can be configured to run before reloading datapacks and resourcepacks
