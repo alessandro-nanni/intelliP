@@ -152,6 +152,11 @@ public class DataPackIndexer implements AutoCloseable {
         return own.or(() -> packs.stream().findFirst().map(pack -> pack.resolve("data")));
     }
 
+    /** The resource packs of the open project (folders holding {@code assets/}), as last scanned. */
+    public List<Path> resourcePacks() {
+        return resourcePacks;
+    }
+
     /** The file at {@code assetPath} (relative to a resource pack's {@code assets/} folder) in the open project. */
     public Optional<Path> resolveAsset(String assetPath) {
         for (Path pack : resourcePacks) {

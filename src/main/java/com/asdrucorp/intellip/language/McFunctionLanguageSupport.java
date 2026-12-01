@@ -33,6 +33,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -367,6 +369,27 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                         && !written.startsWith("#") && written.indexOf(':') > 0 && !written.startsWith("minecraft:");
                 return creatable ? Optional.of(new DocumentLink(start, end, written, path.get(),
                         DocumentLink.Root.DATA, false)) : Optional.empty();
+            }
+        }
+        return translationLinkAt(line, column, lineStart);
+    }
+
+    /**
+     * {@code translate:"key"} (SNBT) or {@code "translate": "key"} (JSON) in a text component, e.g. in {@code tellraw} or an
+     * item's {@code item_name}. Found lexically: text components nest inside many argument types.
+     */
+    private static final Pattern TRANSLATE = Pattern.compile(
+            "(?<![\\w.])([\"']?)translate\\1\\s*:\\s*(?:\"((?:\\\\.|[^\"\\\\])*)\"|'((?:\\\\.|[^'\\\\])*)')");
+
+    private static Optional<DocumentLink> translationLinkAt(String line, int column, int lineStart) {
+        Matcher matcher = TRANSLATE.matcher(line);
+        while (matcher.find()) {
+            int group = matcher.group(2) != null ? 2 : 3;
+            int start = matcher.start(group) - 1;
+            int end = matcher.end(group) + 1;
+            String key = matcher.group(group);
+            if (start <= column && column < end && !key.isBlank()) {
+                return Optional.of(DocumentLink.translation(lineStart + start, lineStart + end, key));
             }
         }
         return Optional.empty();

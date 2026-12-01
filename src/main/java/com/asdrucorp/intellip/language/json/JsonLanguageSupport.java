@@ -515,6 +515,10 @@ public final class JsonLanguageSupport implements LanguageSupport {
         if (string == null) {
             return Optional.empty();
         }
+        // A text component's translation key: {"translate": "item.demo.wand"}, anywhere a text component goes.
+        if (!path.isEmpty() && "translate".equals(path.getLast().key()) && !string.value().isBlank()) {
+            return Optional.of(DocumentLink.translation(string.start(), string.end(), string.value()));
+        }
         List<Shape> shapes = shapesAt(path, false);
         for (Shape shape : shapes) {
             Reference reference = shape.reference;

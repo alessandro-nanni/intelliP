@@ -44,6 +44,7 @@ import java.util.EnumMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -269,6 +270,13 @@ public class TranslationPanel extends JPanel implements TranslationView {
         Object[] options = {confirmLabel, "Cancel"};
         return JOptionPane.showOptionDialog(SwingUtilities.getWindowAncestor(this), message, title,
                 JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]) == 0;
+    }
+
+    @Override
+    public Optional<String> ask(String title, String message, String initial) {
+        Object answer = JOptionPane.showInputDialog(SwingUtilities.getWindowAncestor(this), message, title,
+                JOptionPane.QUESTION_MESSAGE, null, null, initial);
+        return Optional.ofNullable(answer).map(Object::toString);
     }
 
     @Override

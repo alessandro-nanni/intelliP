@@ -337,6 +337,16 @@ class JsonLanguageSupportTest {
     }
 
     @Test
+    void aTranslateKeyOfATextComponentIsATranslationLink() {
+        String text = COMPONENTS.formatted("\"item_name\": {\"translate\": \"item.brt.minigun\", \"fallback\": \"x\"}");
+        int start = text.indexOf("\"item.brt.minigun\"");
+
+        assertThat(VanillaSample.json(LOOT_TABLE).linkAt(text, text.indexOf("minigun"))).contains(
+                DocumentLink.translation(start, start + "\"item.brt.minigun\"".length(), "item.brt.minigun"));
+        assertThat(VanillaSample.json(LOOT_TABLE).linkAt(text, text.indexOf("\"x\"") + 1)).isEmpty();
+    }
+
+    @Test
     void anItemModelSuggestsTheResourcePacksItemDefinitions() {
         JsonLanguageSupport support = VanillaSample.jsonWithAssets(LOOT_TABLE, "poopy/items/wanted.json",
                 "poopy/items/other.json");

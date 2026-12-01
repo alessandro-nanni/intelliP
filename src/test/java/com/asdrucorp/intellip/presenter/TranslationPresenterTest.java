@@ -60,8 +60,41 @@ class TranslationPresenterTest {
             return answer;
         }
 
+        String asked;
+        Optional<String> reply = Optional.of("Minigun");
+
+        @Override
+        public Optional<String> ask(String title, String message, String initial) {
+            asked = message + " [" + initial + "]";
+            return reply;
+        }
+
         @Override
         public void applyTheme(Theme theme) {
+        }
+    }
+
+    /** The project's resource packs, and what the presenter opened or reported. */
+    static final class FakeHost implements TranslationPresenter.Host {
+        final List<Path> packs = new ArrayList<>();
+        Path opened;
+        int line;
+        String status;
+
+        @Override
+        public List<Path> resourcePacks() {
+            return packs;
+        }
+
+        @Override
+        public void openFile(Path file, int line) {
+            opened = file;
+            this.line = line;
+        }
+
+        @Override
+        public void showStatus(String message) {
+            status = message;
         }
     }
 
@@ -91,6 +124,7 @@ class TranslationPresenterTest {
     private Path italian;
     private final FakeView view = new FakeView();
     private final FakeDocuments documents = new FakeDocuments();
+    private final FakeHost host = new FakeHost();
     private final TranslationPresenter presenter = new TranslationPresenter();
 
     @BeforeEach
@@ -98,7 +132,8 @@ class TranslationPresenterTest {
         lang = Files.createDirectories(dir.resolve("resourcepack/assets/demo/lang"));
         english = Files.writeString(lang.resolve("en_us.json"), "{\n  \"item.wand\": \"Wand\",\n  \"item.ore\": \"Ore\"\n}\n");
         italian = Files.writeString(lang.resolve("it_it.json"), "{\n  \"item.wand\": \"Bacchetta\"\n}\n");
-        presenter.attach(view, documents);
+        host.packs.add(dir.resolve("resourcepack"));
+        presenter.attach(view, documents, host);
     }
 
     private void openTable(Path file) throws IOException {
@@ -227,5 +262,59 @@ class TranslationPresenterTest {
         presenter.filesChanged();
 
         assertThat(view.table.languages()).containsExactly("en_us", "fr_fr", "it_it");
+    }
+
+    // ---- translation keys Ctrl+clicked in text components ----
+
+    @Test
+    void aTranslatedKeyOpensTheDefaultLanguageFileAtTheKey() {
+        presenter.translationKeyActivated("item.ore");
+
+        assertThat(host.opened).isEqualTo(english);
+        assertThat(host.line).isEqualTo(3);
+        assertThat(view.asked).isNull();
+    }
+
+    @Test
+    void anUntranslatedKeyAsksForItsValueAndAddsItToTheNamespaceTheKeyNames() throws IOException {
+        Path brt = Files.createDirectories(dir.resolve("resourcepack/assets/brt"));
+
+        presenter.translationKeyActivated("item.brt.minigun");
+
+        assertThat(view.asked).contains("\"item.brt.minigun\" has no en_us translation")
+                .contains("assets/brt/lang/en_us.json").endsWith("[Minigun]");
+        assertThat(Files.readString(brt.resolve("lang/en_us.json")))
+                .isEqualTo("{\n  \"item.brt.minigun\": \"Minigun\"\n}\n");
+        assertThat(host.status).isEqualTo("Added \"item.brt.minigun\" to assets/brt/lang/en_us.json");
+        assertThat(host.opened).isNull();
+    }
+
+    @Test
+    void withoutANamedNamespaceTheKeyGoesToAnExistingDefaultLanguageFile() throws IOException {
+        Files.createDirectories(dir.resolve("resourcepack/assets/aaa"));
+
+        presenter.translationKeyActivated("gui.title");
+
+        assertThat(Files.readString(english)).endsWith("  \"item.ore\": \"Ore\",\n  \"gui.title\": \"Minigun\"\n}\n");
+    }
+
+    @Test
+    void cancellingThePromptWritesNothing() throws IOException {
+        view.reply = Optional.empty();
+
+        presenter.translationKeyActivated("gui.title");
+
+        assertThat(Files.readString(english)).doesNotContain("gui.title");
+        assertThat(host.status).isNull();
+    }
+
+    @Test
+    void withoutAResourcePackTheKeyCannotBeAdded() {
+        host.packs.clear();
+
+        presenter.translationKeyActivated("gui.title");
+
+        assertThat(view.asked).isNull();
+        assertThat(host.status).contains("no resource pack");
     }
 }

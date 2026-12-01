@@ -79,6 +79,35 @@ public record LangDocument(String text, Map<String, String> entries, boolean val
         return replace(last.value().end(), last.value().end(), ",\n" + indentOf(last.key().start()) + entry);
     }
 
+    /** The 1-based line {@code key} is written on (its last entry, the one the game reads), or 0 if it is not there. */
+    public int lineOf(String key) {
+        if (!(JsonDocument.parse(text).root() instanceof ObjectNode object)) {
+            return 0;
+        }
+        int offset = -1;
+        for (Member member : object.members()) {
+            if (member.key().value().equals(key)) {
+                offset = member.key().start();
+            }
+        }
+        return offset < 0 ? 0 : (int) text.substring(0, offset).chars().filter(c -> c == '\n').count() + 1;
+    }
+
+    /**
+     * What a missing translation of {@code key} could read, from its last part: {@code item.demo.ruby_ore} → "Ruby Ore".
+     */
+    public static String suggestValue(String key) {
+        String last = key.substring(key.lastIndexOf('.') + 1);
+        StringBuilder value = new StringBuilder();
+        for (String word : last.split("[_\\-\\s]+")) {
+            if (!word.isEmpty()) {
+                value.append(value.isEmpty() ? "" : " ").append(Character.toUpperCase(word.charAt(0)))
+                        .append(word.substring(1));
+            }
+        }
+        return value.toString();
+    }
+
     private String replace(int start, int end, String replacement) {
         return text.substring(0, start) + replacement + text.substring(end);
     }

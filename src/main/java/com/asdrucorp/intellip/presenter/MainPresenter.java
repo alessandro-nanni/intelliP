@@ -99,6 +99,24 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             public boolean replaceText(Path file, String text) {
                 return editorPresenter.replaceText(file, text);
             }
+        }, new TranslationPresenter.Host() {
+            @Override
+            public List<Path> resourcePacks() {
+                return dataPackIndexer.resourcePacks();
+            }
+
+            @Override
+            public void openFile(Path file, int line) {
+                MainPresenter.this.openFile(file, true);
+                if (line > 0 && file.equals(editorPresenter.currentFile().orElse(null))) {
+                    editorPresenter.goToLine(line);
+                }
+            }
+
+            @Override
+            public void showStatus(String message) {
+                view.setBackgroundStatus(message, false);
+            }
         });
         editorPresenter.setDocumentObserver(new EditorPresenter.DocumentObserver() {
             @Override
@@ -202,6 +220,10 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
 
     /** Opens the file a Ctrl+clicked link points at, found in the open project's data or resource packs. */
     void openLink(DocumentLink link) {
+        if (link.root() == DocumentLink.Root.TRANSLATION) {
+            translationPresenter.translationKeyActivated(link.path());
+            return;
+        }
         Optional<Path> target = link.root() == DocumentLink.Root.ASSETS
                 ? dataPackIndexer.resolveAsset(link.path()) : dataPackIndexer.resolve(link.path());
         if (target.isPresent() && Files.isRegularFile(target.get())) {

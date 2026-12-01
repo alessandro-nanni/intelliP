@@ -336,6 +336,12 @@ Rules. These are hard constraints; check every change against them:
   keys appended indented like the last one). Open files are edited through their tab and saved right away
   (`EditorPresenter.replaceText(Path, String)`); others are written to disk. Files with JSON errors are shown but not edited.
 - Cells show line breaks and backslashes as escapes (`TranslationTable.toCell` / `fromCell`).
+- Translation keys in text components link too (`DocumentLink.Root.TRANSLATION`, path = the key): JSON values under a
+  `translate` key (`JsonLanguageSupport.linkAt`) and `translate:'…'` / `"translate": "…"` in function lines (found
+  lexically, `McFunctionLanguageSupport.translationLinkAt`). Ctrl+click → `TranslationPresenter.translationKeyActivated`: opens
+  the resource packs' `en_us.json` that has the key, at its line; else asks for the value (suggested from the key's last
+  part) and adds it to `assets/<ns>/lang/en_us.json` of the namespace the key names (`item.brt.minigun` → `brt`), else an
+  existing `en_us.json`, else the first non-`minecraft` namespace, creating the file if needed.
 
 ## misode (generator site) next to the editor
 

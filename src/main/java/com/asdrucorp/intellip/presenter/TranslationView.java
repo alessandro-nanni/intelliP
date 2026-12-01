@@ -2,6 +2,8 @@ package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.language.lang.TranslationTable;
 
+import java.util.Optional;
+
 /**
  * A passive translation table for resource pack language files: every key of a {@code lang/} folder against every
  * language, shown instead of the editor while a language file is open in Table mode. It renders the table it is given,
@@ -41,6 +43,9 @@ public interface TranslationView {
 
     /** Asks a yes/no question; blocks until answered. */
     boolean confirm(String title, String message, String confirmLabel);
+
+    /** Asks for a line of text, starting from {@code initial}; empty when cancelled. Blocks until answered. */
+    Optional<String> ask(String title, String message, String initial);
 
     void applyTheme(Theme theme);
 }

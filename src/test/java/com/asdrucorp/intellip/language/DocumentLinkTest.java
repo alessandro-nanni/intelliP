@@ -35,6 +35,19 @@ class DocumentLinkTest {
     }
 
     @Test
+    void translateKeysInTextComponentsAreTranslationLinks() {
+        String snbt = "tellraw @a {translate:'item.brt.minigun',color:'red'}";
+        String json = "tellraw @a {\"translate\": \"item.brt.minigun\"}";
+
+        assertThat(linkAt(snbt, "minigun")).contains(
+                DocumentLink.translation(snbt.indexOf("'item"), snbt.indexOf("',color") + 1, "item.brt.minigun"));
+        assertThat(linkAt(json, "minigun").map(DocumentLink::path)).contains("item.brt.minigun");
+        assertThat(linkAt(snbt, "red")).isEmpty();
+        assertThat(support.highlightLine(snbt)).anySatisfy(token ->
+                assertThat(token.start()).isEqualTo(linkAt(snbt, "minigun").orElseThrow().start()));
+    }
+
+    @Test
     void linkStartsAtTheTokenRSyntaxTextAreaUnderlines() {
         String line = "function my_pack:tick";
         int start = linkAt(line, "tick").orElseThrow().start();
