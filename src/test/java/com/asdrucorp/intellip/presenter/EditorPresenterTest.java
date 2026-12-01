@@ -571,6 +571,24 @@ class EditorPresenterTest {
     }
 
     @Test
+    void replaceTextOfAFileEditsAndSavesItsTabEvenWhenNotActive(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.json"), "{\"a\": 1}");
+        Path b = Files.writeString(dir.resolve("b.json"), "{\"b\": 1}");
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        presenter.openFile(b);
+
+        assertThat(presenter.replaceText(a, "{\"a\": 2}")).isTrue();
+        assertThat(presenter.replaceText(dir.resolve("c.json"), "{}")).isFalse();
+
+        assertThat(tabs.tab("a.json").text).isEqualTo("{\"a\": 2}");
+        assertThat(presenter.text(a)).contains("{\"a\": 2}");
+        assertThat(Files.readString(a)).isEqualTo("{\"a\": 2}");
+        assertThat(presenter.currentFile()).contains(b);
+        assertThat(presenter.text(dir.resolve("c.json"))).isEmpty();
+    }
+
+    @Test
     void resourcePackFilesReachTheLanguageAndSurviveDataPackChanges(@TempDir Path dir) throws IOException {
         Path items = Files.createDirectories(dir.resolve("resourcepack/assets/demo/items"));
         String text = "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"demo:item/wand\"}}";

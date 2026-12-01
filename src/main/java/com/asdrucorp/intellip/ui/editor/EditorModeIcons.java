@@ -1,4 +1,4 @@
-package com.asdrucorp.intellip.ui.misode;
+package com.asdrucorp.intellip.ui.editor;
 
 import javax.swing.Icon;
 import javax.swing.UIManager;
@@ -12,14 +12,17 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 
-/** Vector icons for the Text / Split / misode switch, in the JetBrains style. Colors follow the current theme. */
-final class MisodeIcons {
+/**
+ * Vector icons for the switches in the editor tab's header (Text / Split / misode, Raw / Table), in the JetBrains style.
+ * Colors follow the current theme.
+ */
+public final class EditorModeIcons {
 
-    private MisodeIcons() {
+    private EditorModeIcons() {
     }
 
     /** Editor only: a page with text lines. */
-    static Icon text() {
+    public static Icon text() {
         return icon(g -> {
             g.draw(new RoundRectangle2D.Float(3.5f, 2.5f, 9, 11, 1.5f, 1.5f));
             g.draw(new Line2D.Float(5.5f, 6, 10.5f, 6));
@@ -29,7 +32,7 @@ final class MisodeIcons {
     }
 
     /** Editor and misode side by side: two panes divided by a line. */
-    static Icon split() {
+    public static Icon split() {
         return icon(g -> {
             g.draw(new RoundRectangle2D.Float(2, 2.5f, 12, 11, 1.5f, 1.5f));
             g.draw(new Line2D.Float(8, 3, 8, 13));
@@ -37,13 +40,23 @@ final class MisodeIcons {
     }
 
     /** misode only: a browser window with a title bar. */
-    static Icon misode() {
+    public static Icon misode() {
         return icon(g -> {
             g.draw(new RoundRectangle2D.Float(2, 2.5f, 12, 11, 1.5f, 1.5f));
             g.draw(new Line2D.Float(2, 5.5f, 14, 5.5f));
             g.draw(new Rectangle2D.Float(4, 7.5f, 3, 3));
             g.draw(new Line2D.Float(9, 8.5f, 12, 8.5f));
             g.draw(new Line2D.Float(9, 10.5f, 11, 10.5f));
+        });
+    }
+
+    /** A table: a frame with a header row and a key column. */
+    public static Icon table() {
+        return icon(g -> {
+            g.draw(new RoundRectangle2D.Float(2, 2.5f, 12, 11, 1.5f, 1.5f));
+            g.draw(new Line2D.Float(2, 6, 14, 6));
+            g.draw(new Line2D.Float(2, 9.5f, 14, 9.5f));
+            g.draw(new Line2D.Float(6, 2.5f, 6, 13.5f));
         });
     }
 

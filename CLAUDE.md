@@ -103,6 +103,7 @@ com.asdrucorp.intellip
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers
 │   ├── json/                 JsonLanguageSupport, JsonDocument (parser), JsonLexer, JsonSchema(Builder/Codec), Shape
+│   ├── lang/                 LangFile, LangDocument (smallest-edit writes), TranslationTable (resource pack lang files)
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
 ├── presenter/                MainPresenter, EditorPresenter, ConsolePresenter, view interfaces, UiExecutor, Debouncer, Theme
 └── ui/                       VIEWS: MainFrame, FlatLafThemes
@@ -110,6 +111,7 @@ com.asdrucorp.intellip
     │                         adapters (TokenMaker, CompletionProvider, DiagnosticsParser, CompletionCellRenderer, EditorTheme)
     ├── explorer/             ProjectTreePanel (the sidebar), InlineNameEditor, ExplorerIcons
     ├── console/              ConsolePanel (the Minecraft log tool window), ConsoleIcons
+    ├── lang/                 TranslationPanel (the translation table of a lang/ folder)
     └── misode/               MisodePanel (embedded Chromium showing misode) + /misode/bridge.js
 ```
 
@@ -318,6 +320,22 @@ Rules. These are hard constraints; check every change against them:
   strict registry positions, and in data pack files only at positions vanilla uses. `DataPackScanner` lists resource packs
   (`pack.mcmeta` + `assets/`) next to data packs; `EditorPresenter.setResourcePackFiles` → `LanguageSupport.withResourcePackFiles`.
 - `LanguageSupport.indentsBlocks()` (JSON): Enter after `{`/`[` indents, Enter after `{` closes it; JSON tabs are 2 spaces.
+
+## Language files (translation table)
+
+- For `assets/<ns>/lang/<language>.json` (`LangFile.of`) the editor tab header shows **Raw | Table** (`EditorModeIcons`).
+  `TranslationPresenter` drives the passive `TranslationPanel`; `MainFrame` swaps the editor/misode split for the table
+  (a card layout), so the mode stays as picked across files, like misode's.
+- The table is every `*.json` of the open file's `lang/` folder: rows are keys (the default language's in file order,
+  then keys only other languages have), columns are languages, `en_us` (`LangFile.DEFAULT_LANGUAGE`) first and always
+  present, then alphabetical. Texts come from open tabs when a file is open (`TranslationPresenter.Documents`), else disk.
+- Missing translations (a key a language has no entry for) are tinted, their keys red; the toolbar counts them and filters
+  (search, Only missing). Ctrl+click on a missing cell asks to add the `en_us` value (or, if `en_us` misses it, the first
+  language that has one), creating the file if needed.
+- Edits from the table go through `LangDocument.with`: the smallest text change (existing values replaced in place, new
+  keys appended indented like the last one). Open files are edited through their tab and saved right away
+  (`EditorPresenter.replaceText(Path, String)`); others are written to disk. Files with JSON errors are shown but not edited.
+- Cells show line breaks and backslashes as escapes (`TranslationTable.toCell` / `fromCell`).
 
 ## misode (generator site) next to the editor
 

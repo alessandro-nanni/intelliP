@@ -7,9 +7,11 @@ import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.presenter.Theme;
+import com.asdrucorp.intellip.presenter.TranslationView;
 import com.asdrucorp.intellip.ui.console.ConsolePanel;
 import com.asdrucorp.intellip.ui.editor.EditorTabsPanel;
 import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
+import com.asdrucorp.intellip.ui.lang.TranslationPanel;
 import com.asdrucorp.intellip.ui.misode.MisodePanel;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.FlatLaf;
@@ -39,6 +41,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.UIManager;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Image;
@@ -67,6 +70,11 @@ public class MainFrame extends JFrame implements MainView {
     /** The editors and misode side by side; one of them is hidden in the Text and misode modes. */
     private final JSplitPane editorSplit;
     private MisodeView.Mode editorMode = MisodeView.Mode.TEXT;
+    /** The translation table of language files, shown instead of {@link #editorSplit} in Table mode. */
+    private final TranslationPanel translations;
+    private final CardLayout editorCards = new CardLayout();
+    private final JPanel editorCardPanel = new JPanel(editorCards);
+    private TranslationView.Mode translationMode = TranslationView.Mode.RAW;
     private double misodeShare = 0.5;
     private final JCheckBoxMenuItem projectItem = new JCheckBoxMenuItem("Project", true);
     private final JCheckBoxMenuItem consoleItem = new JCheckBoxMenuItem("Minecraft Log", false);
@@ -96,9 +104,11 @@ public class MainFrame extends JFrame implements MainView {
                 .toList();
     }
 
-    public MainFrame(EditorTabsPanel editors, ProjectTreePanel projectTree, ConsolePanel console, MisodePanel misode) {
+    public MainFrame(EditorTabsPanel editors, ProjectTreePanel projectTree, ConsolePanel console, MisodePanel misode,
+                     TranslationPanel translations) {
         super("intelliP");
         this.editors = editors;
+        this.translations = translations;
         this.projectTree = projectTree;
         this.console = console;
         this.misode = misode;
@@ -123,11 +133,18 @@ public class MainFrame extends JFrame implements MainView {
         misode.setMinimumSize(new Dimension(200, 0));
         misode.setLayoutHandler(this::showEditorMode);
         // The tabs carry no content: the selected tab's editor shows in the split, next to misode.
+        translations.setLayoutHandler(this::showTranslationMode);
         JComponent tabStrip = editors.tabStrip();
-        tabStrip.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, misode.modeSwitch());
+        JPanel switches = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        switches.setOpaque(false);
+        switches.add(translations.modeSwitch());
+        switches.add(misode.modeSwitch());
+        tabStrip.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, switches);
+        editorCardPanel.add(editorSplit, TranslationView.Mode.RAW.name());
+        editorCardPanel.add(translations, TranslationView.Mode.TABLE.name());
         JPanel editorArea = new JPanel(new BorderLayout());
         editorArea.add(tabStrip, BorderLayout.NORTH);
-        editorArea.add(editorSplit, BorderLayout.CENTER);
+        editorArea.add(editorCardPanel, BorderLayout.CENTER);
 
         split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, projectTree, editorArea);
         split.setBorder(BorderFactory.createEmptyBorder());
@@ -297,6 +314,11 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
+    public TranslationView translations() {
+        return translations;
+    }
+
+    @Override
     public Optional<Path> chooseFolder(String title, Path start) {
         JFileChooser chooser = new JFileChooser(start != null && Files.isDirectory(start) ? start.toFile() : null);
         chooser.setDialogTitle(title);
@@ -317,7 +339,21 @@ public class MainFrame extends JFrame implements MainView {
 
     @Override
     public void focusEditor() {
-        editors.requestFocusInWindow();
+        if (translationMode == TranslationView.Mode.TABLE) {
+            translations.requestFocusInWindow();
+        } else {
+            editors.requestFocusInWindow();
+        }
+    }
+
+    /** Shows the translation table instead of the editors (and misode), or the editors again. Presentation only. */
+    private void showTranslationMode(TranslationView.Mode mode) {
+        if (mode == translationMode) {
+            return;
+        }
+        translationMode = mode;
+        editorCards.show(editorCardPanel, mode.name());
+        focusEditor();
     }
 
     /** Lays out the editor area for a misode mode, remembering how wide misode was. Presentation only. */
@@ -428,6 +464,7 @@ public class MainFrame extends JFrame implements MainView {
         editors.applyTheme(newTheme);
         console.applyTheme(newTheme);
         misode.applyTheme(newTheme);
+        translations.applyTheme(newTheme);
         (switch (newTheme) {
             case INTELLIJ -> intellijItem;
             case INTELLIJ_DARK -> intellijDarkItem;

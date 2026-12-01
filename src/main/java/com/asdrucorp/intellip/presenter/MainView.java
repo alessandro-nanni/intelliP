@@ -31,6 +31,9 @@ public interface MainView {
     /** misode, next to or instead of the editor. */
     MisodeView misode();
 
+    /** The translation table of language files, instead of the editor. */
+    TranslationView translations();
+
     /** Asks for a folder to open; blocks until chosen or cancelled. */
     Optional<Path> chooseFolder(String title, Path start);
 

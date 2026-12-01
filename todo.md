@@ -11,7 +11,7 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [ ] **Find and replace**
     - [ ] In the current file (`Ctrl+F`) `Sonnet`
     - [ ] Across the project (`Ctrl+Shift+F`) `Sonnet`
-
+- [ ] **Blockbench Integration**: a webapp integration like misode 
 ## Quality of life
 
 ### Editor
@@ -41,10 +41,10 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ### Language files
 
-- [ ] Better lang file UI: `Opus`
-  - [ ] Translation table for all languages (default `en_us`).
-  - [ ] Highlight missing translations.
-  - [ ] `Ctrl+click` on a missing translation prompts to add the default `en_us` value.
+- [x] Better lang file UI: `Opus`
+  - [x] Translation table for all languages (default `en_us`), like other json files, a toggle at the top to switch between raw view, and a table (encompasses all json in lang) .
+  - [x] Highlight missing translations.
+  - [x] `Ctrl+click` on a missing translation prompts to add the default `en_us` value.
 
 ### Python runner
 
@@ -52,6 +52,10 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
     - [ ] Running should be relative to project root
     - [ ] On screen button to run all of them
     - [ ] Can be configured to run before reloading datapacks and resourcepacks
+
+### CI/CD
+
+- [ ] Prompt an automatic pipeline to package resourcepack and datapack as zip folders on release 
 
 ## Bugs
 

@@ -29,6 +29,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final ProjectTreePresenter projectTreePresenter;
     private final ConsolePresenter consolePresenter;
     private final MisodePresenter misodePresenter;
+    private final TranslationPresenter translationPresenter;
     private final DataPackIndexer dataPackIndexer;
     private final RecentFolders recentFolders;
     private final LanguageSupportProvider languages;
@@ -44,7 +45,8 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
 
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
                          ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
-                         MisodePresenter misodePresenter, DataPackIndexer dataPackIndexer,
+                         MisodePresenter misodePresenter, TranslationPresenter translationPresenter,
+                         DataPackIndexer dataPackIndexer,
                          RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
                          AppLifecycle lifecycle, IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
@@ -52,6 +54,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         this.projectTreePresenter = projectTreePresenter;
         this.consolePresenter = consolePresenter;
         this.misodePresenter = misodePresenter;
+        this.translationPresenter = translationPresenter;
         this.dataPackIndexer = dataPackIndexer;
         this.recentFolders = recentFolders;
         this.languages = languages;
@@ -86,10 +89,22 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                 editorPresenter.replaceText(text);
             }
         });
+        translationPresenter.attach(view.translations(), new TranslationPresenter.Documents() {
+            @Override
+            public Optional<String> text(Path file) {
+                return editorPresenter.text(file);
+            }
+
+            @Override
+            public boolean replaceText(Path file, String text) {
+                return editorPresenter.replaceText(file, text);
+            }
+        });
         editorPresenter.setDocumentObserver(new EditorPresenter.DocumentObserver() {
             @Override
             public void documentOpened(Path file, String text) {
                 misodePresenter.documentOpened(file, text);
+                translationPresenter.documentOpened(file, text);
                 view.setDocumentName(editorPresenter.activeTitle().orElse(null));
                 if (file != null && !restoring) {
                     projectTreePresenter.reveal(file);
@@ -99,6 +114,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             @Override
             public void textChanged(String text) {
                 misodePresenter.textChanged(text);
+                translationPresenter.textChanged(text);
             }
         });
         editorPresenter.attach(view.editors());
@@ -106,7 +122,10 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             editorPresenter.setDataPackFiles(files);
             consolePresenter.setDataPackFiles(files);
         });
-        dataPackIndexer.setAssetListener(editorPresenter::setResourcePackFiles);
+        dataPackIndexer.setAssetListener(files -> {
+            editorPresenter.setResourcePackFiles(files);
+            translationPresenter.filesChanged();
+        });
         projectTreePresenter.attach(view.projectTree(), this);
         consolePresenter.setLinkObserver(this::openConsoleLink);
         consolePresenter.attach(view.console());

@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.ui.misode;
 import com.asdrucorp.intellip.misode.PackMirror;
 import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.Theme;
+import com.asdrucorp.intellip.ui.editor.EditorModeIcons;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -199,9 +200,9 @@ public class MisodePanel extends JPanel implements MisodeView {
     private void createModeSwitch() {
         modeSwitch.setOpaque(false);
         ButtonGroup group = new ButtonGroup();
-        addModeButton(group, Mode.TEXT, MisodeIcons.text(), "Text", "Editor only");
-        addModeButton(group, Mode.SPLIT, MisodeIcons.split(), "Split", "Editor and misode side by side, synced as you type");
-        addModeButton(group, Mode.MISODE, MisodeIcons.misode(), "misode", "misode only");
+        addModeButton(group, Mode.TEXT, EditorModeIcons.text(), "Text", "Editor only");
+        addModeButton(group, Mode.SPLIT, EditorModeIcons.split(), "Split", "Editor and misode side by side, synced as you type");
+        addModeButton(group, Mode.MISODE, EditorModeIcons.misode(), "misode", "misode only");
         modeSwitch.setVisible(false);
     }
 

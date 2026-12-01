@@ -317,6 +317,28 @@ public class EditorPresenter implements EditorTabsView.Listener {
                 .ifPresent(edit -> current.view.replaceRange(edit.start(), edit.end(), edit.replacement()));
     }
 
+    /** The text of {@code file}'s tab now, or empty if no tab has it open. */
+    public Optional<String> text(Path file) {
+        return find(file).map(document -> document.text);
+    }
+
+    /**
+     * Replaces the text of {@code file}'s tab with {@code newText} from another source (the translation table), as the
+     * smallest edit, and saves it, as leaving the tab would. Returns false if no tab has the file open. Must be called on
+     * the UI thread.
+     */
+    public boolean replaceText(Path file, String newText) {
+        Optional<Document> open = find(file);
+        if (open.isEmpty()) {
+            return false;
+        }
+        Document document = open.get();
+        JsonSync.edit(document.text, newText.replace("\r\n", "\n"))
+                .ifPresent(edit -> document.view.replaceRange(edit.start(), edit.end(), edit.replacement()));
+        saveQuietly(document);
+        return true;
+    }
+
     /** Moves the caret to a 1-based line of the active document. Must be called on the UI thread. */
     public void goToLine(int line) {
         Document current = active;
