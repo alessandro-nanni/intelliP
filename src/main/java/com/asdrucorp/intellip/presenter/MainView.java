@@ -19,6 +19,12 @@ public interface MainView {
 
         /** The gear icon in the title bar or File → Settings… was used. */
         void onSettingsRequested();
+
+        /** Edit → Find in Files… (Ctrl+Shift+F). */
+        void onFindInFilesRequested();
+
+        /** Edit → Go to File… (Ctrl+Shift+N). */
+        void onGoToFileRequested();
     }
 
     void setListener(Listener listener);
@@ -39,6 +45,9 @@ public interface MainView {
 
     /** The Settings tab. */
     SettingsView settings();
+
+    /** The project search window (created on first use). */
+    SearchView search();
 
     /** Asks for a folder to open; blocks until chosen or cancelled. */
     Optional<Path> chooseFolder(String title, Path start);

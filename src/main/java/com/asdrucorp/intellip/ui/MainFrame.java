@@ -6,6 +6,7 @@ import com.asdrucorp.intellip.presenter.MainView;
 import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
+import com.asdrucorp.intellip.presenter.SearchView;
 import com.asdrucorp.intellip.presenter.SettingsView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.presenter.TranslationView;
@@ -14,6 +15,7 @@ import com.asdrucorp.intellip.ui.editor.EditorTabsPanel;
 import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
 import com.asdrucorp.intellip.ui.lang.TranslationPanel;
 import com.asdrucorp.intellip.ui.misode.MisodePanel;
+import com.asdrucorp.intellip.ui.search.SearchDialog;
 import com.asdrucorp.intellip.ui.settings.SettingsIcons;
 import com.asdrucorp.intellip.ui.settings.SettingsPanel;
 import com.formdev.flatlaf.FlatClientProperties;
@@ -100,6 +102,7 @@ public class MainFrame extends JFrame implements MainView {
     private final JRadioButtonMenuItem intellijDarkItem = new JRadioButtonMenuItem("IntelliJ Dark");
     private final JRadioButtonMenuItem intellijItem =new JRadioButtonMenuItem("IntelliJ Light");
 
+    private SearchDialog searchDialog;
     private Listener listener;
     private Theme theme;
     private String projectName;
@@ -211,6 +214,17 @@ public class MainFrame extends JFrame implements MainView {
         exit.addActionListener(_ -> listener.onExitRequested());
         file.add(exit);
 
+        JMenu edit = new JMenu("Edit");
+        edit.setMnemonic('E');
+        JMenuItem findInFiles = new JMenuItem("Find in Files…");
+        findInFiles.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
+        findInFiles.addActionListener(_ -> listener.onFindInFilesRequested());
+        edit.add(findInFiles);
+        JMenuItem goToFile = new JMenuItem("Go to File…");
+        goToFile.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
+        goToFile.addActionListener(_ -> listener.onGoToFileRequested());
+        edit.add(goToFile);
+
         JMenu view = new JMenu("View");
         view.setMnemonic('V');
         JMenu themeMenu = new JMenu("Theme");
@@ -260,6 +274,7 @@ public class MainFrame extends JFrame implements MainView {
         code.add(comment);
 
         bar.add(file);
+        bar.add(edit);
         bar.add(view);
         bar.add(code);
         bar.add(window);
@@ -472,6 +487,14 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
+    public SearchView search() {
+        if (searchDialog == null) {
+            searchDialog = new SearchDialog(this);
+        }
+        return searchDialog;
+    }
+
+    @Override
     public NewProjectView createNewProjectView() {
         return new NewProjectDialog(this);
     }
@@ -511,6 +534,9 @@ public class MainFrame extends JFrame implements MainView {
         console.applyTheme(newTheme);
         misode.applyTheme(newTheme);
         translations.applyTheme(newTheme);
+        if (searchDialog != null) {
+            searchDialog.applyTheme(newTheme);
+        }
         (switch (newTheme) {
             case INTELLIJ -> intellijItem;
             case INTELLIJ_DARK -> intellijDarkItem;

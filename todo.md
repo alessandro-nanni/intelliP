@@ -8,9 +8,10 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [ ] **PNG editor** `Opus`
 - [x] **CI/CD pipeline** to build the jar and wizard (@package.ps1)
 - [ ] **Basic git integration** `Opus`
-- [ ] **Find and replace**
-    - [ ] In the current file (`Ctrl+F`) `Sonnet`
-    - [ ] Across the project (`Ctrl+Shift+F`) `Sonnet`
+- [x] **Find and replace**
+    - [x] In the current file (`Ctrl+F`) `Sonnet`
+    - [x] Across the project (`Ctrl+Shift+F`) `Sonnet`
+    - [x] Search by file name (`Ctrl+Shift+N`)
 - [ ] **Blockbench Integration**: a webapp integration like misode 
 ## Quality of life
 

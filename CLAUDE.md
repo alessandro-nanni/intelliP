@@ -93,7 +93,7 @@ com.asdrucorp.intellip
 ├── IntelliPProperties        all intellip.* configuration (records with defaults)
 ├── app/                      IdeLauncher (opens the UI on the EDT), SwingUiExecutor, SpringAppLifecycle
 ├── minecraft/                MODEL: VersionManifestClient, DataGeneratorRunner, MinecraftDataService, events
-├── project/                  MODEL: ProjectGenerator, PackMcmeta, PackFormats, MinecraftWorlds, PackLinker,
+├── project/                  MODEL: ProjectSearch, ProjectGenerator, PackMcmeta, PackFormats, MinecraftWorlds, PackLinker,
 │                             GitInitializer, ProjectService, ProjectFiles, DirectoryWatcher
 │                             (plain Java, wired in app/ProjectConfiguration)
 ├── misode/                   MODEL: MisodeGenerators (misode's config.json → generator per file), MisodeCatalog, JsonSync
@@ -113,6 +113,7 @@ com.asdrucorp.intellip
     ├── explorer/             ProjectTreePanel (the sidebar), InlineNameEditor, ExplorerIcons
     ├── console/              ConsolePanel (the Minecraft log tool window), ConsoleIcons
     ├── lang/                 TranslationPanel (the translation table of a lang/ folder)
+    ├── search/               SearchDialog (Find in Files / Go to File window)
     ├── settings/             SettingsPanel (the Settings tab), SettingsIcons
     └── misode/               MisodePanel (embedded Chromium showing misode) + /misode/bridge.js
 ```
@@ -215,6 +216,19 @@ Rules. These are hard constraints; check every change against them:
   tab, and the header toggle switches back to the whole project. Each section keeps its own `JTree`, so expansion
   survives tab switches; revealing a file in another pack switches tabs.
 - Hidden names come from `intellip.explorer.exclude`.
+
+## Find and replace
+
+- **In a file**: `Ctrl+F` (selection seeds the text), `Ctrl+R` (adds the replace row), `F3` / `Shift+F3`, `Esc`. `ui/editor/FindBar`
+  sits above each `EditorPanel` and uses RSyntaxTextArea's `SearchEngine` (match case, words, regex, mark all). It only concerns
+  its own text area, so it is view-local and has no presenter.
+- **In the project / by file name**: Edit → Find in Files… (`Ctrl+Shift+F`) and Go to File… (`Ctrl+Shift+N`) open one non-modal
+  window (`SearchDialog`, modes `SearchView.Mode.TEXT` / `FILES`) driven by `SearchPresenter` over the plain-Java `ProjectSearch`.
+  Searches run off the EDT after 250 ms of quiet; a newer query drops older results. Open tabs are searched as typed.
+  Skips `intellip.explorer.exclude` names, links/junctions, binary and >4 MB files. File names: prefix, then contains, then
+  fuzzy letters in order; `*`/`?` wildcards; a `/` matches the path.
+- Replace All asks first, writes closed files to disk (UTF-8, line endings kept) and changes open files through their tab
+  (`EditorPresenter.replaceText(Path, String)`, saved). Regex replacements take `$1` groups; plain ones are literal.
 
 ## Minecraft log console (bottom tool window)
 

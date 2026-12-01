@@ -11,6 +11,7 @@ import com.asdrucorp.intellip.project.PackLinker;
 import com.asdrucorp.intellip.project.ProjectCreator;
 import com.asdrucorp.intellip.project.ProjectFiles;
 import com.asdrucorp.intellip.project.ProjectGenerator;
+import com.asdrucorp.intellip.project.ProjectSearch;
 import com.asdrucorp.intellip.project.ProjectService;
 import com.asdrucorp.intellip.project.RecentFolders;
 import org.springframework.context.annotation.Bean;
@@ -36,6 +37,11 @@ public class ProjectConfiguration {
     @Bean
     public ProjectFiles projectFiles(IntelliPProperties properties) {
         return new ProjectFiles(properties.explorer().exclude());
+    }
+
+    @Bean
+    public ProjectSearch projectSearch(IntelliPProperties properties) {
+        return new ProjectSearch(properties.explorer().exclude());
     }
 
     @Bean

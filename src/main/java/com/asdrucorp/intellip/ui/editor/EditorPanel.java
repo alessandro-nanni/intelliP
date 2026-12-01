@@ -52,6 +52,7 @@ public class EditorPanel extends JPanel implements EditorView {
     private final McFunctionCompletionProvider completions = new McFunctionCompletionProvider();
     private final DiagnosticsParser diagnostics = new DiagnosticsParser();
     private final AutoCompletion autoCompletion;
+    private final FindBar findBar = new FindBar(area);
     private LanguageSupport languageSupport;
     private Object hintTag;
 
@@ -101,6 +102,8 @@ public class EditorPanel extends JPanel implements EditorView {
         scrollPane.setBorder(BorderFactory.createEmptyBorder());
         add(scrollPane, BorderLayout.CENTER);
         add(new ErrorStrip(area), BorderLayout.EAST);
+        add(findBar, BorderLayout.NORTH);
+        installFindKeys();
 
         area.getDocument().addDocumentListener(new DocumentListener() {
             @Override
@@ -123,6 +126,26 @@ public class EditorPanel extends JPanel implements EditorView {
         interceptTab();
         area.addCaretListener(_ -> listener.onCaretMoved(area.getCaretLineNumber() + 1,
                 area.getCaretOffsetFromLineStart() + 1));
+    }
+
+    /** Ctrl+F finds, Ctrl+R finds and replaces, F3 / Shift+F3 step through the matches. */
+    private void installFindKeys() {
+        bindKey("find", KeyEvent.VK_F, KeyEvent.CTRL_DOWN_MASK, () -> findBar.open(false));
+        bindKey("replace", KeyEvent.VK_R, KeyEvent.CTRL_DOWN_MASK, () -> findBar.open(true));
+        bindKey("find-next", KeyEvent.VK_F3, 0, () -> findBar.step(true));
+        bindKey("find-previous", KeyEvent.VK_F3, KeyEvent.SHIFT_DOWN_MASK, () -> findBar.step(false));
+        bindKey("find-close", KeyEvent.VK_ESCAPE, 0, findBar::close);
+    }
+
+    private void bindKey(String name, int key, int modifiers, Runnable action) {
+        String id = "intellip-" + name;
+        area.getInputMap().put(KeyStroke.getKeyStroke(key, modifiers), id);
+        area.getActionMap().put(id, new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                action.run();
+            }
+        });
     }
 
     /** Tab goes to the presenter first (Tab shortcuts); when it declines, the editor's own Tab action runs. */

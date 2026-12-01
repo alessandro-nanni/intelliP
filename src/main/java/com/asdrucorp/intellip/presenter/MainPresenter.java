@@ -31,6 +31,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final MisodePresenter misodePresenter;
     private final TranslationPresenter translationPresenter;
     private final SettingsPresenter settingsPresenter;
+    private final SearchPresenter searchPresenter;
     private final DataPackIndexer dataPackIndexer;
     private final RecentFolders recentFolders;
     private final LanguageSupportProvider languages;
@@ -46,7 +47,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
                          ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
                          MisodePresenter misodePresenter, TranslationPresenter translationPresenter,
-                         SettingsPresenter settingsPresenter, DataPackIndexer dataPackIndexer,
+                         SettingsPresenter settingsPresenter, SearchPresenter searchPresenter, DataPackIndexer dataPackIndexer,
                          RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
                          AppLifecycle lifecycle, IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
@@ -56,6 +57,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         this.misodePresenter = misodePresenter;
         this.translationPresenter = translationPresenter;
         this.settingsPresenter = settingsPresenter;
+        this.searchPresenter = searchPresenter;
         this.dataPackIndexer = dataPackIndexer;
         this.recentFolders = recentFolders;
         this.languages = languages;
@@ -83,6 +85,40 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             @Override
             public void setWordWrap(boolean wordWrap) {
                 editorPresenter.setWordWrap(wordWrap);
+            }
+        });
+        searchPresenter.attach(view.search(), new SearchPresenter.Host() {
+            @Override
+            public Optional<Path> root() {
+                return projectTreePresenter.root();
+            }
+
+            @Override
+            public List<Path> openFiles() {
+                return editorPresenter.openFiles();
+            }
+
+            @Override
+            public Optional<String> openText(Path file) {
+                return editorPresenter.text(file);
+            }
+
+            @Override
+            public boolean replaceOpen(Path file, String text) {
+                return editorPresenter.replaceText(file, text);
+            }
+
+            @Override
+            public void open(Path file, int line) {
+                MainPresenter.this.openFile(file, true);
+                if (line > 0 && file.equals(editorPresenter.currentFile().orElse(null))) {
+                    editorPresenter.goToLine(line);
+                }
+            }
+
+            @Override
+            public void showStatus(String message) {
+                view.setBackgroundStatus(message, false);
             }
         });
         view.setGrammarDescription(languages.languageSupport().description());
@@ -204,6 +240,16 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     @Override
     public void onSettingsRequested() {
         settingsPresenter.open();
+    }
+
+    @Override
+    public void onFindInFilesRequested() {
+        searchPresenter.open(SearchView.Mode.TEXT);
+    }
+
+    @Override
+    public void onGoToFileRequested() {
+        searchPresenter.open(SearchView.Mode.FILES);
     }
 
     @Override
