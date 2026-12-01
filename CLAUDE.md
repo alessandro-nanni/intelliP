@@ -100,6 +100,7 @@ com.asdrucorp.intellip
 │                             (plain Java, wired in app/MisodeConfiguration)
 ├── gamelog/                  MODEL: LogTailer (PollingLogTailer), GameLogParser, LogEntry, GameSession, LogReference, GameOptions
 │                             (plain Java, wired in app/GameLogConfiguration)
+├── settings/                 MODEL: UserSettings, SettingsStore (~/.intellip/settings.json; plain Java, wired in app/SettingsConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers
 │   ├── json/                 JsonLanguageSupport, JsonDocument (parser), JsonLexer, JsonSchema(Builder/Codec), Shape
@@ -112,6 +113,7 @@ com.asdrucorp.intellip
     ├── explorer/             ProjectTreePanel (the sidebar), InlineNameEditor, ExplorerIcons
     ├── console/              ConsolePanel (the Minecraft log tool window), ConsoleIcons
     ├── lang/                 TranslationPanel (the translation table of a lang/ folder)
+    ├── settings/             SettingsPanel (the Settings tab), SettingsIcons
     └── misode/               MisodePanel (embedded Chromium showing misode) + /misode/bridge.js
 ```
 
@@ -158,6 +160,21 @@ Rules. These are hard constraints; check every change against them:
   symlinks, so `PackLinker` then creates all links in one elevated PowerShell (a single UAC prompt). Both pack
   targets are added to `allowed_symlinks.txt` (required since 1.20). Tests use `TestLinkers` and never elevate.
   Link and git failures are warnings, not errors.
+
+## Settings
+
+- The gear at the right of the title bar (after a glue in the embedded menu bar, so it sits next to the window buttons),
+  File → Settings… or Ctrl+Alt+S opens the **Settings tab**. `SettingsPresenter` drives the passive `SettingsPanel`; changes
+  apply at once (no Apply button) through `SettingsPresenter.Host` and are saved by `SettingsStore` to
+  `intellip.ui.settings-file` (`~/.intellip/settings.json`). `intellip.ui.*` (theme, tree-indent, word-wrap) are only the
+  defaults, also used by Restore Defaults. View → Theme goes through the same presenter, so it is saved too.
+- Settings: theme (installed before the frame exists: `IdeLauncher` asks `SettingsPresenter.theme()`), project tree indent
+  (pixels per level, `ProjectTreeView.setTreeIndent`, split over the tree UI's left/right child indents) and soft wrap
+  (`EditorView.setWordWrap`, applied by `EditorPresenter` to every tab and new ones).
+- The Settings tab is a **page** of `EditorTabsPanel`: page tabs follow the editors in the strip, are never reported to
+  `EditorTabsView.Listener` (the presenter's active tab stays the last editor), and `MainFrame` swaps its editor card for
+  the page's content (and hides the misode / Raw-Table switches) through `setPageHandler`. Selecting a file shows the editors
+  again; closing the page shows the last editor.
 
 ## Project tree (explorer sidebar)
 

@@ -6,6 +6,7 @@ import com.asdrucorp.intellip.presenter.MainView;
 import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
+import com.asdrucorp.intellip.presenter.SettingsView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.presenter.TranslationView;
 import com.asdrucorp.intellip.ui.console.ConsolePanel;
@@ -13,6 +14,8 @@ import com.asdrucorp.intellip.ui.editor.EditorTabsPanel;
 import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
 import com.asdrucorp.intellip.ui.lang.TranslationPanel;
 import com.asdrucorp.intellip.ui.misode.MisodePanel;
+import com.asdrucorp.intellip.ui.settings.SettingsIcons;
+import com.asdrucorp.intellip.ui.settings.SettingsPanel;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.FlatLaf;
 import org.springframework.context.annotation.Lazy;
@@ -23,6 +26,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
 import javax.swing.ImageIcon;
+import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
@@ -75,6 +79,12 @@ public class MainFrame extends JFrame implements MainView {
     private final CardLayout editorCards = new CardLayout();
     private final JPanel editorCardPanel = new JPanel(editorCards);
     private TranslationView.Mode translationMode = TranslationView.Mode.RAW;
+    /** The Settings tab's content, shown instead of the editors while its tab is selected. */
+    private final SettingsPanel settings;
+    private static final String SETTINGS_PAGE = "settings";
+    /** The page tab showing (see {@link EditorTabsPanel#openPage}), or null while an editor shows. */
+    private String shownPage;
+    private JComponent modeSwitches;
     private double misodeShare = 0.5;
     private final JCheckBoxMenuItem projectItem = new JCheckBoxMenuItem("Project", true);
     private final JCheckBoxMenuItem consoleItem = new JCheckBoxMenuItem("Minecraft Log", false);
@@ -105,9 +115,10 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     public MainFrame(EditorTabsPanel editors, ProjectTreePanel projectTree, ConsolePanel console, MisodePanel misode,
-                     TranslationPanel translations) {
+                     TranslationPanel translations, SettingsPanel settings) {
         super("intelliP");
         this.editors = editors;
+        this.settings = settings;
         this.translations = translations;
         this.projectTree = projectTree;
         this.console = console;
@@ -140,8 +151,12 @@ public class MainFrame extends JFrame implements MainView {
         switches.add(translations.modeSwitch());
         switches.add(misode.modeSwitch());
         tabStrip.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, switches);
+        modeSwitches = switches;
         editorCardPanel.add(editorSplit, TranslationView.Mode.RAW.name());
         editorCardPanel.add(translations, TranslationView.Mode.TABLE.name());
+        editorCardPanel.add(settings, SETTINGS_PAGE);
+        settings.setOpenHandler(() -> editors.openPage(SETTINGS_PAGE, "Settings", SettingsIcons.gear()));
+        editors.setPageHandler(this::showPage);
         JPanel editorArea = new JPanel(new BorderLayout());
         editorArea.add(tabStrip, BorderLayout.NORTH);
         editorArea.add(editorCardPanel, BorderLayout.CENTER);
@@ -185,6 +200,11 @@ public class MainFrame extends JFrame implements MainView {
         save.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK));
         save.addActionListener(_ -> listener.onSaveRequested());
         file.add(save);
+        file.addSeparator();
+        JMenuItem settingsItem = new JMenuItem("Settings…", SettingsIcons.gear());
+        settingsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK));
+        settingsItem.addActionListener(_ -> listener.onSettingsRequested());
+        file.add(settingsItem);
         file.addSeparator();
         JMenuItem exit = new JMenuItem("Exit");
         exit.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q, InputEvent.CTRL_DOWN_MASK));
@@ -243,6 +263,14 @@ public class MainFrame extends JFrame implements MainView {
         bar.add(view);
         bar.add(code);
         bar.add(window);
+        // Glue makes the embedded menu bar fill the title bar: what follows sits at the right, next to the window buttons.
+        bar.add(Box.createGlue());
+        JButton gear = new JButton(SettingsIcons.gear());
+        gear.setToolTipText("Settings (Ctrl+Alt+S)");
+        gear.setFocusable(false);
+        gear.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+        gear.addActionListener(_ -> listener.onSettingsRequested());
+        bar.add(gear);
         return bar;
     }
 
@@ -319,6 +347,11 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
+    public SettingsView settings() {
+        return settings;
+    }
+
+    @Override
     public Optional<Path> chooseFolder(String title, Path start) {
         JFileChooser chooser = new JFileChooser(start != null && Files.isDirectory(start) ? start.toFile() : null);
         chooser.setDialogTitle(title);
@@ -339,6 +372,7 @@ public class MainFrame extends JFrame implements MainView {
 
     @Override
     public void focusEditor() {
+        editors.showEditor();
         if (translationMode == TranslationView.Mode.TABLE) {
             translations.requestFocusInWindow();
         } else {
@@ -352,8 +386,20 @@ public class MainFrame extends JFrame implements MainView {
             return;
         }
         translationMode = mode;
-        editorCards.show(editorCardPanel, mode.name());
-        focusEditor();
+        if (shownPage == null) {
+            editorCards.show(editorCardPanel, mode.name());
+            focusEditor();
+        }
+    }
+
+    /** Shows a page tab's content (Settings) instead of the editors, or the editors again for {@code null}. */
+    private void showPage(String page) {
+        shownPage = page;
+        editorCards.show(editorCardPanel, page != null ? page : translationMode.name());
+        modeSwitches.setVisible(page == null);
+        if (page != null) {
+            settings.requestFocusInWindow();
+        }
     }
 
     /** Lays out the editor area for a misode mode, remembering how wide misode was. Presentation only. */

@@ -35,8 +35,22 @@ public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValu
         }
     }
 
-    /** @param theme {@code darcula} or {@code intellij} */
-    public record Ui(@DefaultValue("darcula") String theme) {
+    /**
+     * Defaults for the settings the user changes in the Settings tab; what the user picked there wins.
+     *
+     * @param theme        {@code darcula}, {@code intellij-dark} or {@code intellij}
+     * @param treeIndent   how far each level of the project tree is indented, in pixels
+     * @param wordWrap     wrap long lines in the editor
+     * @param settingsFile where the Settings tab keeps its values; blank means {@code ~/.intellip/settings.json}
+     */
+    public record Ui(@DefaultValue("darcula") String theme, @DefaultValue("18") int treeIndent,
+                     @DefaultValue("false") boolean wordWrap, @DefaultValue("") String settingsFile) {
+
+        public Path resolvedSettingsFile() {
+            return settingsFile.isBlank()
+                    ? Path.of(System.getProperty("user.home"), ".intellip", "settings.json")
+                    : Path.of(settingsFile);
+        }
     }
 
     /**

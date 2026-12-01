@@ -58,5 +58,8 @@ public interface EditorView {
     /** Moves the caret to the start of a 1-based line and scrolls it into view; out-of-range lines are clamped. */
     void goToLine(int line);
 
+    /** Wraps long lines at the editor's width instead of scrolling sideways. */
+    void setWordWrap(boolean wordWrap);
+
     void applyTheme(Theme theme);
 }

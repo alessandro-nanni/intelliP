@@ -14,8 +14,15 @@ intellip:
     # Blank = the JVM running the IDE
     java-executable: ""
   ui:
-    # darcula or intellij
+    # Defaults for the Settings tab (gear icon, top right); values picked there are kept in settings-file and win.
+    # darcula, intellij-dark or intellij
     theme: darcula
+    # How far each level of the project tree is indented, in pixels
+    tree-indent: 18
+    # Wrap long lines in the editor
+    word-wrap: false
+    # Blank = ~/.intellip/settings.json
+    settings-file: ""
   projects:
     # Default parent folder for new projects. Blank = ~/Documents/GitHub if it exists, else ~/IntelliPProjects
     location: ""

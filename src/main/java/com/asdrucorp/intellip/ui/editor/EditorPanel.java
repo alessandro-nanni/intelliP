@@ -313,6 +313,12 @@ public class EditorPanel extends JPanel implements EditorView {
     }
 
     @Override
+    public void setWordWrap(boolean wordWrap) {
+        area.setLineWrap(wordWrap);
+        area.setWrapStyleWord(true);
+    }
+
+    @Override
     public void applyTheme(Theme theme) {
         EditorTheme.apply(theme, area, scrollPane.getGutter());
         diagnostics.setColor(EditorTheme.errorColor(theme));

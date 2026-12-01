@@ -231,6 +231,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
     /** The selected tab's document, or null when no tab is open. */
     private volatile Document active;
     private long activations;
+    private boolean wordWrap;
     private CaretObserver caretObserver = (line, column) -> { };
     private IntConsumer problemObserver = count -> { };
     private Consumer<DocumentLink> linkObserver = link -> { };
@@ -520,6 +521,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
         Document document = new Document(editor, file, text);
         document.showTab();
         editor.setListener(document);
+        editor.setWordWrap(wordWrap);
         // The language goes first, so the text is never highlighted as another language.
         updateLanguage(document);
         editor.setText(text);
@@ -586,6 +588,12 @@ public class EditorPresenter implements EditorTabsView.Listener {
         }
         projectSupport = withProjectFiles(base);
         updateLanguages();
+    }
+
+    /** Wraps long lines in every tab, and in the tabs opened later, or stops wrapping them. */
+    public void setWordWrap(boolean wordWrap) {
+        this.wordWrap = wordWrap;
+        documents.forEach(document -> document.view.setWordWrap(wordWrap));
     }
 
     /**

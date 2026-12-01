@@ -20,6 +20,7 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [x] Typing `/blah` then `Tab` creates a sibling function of the current one (named `blah.mcfunction`). `Sonnet`
 - [x] `Ctrl+click` on a function that does not exist prompts to create it. `Sonnet`
 - [ ] Something to help navigating big json files, hide some stuff? Not sure
+
 ### Explorer
 
 - [ ] Show resource folder names that do not match real data pack or resource pack folders in *italic* (for example `lot_tables`, `advencementS`), to help prevent misspellings. `Sonnet`
@@ -31,8 +32,9 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ### Settings
 
-- [ ] Settings for the default theme and the sidebar indentation amount. `Sonnet`
+- [x] Settings for the default theme and the sidebar indentation amount. `Sonnet`
 - [ ] Project settings (change version, link world, ...), editable and settable after project creation. `Opus`
+- [x] Word Wrapping 
 
 ### Window and UI
 

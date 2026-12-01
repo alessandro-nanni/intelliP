@@ -1,8 +1,7 @@
 package com.asdrucorp.intellip.app;
 
-import com.asdrucorp.intellip.IntelliPProperties;
 import com.asdrucorp.intellip.presenter.MainPresenter;
-import com.asdrucorp.intellip.presenter.Theme;
+import com.asdrucorp.intellip.presenter.SettingsPresenter;
 import com.asdrucorp.intellip.ui.FlatLafThemes;
 import com.asdrucorp.intellip.ui.MainFrame;
 import org.springframework.beans.factory.ObjectProvider;
@@ -22,19 +21,20 @@ public class IdeLauncher {
 
     private final ObjectProvider<MainFrame> mainFrame;
     private final MainPresenter mainPresenter;
-    private final Theme theme;
+    private final SettingsPresenter settingsPresenter;
 
-    public IdeLauncher(ObjectProvider<MainFrame> mainFrame, MainPresenter mainPresenter, IntelliPProperties properties) {
+    public IdeLauncher(ObjectProvider<MainFrame> mainFrame, MainPresenter mainPresenter,
+                       SettingsPresenter settingsPresenter) {
         this.mainFrame = mainFrame;
         this.mainPresenter = mainPresenter;
-        this.theme = Theme.fromConfig(properties.ui().theme());
+        this.settingsPresenter = settingsPresenter;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     @Order(0)
     public void launch() {
         SwingUtilities.invokeLater(() -> {
-            FlatLafThemes.install(theme);
+            FlatLafThemes.install(settingsPresenter.theme());
             mainPresenter.attach(mainFrame.getObject());
         });
     }

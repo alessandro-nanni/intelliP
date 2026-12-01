@@ -16,6 +16,9 @@ public interface MainView {
         void onOpenFolderRequested();
 
         void onSaveRequested();
+
+        /** The gear icon in the title bar or File → Settings… was used. */
+        void onSettingsRequested();
     }
 
     void setListener(Listener listener);
@@ -33,6 +36,9 @@ public interface MainView {
 
     /** The translation table of language files, instead of the editor. */
     TranslationView translations();
+
+    /** The Settings tab. */
+    SettingsView settings();
 
     /** Asks for a folder to open; blocks until chosen or cancelled. */
     Optional<Path> chooseFolder(String title, Path start);

@@ -6,6 +6,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.icons.FlatTreeClosedIcon;
 import com.formdev.flatlaf.icons.FlatTreeOpenIcon;
 import com.formdev.flatlaf.ui.FlatTreeUI;
+import com.formdev.flatlaf.util.UIScale;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
@@ -36,6 +37,7 @@ import javax.swing.TransferHandler;
 import javax.swing.UIManager;
 import javax.swing.event.TreeExpansionEvent;
 import javax.swing.event.TreeWillExpandListener;
+import javax.swing.plaf.basic.BasicTreeUI;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeCellRenderer;
 import javax.swing.tree.DefaultTreeModel;
@@ -129,6 +131,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     private FileTree active;
     private Listener listener;
     private boolean silentExpand;
+    private int treeIndent = 18;
     /** Paths being dragged from a tree, so a drop knows it is a move and not an external copy. */
     private List<Path> dragging;
 
@@ -310,6 +313,12 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     }
 
     @Override
+    public void setTreeIndent(int treeIndent) {
+        this.treeIndent = treeIndent;
+        trees.values().forEach(tree -> tree.tree.setIndent(treeIndent));
+    }
+
+    @Override
     public void reveal(Path path) {
         FileTree tree = treeShowing(path);
         if (tree != null) {
@@ -376,12 +385,13 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     /** One section's tree: its folder is the hidden root, its children the top level. */
     private final class FileTree {
         final DefaultTreeModel model = new DefaultTreeModel(null, true);
-        final JTree tree = new HandlelessTree(model);
+        final HandlelessTree tree = new HandlelessTree(model);
         final JScrollPane scroll = new JScrollPane(tree);
         final InlineNameEditor nameEditor = new InlineNameEditor(tree);
         final Map<Path, FileNode> nodes = new HashMap<>();
 
         FileTree(Path root, String name) {
+            tree.setIndent(treeIndent);
             scroll.setBorder(BorderFactory.createEmptyBorder());
             tree.setRootVisible(false);
             // No expand arrows: a click anywhere on a folder's row opens or closes it (see mouseClicked).
@@ -725,8 +735,28 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
      * only. The UI is replaced on every theme change, so this survives switching between light and dark.
      */
     private static final class HandlelessTree extends JTree {
+        /** Pixels per level, unscaled; 0 keeps the look and feel's indent. */
+        private int indent;
+
         HandlelessTree(DefaultTreeModel model) {
             super(model);
+        }
+
+        /** Indents each level by {@code pixels} (scaled for HiDPI), split between the two child indents of the UI. */
+        void setIndent(int pixels) {
+            indent = pixels;
+            applyIndent();
+        }
+
+        private void applyIndent() {
+            if (indent > 0 && getUI() instanceof BasicTreeUI basic) {
+                int scaled = UIScale.scale(indent);
+                basic.setLeftChildIndent(scaled / 2);
+                basic.setRightChildIndent(scaled - scaled / 2);
+                invalidate();
+                revalidate();
+                repaint();
+            }
         }
 
         @Override
@@ -743,6 +773,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                                                   boolean isLeaf) {
                 }
             });
+            applyIndent();
             invalidate();
         }
     }

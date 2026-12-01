@@ -119,6 +119,10 @@ class ProjectTreePresenterTest {
             clipboard = text;
         }
 
+        @Override
+        public void setTreeIndent(int treeIndent) {
+        }
+
         List<String> names(Path directory) {
             return children.getOrDefault(directory, List.of()).stream().map(FileEntry::name).toList();
         }

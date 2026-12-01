@@ -30,12 +30,12 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final ConsolePresenter consolePresenter;
     private final MisodePresenter misodePresenter;
     private final TranslationPresenter translationPresenter;
+    private final SettingsPresenter settingsPresenter;
     private final DataPackIndexer dataPackIndexer;
     private final RecentFolders recentFolders;
     private final LanguageSupportProvider languages;
     private final UiExecutor ui;
     private final AppLifecycle lifecycle;
-    private final Theme initialTheme;
     private final Path projectsLocation;
     private final boolean reopenLast;
 
@@ -46,7 +46,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
                          ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
                          MisodePresenter misodePresenter, TranslationPresenter translationPresenter,
-                         DataPackIndexer dataPackIndexer,
+                         SettingsPresenter settingsPresenter, DataPackIndexer dataPackIndexer,
                          RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
                          AppLifecycle lifecycle, IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
@@ -55,12 +55,12 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         this.consolePresenter = consolePresenter;
         this.misodePresenter = misodePresenter;
         this.translationPresenter = translationPresenter;
+        this.settingsPresenter = settingsPresenter;
         this.dataPackIndexer = dataPackIndexer;
         this.recentFolders = recentFolders;
         this.languages = languages;
         this.ui = ui;
         this.lifecycle = lifecycle;
-        this.initialTheme = Theme.fromConfig(properties.ui().theme());
         this.projectsLocation = properties.projects().resolvedLocation();
         this.reopenLast = properties.projects().reopenLast();
     }
@@ -69,7 +69,22 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     public void attach(MainView view) {
         this.view = view;
         view.setListener(this);
-        view.applyTheme(initialTheme);
+        settingsPresenter.attach(view.settings(), new SettingsPresenter.Host() {
+            @Override
+            public void applyTheme(Theme theme) {
+                view.applyTheme(theme);
+            }
+
+            @Override
+            public void setTreeIndent(int treeIndent) {
+                view.projectTree().setTreeIndent(treeIndent);
+            }
+
+            @Override
+            public void setWordWrap(boolean wordWrap) {
+                editorPresenter.setWordWrap(wordWrap);
+            }
+        });
         view.setGrammarDescription(languages.languageSupport().description());
         view.setCaretPosition(1, 1);
         editorPresenter.setCaretObserver(view::setCaretPosition);
@@ -182,7 +197,12 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
 
     @Override
     public void onThemeSelected(Theme theme) {
-        view.applyTheme(theme);
+        settingsPresenter.onThemeChanged(theme);
+    }
+
+    @Override
+    public void onSettingsRequested() {
+        settingsPresenter.open();
     }
 
     @Override

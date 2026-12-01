@@ -119,4 +119,7 @@ public interface ProjectTreeView {
     void showError(String message);
 
     void copyToClipboard(String text);
+
+    /** How far each level of the tree is indented, in pixels (scaled by the view on HiDPI screens). */
+    void setTreeIndent(int treeIndent);
 }

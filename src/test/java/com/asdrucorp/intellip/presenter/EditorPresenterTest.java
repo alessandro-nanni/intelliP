@@ -31,6 +31,7 @@ class EditorPresenterTest {
         int line;
         int caret;
         Hint hint;
+        boolean wordWrap;
 
         @Override
         public void setListener(Listener listener) {
@@ -71,6 +72,11 @@ class EditorPresenterTest {
         @Override
         public void setCaret(int offset) {
             this.caret = offset;
+        }
+
+        @Override
+        public void setWordWrap(boolean wordWrap) {
+            this.wordWrap = wordWrap;
         }
 
         @Override
