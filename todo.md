@@ -13,6 +13,7 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
     - [x] Across the project (`Ctrl+Shift+F`) `Sonnet`
     - [x] Search by file name (`Ctrl+Shift+N`)
 - [ ] **Blockbench Integration**: a webapp integration like misode 
+- 
 ## Quality of life
 
 ### Editor
@@ -23,9 +24,9 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [ ] Something to help navigating big json files, hide some stuff? Not sure
 
 ### Explorer
-
+ 
 - [ ] Show resource folder names that do not match real data pack or resource pack folders in *italic* (for example `lot_tables`, `advencementS`), to help prevent misspellings. `Sonnet`
-- [ ] Use different folder icons per resource type (chest for loot tables, ...). `Haiku`
+- [x] Use different folder icons per resource type (chest for loot tables, ...). `Haiku`
 
 ### Minecraft integration
 
@@ -66,3 +67,4 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
   - Not stored in the project: `intellip.minecraft.version` defaults to `latest-release`, resolved at startup (26.3); a pre-release is never the latest release. Decide where the version should come from: the project's creation version, or the running game (the console already reads "Minecraft 26.4 Pre-Release 2").
 - [x] Wizard built from CI/CD isn't working
 - [x] Issues with mouse and keyobard focusing after using misode website. Mouse disappears
+- [ ] Fix any lag issues with big lists of UI elements, HTML components, non lazy lists...

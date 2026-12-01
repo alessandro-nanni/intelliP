@@ -205,7 +205,11 @@ Rules. These are hard constraints; check every change against them:
   gets the extension its folder implies (`NewFileExtensions`: `function/` → `.mcfunction`, `structure/` → `.nbt`, other data
   folders → `.json`, `textures/` → `.png`, `sounds/` → `.ogg`), shown greyed in the name box; typing a `.` keeps the name as is.
 - Folders have no expand arrows (`HandlelessTree`): a single click anywhere on the row opens or closes them. Files get an icon
-  per type (`FileTypeIcons`, by extension).
+  per type (`FileTypeIcons`, by extension). Folders get a colored icon with a symbol per resource kind (`FolderIcons`: chest
+  for loot tables, star for advancements, grid for recipes …). `FolderKind.of(name, ancestors)` is pure: only folders below
+  `data/<ns>/` or `assets/<ns>/` are recognized (plus `data`/`assets` themselves), sub folders keep the outermost kind
+  (`worldgen/structure` is worldgen, `tags/item` is tags). The folder right below `data/` or `assets/` is a namespace: creeper
+  face icon and a bold name. Unknown folders keep FlatLaf's plain folder.
 - Two-way sync: tree actions (create, rename, delete to trash, drag-and-drop move, external drops copy) change the
   disk, and `DirectoryWatcher` pushes outside changes back. Only folders the user expanded are listed and reported.
   On Windows the watcher uses one recursive `FILE_TREE` registration, because a handle per folder would stop Windows

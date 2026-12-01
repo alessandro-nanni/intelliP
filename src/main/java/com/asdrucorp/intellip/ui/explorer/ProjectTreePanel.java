@@ -3,8 +3,6 @@ package com.asdrucorp.intellip.ui.explorer;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.project.FileEntry;
 import com.formdev.flatlaf.FlatClientProperties;
-import com.formdev.flatlaf.icons.FlatTreeClosedIcon;
-import com.formdev.flatlaf.icons.FlatTreeOpenIcon;
 import com.formdev.flatlaf.ui.FlatTreeUI;
 import com.formdev.flatlaf.util.UIScale;
 import org.springframework.context.annotation.Lazy;
@@ -780,8 +778,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
 
     /** Labels rows with names and file type icons; placeholders blank. */
     private static final class Renderer extends DefaultTreeCellRenderer {
-        private final Icon folder = new FlatTreeClosedIcon();
-        private final Icon openFolder = new FlatTreeOpenIcon();
+        private final Icon folder = FolderIcons.plain();
         private final Icon file = FileTypeIcons.generic();
 
         @Override
@@ -801,9 +798,30 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                     setText(" ");
                     setIcon(node.directory ? folder : file);
                 }
-                case ROOT, ENTRY -> setIcon(node.directory ? (expanded ? openFolder : folder) : FileTypeIcons.forName(node.name));
+                case ROOT, ENTRY -> {
+                    if (node.directory) {
+                        List<String> ancestors = ancestorNames(node);
+                        setIcon(FolderIcons.forFolder(node.name, ancestors, expanded));
+                        if (FolderIcons.isNamespace(node.name, ancestors)) {
+                            setFont(tree.getFont().deriveFont(java.awt.Font.BOLD));
+                        }
+                    } else {
+                        setIcon(FileTypeIcons.forName(node.name));
+                    }
+                }
             }
             return this;
+        }
+
+        /** Names of the folders above {@code node}, outermost first; the project folder itself (the hidden root) is left out. */
+        private static List<String> ancestorNames(FileNode node) {
+            java.util.ArrayDeque<String> names = new java.util.ArrayDeque<>();
+            for (javax.swing.tree.TreeNode parent = node.getParent(); parent instanceof FileNode folder; parent = folder.getParent()) {
+                if (folder.kind != Kind.ROOT) {
+                    names.addFirst(folder.name);
+                }
+            }
+            return List.copyOf(names);
         }
     }
 
