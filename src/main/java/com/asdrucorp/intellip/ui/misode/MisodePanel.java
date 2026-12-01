@@ -16,6 +16,7 @@ import org.cef.browser.CefFrame;
 import org.cef.browser.CefMessageRouter;
 import org.cef.callback.CefQueryCallback;
 import org.cef.handler.CefDisplayHandlerAdapter;
+import org.cef.handler.CefFocusHandlerAdapter;
 import org.cef.handler.CefLifeSpanHandlerAdapter;
 import org.cef.handler.CefLoadHandler;
 import org.cef.handler.CefLoadHandlerAdapter;
@@ -40,12 +41,19 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.ToolTipManager;
 import javax.swing.UIManager;
+import java.awt.AWTEvent;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagLayout;
+import java.awt.KeyboardFocusManager;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.Window;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -120,6 +128,10 @@ public class MisodePanel extends JPanel implements MisodeView {
     private String theme = "dark";
     /** Read on the browser's thread when the bridge is injected. */
     private volatile String mirrorRoot;
+    /** Whether Chromium holds the keyboard; EDT only. */
+    private boolean browserFocused;
+    /** The Swing component that had the focus before the page took it; EDT only. */
+    private java.awt.Component focusBeforeBrowser;
 
     public MisodePanel() {
         super();
@@ -329,9 +341,81 @@ public class MisodePanel extends JPanel implements MisodeView {
                 return false;
             }
         });
+        client.addFocusHandler(new CefFocusHandlerAdapter() {
+            @Override
+            public void onGotFocus(CefBrowser source) {
+                SwingUtilities.invokeLater(MisodePanel.this::browserTookFocus);
+            }
+
+            @Override
+            public void onTakeFocus(CefBrowser source, boolean next) {
+                // Tabbing out of the page: CefClient moves the focus to the next Swing component itself.
+                SwingUtilities.invokeLater(() -> browserFocused = false);
+            }
+        });
         browser = client.createBrowser(url, false, false);
         pageHost.add(browser.getUIComponent(), BorderLayout.CENTER);
         pageHost.revalidate();
+        Toolkit.getDefaultToolkit().addAWTEventListener(this::returnFocusOnClick, AWTEvent.MOUSE_EVENT_MASK);
+    }
+
+    /**
+     * The page is a native child window: clicking it gives Chromium the Win32 keyboard focus without telling AWT, whose
+     * focus owner stays the editor. Clicking the editor again then changes nothing for AWT, so Chromium keeps the
+     * keyboard (and hides the mouse pointer while "typing"). Clearing AWT's focus owner here makes that click a real
+     * focus change, which takes the native focus back (the same handshake as JCEF's own sample browser).
+     */
+    private void browserTookFocus() {
+        if (browserFocused) {
+            return;
+        }
+        browserFocused = true;
+        KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        java.awt.Component owner = focus.getFocusOwner();
+        if (owner != null && !inBrowser(owner)) {
+            focusBeforeBrowser = owner;
+        }
+        focus.clearGlobalFocusOwner();
+    }
+
+    /**
+     * A mouse press anywhere outside the page while it holds the keyboard hands the keyboard back to Swing. AWT event
+     * listeners run before the component's own listeners, so a text area or tree that focuses itself on click still
+     * wins over the fallback to the component that had the focus before the page took it.
+     */
+    private void returnFocusOnClick(AWTEvent event) {
+        if (!browserFocused || browser == null || event.getID() != MouseEvent.MOUSE_PRESSED
+                || !(event instanceof MouseEvent press) || !(press.getSource() instanceof java.awt.Component target)) {
+            return;
+        }
+        // JCEF forwards the page's own mouse events to Swing with the window as their source: skip those by position.
+        java.awt.Component page = browser.getUIComponent();
+        if (inBrowser(target) || page.isShowing() && windowOf(target) == SwingUtilities.getWindowAncestor(page)
+                && pageBoundsOnScreen(page).contains(press.getLocationOnScreen())) {
+            return;
+        }
+        browserFocused = false;
+        browser.setFocus(false);
+        java.awt.Component fallback = focusBeforeBrowser;
+        if (fallback != null && fallback.isShowing()
+                && SwingUtilities.getWindowAncestor(fallback) == windowOf(target)) {
+            fallback.requestFocus();
+        } else if (target.isFocusable()) {
+            target.requestFocus();
+        }
+    }
+
+    private boolean inBrowser(java.awt.Component component) {
+        return browser != null && SwingUtilities.isDescendingFrom(component, browser.getUIComponent());
+    }
+
+    private static Rectangle pageBoundsOnScreen(java.awt.Component page) {
+        Point origin = page.getLocationOnScreen();
+        return new Rectangle(origin.x, origin.y, page.getWidth(), page.getHeight());
+    }
+
+    private static Window windowOf(java.awt.Component component) {
+        return component instanceof Window window ? window : SwingUtilities.getWindowAncestor(component);
     }
 
     private void receive(String request) {

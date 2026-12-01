@@ -50,3 +50,9 @@
     - [ ] Running should be relative to project root
     - [ ] On screen button to run all of them
     - [ ] Can be configured to run before reloading datapacks and resourcepacks
+
+## Bugs
+
+- [ ] Why is it saying minecraft 26.3 when im on 26.4 pre-2. Where is this stored? Was it mistakenly specified when creating project?
+- [x] Wizard built from CI/CD isn't working
+- [x] Issues with mouse and keyobard focusing after using misode website. Mouse disappears 

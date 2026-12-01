@@ -11,14 +11,23 @@ param(
     [ValidateSet('exe', 'msi', 'app-image')]
     [string]$Type = 'exe',
     [switch]$SkipBuild,
-    [switch]$PerUser   # install for the current user only (no admin prompt)
+    [switch]$PerUser,   # install for the current user only (no admin prompt)
+    # Installer version. Defaults to the pom version without -SNAPSHOT. jpackage derives the MSI ProductCode from the
+    # upgrade UUID and this version, so two installers with the same version are the same product: Windows Installer
+    # refuses the second one ("Another version of this product is already installed"). Give every build that will be
+    # installed over another one a higher version (CI passes major.minor.<run number>).
+    [string]$AppVersion
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 $pomVersion = ([xml](Get-Content pom.xml)).project.version
-$version = ($pomVersion -replace '-SNAPSHOT$', '')
+$version = if ($AppVersion) { $AppVersion } else { $pomVersion -replace '-SNAPSHOT$', '' }
+# MSI versions: up to three numbers (major and minor 0-255, build 0-65535); Windows Installer ignores anything after.
+if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)$' -or [int]$Matches[1] -gt 255 -or [int]$Matches[2] -gt 255 -or [int]$Matches[3] -gt 65535) {
+    throw "Invalid installer version '$version': expected major.minor.build (255.255.65535 at most)"
+}
 $jar = "target/intelliP-$pomVersion.jar"
 
 if (-not $SkipBuild) {
