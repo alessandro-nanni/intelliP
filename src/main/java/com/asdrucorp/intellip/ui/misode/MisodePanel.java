@@ -31,6 +31,7 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -198,14 +199,15 @@ public class MisodePanel extends JPanel implements MisodeView {
     private void createModeSwitch() {
         modeSwitch.setOpaque(false);
         ButtonGroup group = new ButtonGroup();
-        addModeButton(group, Mode.TEXT, "Text", "Editor only");
-        addModeButton(group, Mode.SPLIT, "Split", "Editor and misode side by side, synced as you type");
-        addModeButton(group, Mode.MISODE, "misode", "misode only");
+        addModeButton(group, Mode.TEXT, MisodeIcons.text(), "Text", "Editor only");
+        addModeButton(group, Mode.SPLIT, MisodeIcons.split(), "Split", "Editor and misode side by side, synced as you type");
+        addModeButton(group, Mode.MISODE, MisodeIcons.misode(), "misode", "misode only");
         modeSwitch.setVisible(false);
     }
 
-    private void addModeButton(ButtonGroup group, Mode mode, String label, String tooltip) {
-        JToggleButton button = new JToggleButton(label);
+    private void addModeButton(ButtonGroup group, Mode mode, Icon icon, String label, String tooltip) {
+        JToggleButton button = new JToggleButton(icon);
+        button.getAccessibleContext().setAccessibleName(label);
         button.setToolTipText(tooltip);
         button.setFocusable(false);
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);

@@ -430,6 +430,7 @@ public class MainFrame extends JFrame implements MainView {
 
     @Override
     public void open() {
+        setExtendedState(getExtendedState() | MAXIMIZED_BOTH);
         setVisible(true);
         editors.requestFocusInWindow();
     }

@@ -1,27 +1,29 @@
 # TODO
 
+Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP structure, `Opus` new subsystems with real design.
+
 ## Missing features
 
-- [ ] **Editor tabs**: draggable tabs for open files. Right-click menu: Close All, Close Others, New File, ...
-- [ ] **PNG editor**
-- [ ] **CI/CD pipeline** to build the jar and wizard (@package.ps1)
-- [ ] **Basic git integration**
+- [ ] **Editor tabs**: draggable tabs for open files. Right-click menu: Close All, Close Others, New File, ... `Sonnet`
+- [ ] **PNG editor** `Opus`
+- [x] **CI/CD pipeline** to build the jar and wizard (@package.ps1)
+- [ ] **Basic git integration** `Opus`
 - [ ] **Find and replace**
-    - [ ] In the current file (`Ctrl+F`)
-    - [ ] Across the project (`Ctrl+Shift+F`)
+    - [ ] In the current file (`Ctrl+F`) `Sonnet`
+    - [ ] Across the project (`Ctrl+Shift+F`) `Sonnet`
 
 ## Quality of life
 
 ### Editor
 
-- [ ] Typing `this` in a function argument, then `Tab`, replaces the text with the current function's location.
-- [ ] Typing `/blah` then `Tab` creates a sibling function of the current one (named `blah.mcfunction`).
-- [ ] `Ctrl+click` on a function that does not exist prompts to create it.
+- [ ] Typing `this` in a function argument, then `Tab`, replaces the text with the current function's location. `Sonnet`
+- [ ] Typing `/blah` then `Tab` creates a sibling function of the current one (named `blah.mcfunction`). `Sonnet`
+- [ ] `Ctrl+click` on a function that does not exist prompts to create it. `Sonnet`
 
 ### Explorer
 
-- [ ] Show resource folder names that do not match real data pack or resource pack folders in *italic* (for example `lot_tables`, `advencementS`), to help prevent misspellings.
-- [ ] Use different folder icons per resource type (chest for loot tables, ...).
+- [ ] Show resource folder names that do not match real data pack or resource pack folders in *italic* (for example `lot_tables`, `advencementS`), to help prevent misspellings. `Sonnet`
+- [ ] Use different folder icons per resource type (chest for loot tables, ...). `Haiku`
 
 ### Minecraft integration
 
@@ -29,30 +31,31 @@
 
 ### Settings
 
-- [ ] Settings for the default theme and the sidebar indentation amount.
-- [ ] Project settings (change version, link world, ...), editable and settable after project creation.
+- [ ] Settings for the default theme and the sidebar indentation amount. `Sonnet`
+- [ ] Project settings (change version, link world, ...), editable and settable after project creation. `Opus`
 
 ### Window and UI
 
-- [ ] Maximize the window by default.
-- [ ] Change the misode editor toggle buttons to icons.
+- [x] Maximize the window by default. `Haiku`
+- [x] Change the misode editor toggle buttons to icons. `Haiku`
 
 ### Language files
 
-- [ ] Better lang file UI:
+- [ ] Better lang file UI: `Opus`
   - [ ] Translation table for all languages (default `en_us`).
   - [ ] Highlight missing translations.
   - [ ] `Ctrl+click` on a missing translation prompts to add the default `en_us` value.
 
 ### Python runner
 
-- [ ] Register python files to be ran to generate files
+- [ ] Register python files to be ran to generate files `Sonnet`
     - [ ] Running should be relative to project root
     - [ ] On screen button to run all of them
     - [ ] Can be configured to run before reloading datapacks and resourcepacks
 
 ## Bugs
 
-- [ ] Why is it saying minecraft 26.3 when im on 26.4 pre-2. Where is this stored? Was it mistakenly specified when creating project?
+- [ ] Why is it saying minecraft 26.3 when im on 26.4 pre-2. Where is this stored? Was it mistakenly specified when creating project? `Sonnet`
+  - Not stored in the project: `intellip.minecraft.version` defaults to `latest-release`, resolved at startup (26.3); a pre-release is never the latest release. Decide where the version should come from: the project's creation version, or the running game (the console already reads "Minecraft 26.4 Pre-Release 2").
 - [x] Wizard built from CI/CD isn't working
-- [x] Issues with mouse and keyobard focusing after using misode website. Mouse disappears 
+- [x] Issues with mouse and keyobard focusing after using misode website. Mouse disappears
