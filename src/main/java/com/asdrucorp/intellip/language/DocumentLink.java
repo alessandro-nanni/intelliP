@@ -9,8 +9,9 @@ package com.asdrucorp.intellip.language;
  * @param path   the file it points at, relative to a pack's {@code data/} folder (or {@code assets/} for
  *               {@link Root#ASSETS}) with {@code /} separators, e.g. {@code my_pack/function/tick.mcfunction}
  * @param root   which folder {@code path} is relative to
+ * @param exists whether the project has that file; a link to a missing function is still reported, so Ctrl+click can offer to create it
  */
-public record DocumentLink(int start, int end, String target, String path, Root root) {
+public record DocumentLink(int start, int end, String target, String path, Root root, boolean exists) {
 
     /** The pack folder a link's path starts in. */
     public enum Root {
@@ -18,6 +19,11 @@ public record DocumentLink(int start, int end, String target, String path, Root 
         DATA,
         /** A resource pack's {@code assets/} folder. */
         ASSETS
+    }
+
+    /** A link to an existing file below {@code root}. */
+    public DocumentLink(int start, int end, String target, String path, Root root) {
+        this(start, end, target, path, root, true);
     }
 
     /** A link into a data pack. */

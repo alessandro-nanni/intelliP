@@ -16,9 +16,9 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ### Editor
 
-- [ ] Typing `this` in a function argument, then `Tab`, replaces the text with the current function's location. `Sonnet`
-- [ ] Typing `/blah` then `Tab` creates a sibling function of the current one (named `blah.mcfunction`). `Sonnet`
-- [ ] `Ctrl+click` on a function that does not exist prompts to create it. `Sonnet`
+- [x] Typing `this` in a function argument, then `Tab`, replaces the text with the current function's location. `Sonnet`
+- [x] Typing `/blah` then `Tab` creates a sibling function of the current one (named `blah.mcfunction`). `Sonnet`
+- [x] `Ctrl+click` on a function that does not exist prompts to create it. `Sonnet`
 
 ### Explorer
 

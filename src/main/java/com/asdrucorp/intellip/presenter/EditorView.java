@@ -18,6 +18,12 @@ public interface EditorView {
 
         /** The user Ctrl+clicked a link the language support reported ({@link LanguageSupport#linkAt}). */
         void onLinkActivated(DocumentLink link);
+
+        /**
+         * Tab was pressed with the caret at {@code caret} and nothing selected. Return true when the presenter used it
+         * (the view then inserts no tab); false leaves Tab to the editor.
+         */
+        boolean onTabPressed(String text, int caret);
     }
 
     void setListener(Listener listener);
@@ -29,6 +35,19 @@ public interface EditorView {
      * it can stay. Reported through {@link Listener#onTextChanged} like typing.
      */
     void replaceRange(int start, int end, String replacement);
+
+    /**
+     * What Tab would do for the text in {@code [start, end)}: the editor shows the word as a suggestion (dimmed, italic
+     * when {@code ghost}) and the message above it.
+     */
+    record Hint(int start, int end, String message, boolean ghost) {
+    }
+
+    /** Shows the Tab hint, or removes it when {@code hint} is null. */
+    void showHint(Hint hint);
+
+    /** Puts the caret at a document offset; out-of-range offsets are clamped. */
+    void setCaret(int offset);
 
     /** Language port used synchronously for highlighting and completion. */
     void setLanguageSupport(LanguageSupport languageSupport);

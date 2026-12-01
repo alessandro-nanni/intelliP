@@ -34,6 +34,9 @@ public interface MainView {
     /** Asks for a folder to open; blocks until chosen or cancelled. */
     Optional<Path> chooseFolder(String title, Path start);
 
+    /** Asks a yes/no question; blocks until answered. */
+    boolean confirm(String title, String message, String confirmLabel);
+
     void focusEditor();
 
     /** The active document's name, for the window title; null when no document is open. */

@@ -309,6 +309,13 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
+    public boolean confirm(String title, String message, String confirmLabel) {
+        Object[] options = {confirmLabel, "Cancel"};
+        return javax.swing.JOptionPane.showOptionDialog(this, message, title, javax.swing.JOptionPane.YES_NO_OPTION,
+                javax.swing.JOptionPane.QUESTION_MESSAGE, null, options, options[0]) == 0;
+    }
+
+    @Override
     public void focusEditor() {
         editors.requestFocusInWindow();
     }

@@ -357,17 +357,56 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         for (Reference reference : analyze(line).references()) {
             if (reference.start() <= column && column < reference.end()) {
                 String written = line.substring(reference.start(), reference.end());
-                return resolve(written, reference.kind())
-                        .map(path -> new DocumentLink(lineStart + reference.start(), lineStart + reference.end(),
-                                written, path));
+                int start = lineStart + reference.start();
+                int end = lineStart + reference.end();
+                Optional<String> path = builtIn.layout().path(written, reference.kind());
+                if (path.isPresent() && project.contains(path.get())) {
+                    return Optional.of(new DocumentLink(start, end, written, path.get()));
+                }
+                boolean creatable = path.isPresent() && DataPackLayout.FUNCTION.equals(reference.kind())
+                        && !written.startsWith("#") && written.indexOf(':') > 0 && !written.startsWith("minecraft:");
+                return creatable ? Optional.of(new DocumentLink(start, end, written, path.get(),
+                        DocumentLink.Root.DATA, false)) : Optional.empty();
             }
         }
         return Optional.empty();
     }
 
-    /** The project file a resource reference points at, relative to {@code data/}; empty if the project has none. */
-    private Optional<String> resolve(String written, String kindId) {
-        return builtIn.layout().path(written, kindId).filter(project::contains);
+    @Override
+    public Optional<Word> functionWordAt(String text, int caret) {
+        if (caret < 0 || caret > text.length()) {
+            return Optional.empty();
+        }
+        int lineStart = text.lastIndexOf('\n', caret - 1) + 1;
+        String line = text.substring(lineStart, caret);
+        int wordStart = Math.max(line.lastIndexOf(' '), line.lastIndexOf('\t')) + 1;
+        int first = firstNonWhitespace(line);
+        if (wordStart == 0 || wordStart >= line.length() || line.charAt(first) == '#' || line.charAt(first) == '$') {
+            return Optional.empty();
+        }
+        String typed = line.substring(first, wordStart);
+        ParseResults<ParseSource> parse = dispatcher.parse(typed, completionSource);
+        CommandNode<ParseSource> parent;
+        try {
+            parent = parse.getContext().findSuggestionContext(typed.length()).parent;
+        } catch (IllegalStateException e) {
+            return Optional.empty();
+        }
+        if (parent.getChildren().isEmpty() && parent.getRedirect() != null) {
+            parent = parent.getRedirect();
+        }
+        boolean function = parent.getChildren().stream().anyMatch(child -> child instanceof ArgumentCommandNode<ParseSource, ?> argument
+                && argument.getType() instanceof ResourceArgument resource
+                && DataPackLayout.FUNCTION.equals(resource.resourceKind()));
+        if (!function) {
+            return Optional.empty();
+        }
+        // The word is the whole token, whatever part of it the caret is in.
+        int end = caret;
+        while (end < text.length() && !Character.isWhitespace(text.charAt(end))) {
+            end++;
+        }
+        return Optional.of(new Word(lineStart + wordStart, end, text.substring(lineStart + wordStart, end)));
     }
 
     @Override

@@ -142,6 +142,16 @@ public class DataPackIndexer implements AutoCloseable {
         return Optional.empty();
     }
 
+    /**
+     * The {@code data/} folder new files go to: that of the pack holding {@code near} if there is one, else the first
+     * data pack's.
+     */
+    public Optional<Path> dataFolderFor(Path near) {
+        Optional<Path> own = packs.stream().map(pack -> pack.resolve("data"))
+                .filter(data -> near != null && near.toAbsolutePath().normalize().startsWith(data)).findFirst();
+        return own.or(() -> packs.stream().findFirst().map(pack -> pack.resolve("data")));
+    }
+
     /** The file at {@code assetPath} (relative to a resource pack's {@code assets/} folder) in the open project. */
     public Optional<Path> resolveAsset(String assetPath) {
         for (Path pack : resourcePacks) {

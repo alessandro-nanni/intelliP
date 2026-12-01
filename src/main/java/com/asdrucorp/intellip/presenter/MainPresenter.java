@@ -187,9 +187,34 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                 ? dataPackIndexer.resolveAsset(link.path()) : dataPackIndexer.resolve(link.path());
         if (target.isPresent() && Files.isRegularFile(target.get())) {
             openFile(target.get(), true);
+        } else if (!link.exists()) {
+            offerToCreate(link);
         } else {
             view.setBackgroundStatus("Cannot find " + link.target() + " (" + link.displayPath() + ") in the project", false);
         }
+    }
+
+    /** The function a link names does not exist: asks, then creates it in the data pack of the open file and opens it. */
+    private void offerToCreate(DocumentLink link) {
+        Optional<Path> data = dataPackIndexer.dataFolderFor(editorPresenter.currentFile().orElse(null));
+        if (data.isEmpty()) {
+            view.setBackgroundStatus("Cannot find " + link.target() + ": the project has no data pack to create it in", false);
+            return;
+        }
+        Path file = data.get().resolve(link.path()).normalize();
+        if (!file.startsWith(data.get())
+                || !view.confirm("Create function", link.target() + " does not exist.\n\nCreate " + link.displayPath() + "?", "Create")) {
+            return;
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            Files.createFile(file);
+        } catch (IOException | RuntimeException e) {
+            view.setBackgroundStatus("Cannot create " + link.target() + ": " + e.getMessage(), false);
+            return;
+        }
+        dataPackIndexer.refresh();
+        openFile(file, true);
     }
 
     /** Opens the file a link in the Minecraft log points at, at the line the error names. */

@@ -13,15 +13,29 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
 
+import javax.swing.AbstractAction;
+import javax.swing.Action;
 import javax.swing.BorderFactory;
+import javax.swing.KeyStroke;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.event.HyperlinkEvent;
 import javax.swing.text.BadLocationException;
+import javax.swing.text.Highlighter;
+import javax.swing.text.JTextComponent;
 import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.util.List;
 
 /**
@@ -39,6 +53,7 @@ public class EditorPanel extends JPanel implements EditorView {
     private final DiagnosticsParser diagnostics = new DiagnosticsParser();
     private final AutoCompletion autoCompletion;
     private LanguageSupport languageSupport;
+    private Object hintTag;
 
     private Listener listener = new Listener() {
         @Override
@@ -51,6 +66,11 @@ public class EditorPanel extends JPanel implements EditorView {
 
         @Override
         public void onLinkActivated(DocumentLink link) {
+        }
+
+        @Override
+        public boolean onTabPressed(String text, int caret) {
+            return false;
         }
     };
 
@@ -100,8 +120,28 @@ public class EditorPanel extends JPanel implements EditorView {
         });
         area.setLinkGenerator((textArea, offset) -> languageSupport == null ? null
                 : languageSupport.linkAt(textArea.getText(), offset).map(this::linkResult).orElse(null));
+        interceptTab();
         area.addCaretListener(_ -> listener.onCaretMoved(area.getCaretLineNumber() + 1,
                 area.getCaretOffsetFromLineStart() + 1));
+    }
+
+    /** Tab goes to the presenter first (Tab shortcuts); when it declines, the editor's own Tab action runs. */
+    private void interceptTab() {
+        KeyStroke tab = KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0);
+        Object name = area.getInputMap().get(tab);
+        Action original = name == null ? null : area.getActionMap().get(name);
+        Object key = name == null ? "intellip-tab" : name;
+        area.getInputMap().put(tab, key);
+        area.getActionMap().put(key, new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                boolean handled = area.getSelectionStart() == area.getSelectionEnd()
+                        && listener.onTabPressed(area.getText(), area.getCaretPosition());
+                if (!handled && original != null) {
+                    original.actionPerformed(e);
+                }
+            }
+        });
     }
 
     /**
@@ -167,6 +207,75 @@ public class EditorPanel extends JPanel implements EditorView {
         } finally {
             area.endAtomicEdit();
         }
+    }
+
+    @Override
+    public void showHint(Hint hint) {
+        if (hintTag != null) {
+            area.getHighlighter().removeHighlight(hintTag);
+            hintTag = null;
+        }
+        if (hint != null && hint.start() < hint.end() && hint.end() <= area.getDocument().getLength()) {
+            try {
+                hintTag = area.getHighlighter().addHighlight(hint.start(), hint.end(), new HintPainter(hint));
+            } catch (BadLocationException e) {
+                hintTag = null;
+            }
+        }
+        area.repaint();
+    }
+
+    /**
+     * Draws the word a Tab press would replace as a dimmed italic suggestion, with a small label above it (below on the
+     * first visible row) saying what Tab does.
+     */
+    private final class HintPainter implements Highlighter.HighlightPainter {
+        private final Hint hint;
+
+        HintPainter(Hint hint) {
+            this.hint = hint;
+        }
+
+        @Override
+        public void paint(Graphics g, int p0, int p1, Shape bounds, JTextComponent c) {
+            try {
+                Rectangle from = area.modelToView2D(p0).getBounds();
+                Rectangle to = area.modelToView2D(p1).getBounds();
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                if (hint.ghost()) {
+                    g2.setColor(area.getBackground());
+                    g2.fillRect(from.x, from.y, to.x - from.x, from.height);
+                    g2.setFont(area.getFont().deriveFont(Font.ITALIC));
+                    g2.setColor(withAlpha(area.getForeground(), 120));
+                    g2.drawString(area.getText(p0, p1 - p0), from.x, from.y + g2.getFontMetrics().getAscent());
+                }
+                Font small = area.getFont().deriveFont(Font.PLAIN, Math.max(10f, area.getFont().getSize2D() - 2f));
+                g2.setFont(small);
+                FontMetrics metrics = g2.getFontMetrics();
+                int width = metrics.stringWidth(hint.message()) + 12;
+                int height = metrics.getHeight() + 4;
+                int y = from.y - height - 2 >= area.getVisibleRect().y ? from.y - height - 2 : from.y + from.height + 2;
+                g2.setColor(area.getCurrentLineHighlightColor());
+                g2.fillRoundRect(from.x, y, width, height, 6, 6);
+                g2.setColor(withAlpha(area.getForeground(), 90));
+                g2.drawRoundRect(from.x, y, width, height, 6, 6);
+                g2.setColor(area.getForeground());
+                g2.drawString(hint.message(), from.x + 6, y + 2 + metrics.getAscent());
+                g2.dispose();
+            } catch (BadLocationException e) {
+                // The text changed under the hint; the presenter replaces it with the caret move that follows.
+            }
+        }
+    }
+
+    private static Color withAlpha(Color color, int alpha) {
+        return new Color(color.getRed(), color.getGreen(), color.getBlue(), alpha);
+    }
+
+    @Override
+    public void setCaret(int offset) {
+        area.setCaretPosition(Math.clamp(offset, 0, area.getDocument().getLength()));
     }
 
     @Override

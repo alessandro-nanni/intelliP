@@ -43,6 +43,18 @@ public interface LanguageSupport {
         return Optional.empty();
     }
 
+    /** A word the user may expand with Tab: where it is in the document and what was written. */
+    record Word(int start, int end, String text) {
+    }
+
+    /**
+     * The word that ends at {@code caret} when a function id is expected there ({@code function this},
+     * {@code function /sibling}); empty elsewhere. The Tab shortcuts of the editor start from it.
+     */
+    default Optional<Word> functionWordAt(String text, int caret) {
+        return Optional.empty();
+    }
+
     /**
      * This language support, also suggesting the resources of the open project's data packs.
      *

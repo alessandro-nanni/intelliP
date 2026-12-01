@@ -64,7 +64,7 @@ class DocumentLinkTest {
     void noLinkWithoutAProjectFile() {
         // Built into the game (in the server jar), missing, or not a resource reference at all.
         assertThat(linkAt("advancement grant @s only minecraft:story/root", "story")).isEmpty();
-        assertThat(linkAt("function my_pack:missing", "missing")).isEmpty();
+        assertThat(linkAt("loot give @s loot my_pack:missing", "missing")).isEmpty();
         assertThat(linkAt("say my_pack:tick", "my_pack")).isEmpty();
         assertThat(linkAt("function my_pack:tick", "function")).isEmpty();
         assertThat(support.linkAt("function my_pack:tick", 999)).isEmpty();
@@ -75,5 +75,23 @@ class DocumentLinkTest {
         String text = "say a\r\nfunction my_pack:tick\r\n";
 
         assertThat(linkAt(text, "tick").orElseThrow().end()).isEqualTo(text.indexOf("\r\n", 7));
+    }
+
+    @Test
+    void missingFunctionStillLinksButIsMarkedMissing() {
+        DocumentLink link = linkAt("function my_pack:nope", "nope").orElseThrow();
+
+        assertThat(link.exists()).isFalse();
+        assertThat(link.path()).isEqualTo("my_pack/function/nope.mcfunction");
+    }
+
+    @Test
+    void functionWordIsFoundOnlyInFunctionArguments() {
+        assertThat(support.functionWordAt("function this", 13)).contains(new LanguageSupport.Word(9, 13, "this"));
+        // Caret inside the word: the word is still the whole token.
+        assertThat(support.functionWordAt("function /test", 11)).contains(new LanguageSupport.Word(9, 14, "/test"));
+        assertThat(support.functionWordAt("execute as @s run function /x", 29))
+                .contains(new LanguageSupport.Word(27, 29, "/x"));
+        assertThat(support.functionWordAt("say this", 8)).isEmpty();
     }
 }

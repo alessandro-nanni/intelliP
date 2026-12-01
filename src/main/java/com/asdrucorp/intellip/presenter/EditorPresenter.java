@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.presenter;
 
+import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.Diagnostic;
 import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
@@ -122,6 +123,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
         public void onCaretMoved(int newLine, int newColumn) {
             line = newLine;
             column = newColumn;
+            showTabHint(this);
             if (this == active) {
                 caretObserver.caretMoved(newLine, newColumn);
             }
@@ -131,6 +133,86 @@ public class EditorPresenter implements EditorTabsView.Listener {
         public void onLinkActivated(DocumentLink link) {
             linkObserver.accept(link);
         }
+
+        @Override
+        public boolean onTabPressed(String newText, int caret) {
+            return expandFunctionWord(this, newText, caret);
+        }
+    }
+
+    /** What Tab would do: replace {@code word} with {@code replacement}, creating {@code create} first if not null. */
+    private record TabExpansion(LanguageSupport.Word word, String replacement, Path create) {
+    }
+
+    /**
+     * Tab shortcuts in a function argument: {@code this} becomes the open function's id, and {@code /name} the id of a
+     * sibling function (same folder), which is created if missing.
+     */
+    private Optional<TabExpansion> tabExpansion(Document document, String text, int caret) {
+        Path file = document.file;
+        if (file == null || document.language == null) {
+            return Optional.empty();
+        }
+        Optional<LanguageSupport.Word> word = document.language.functionWordAt(text, caret);
+        DataPackLayout layout = document.language.dataPackLayout();
+        Optional<DataPackLayout.ResourceFile> own = layout.dataPath(file.toString()).flatMap(layout::locate)
+                .filter(resource -> !resource.tag() && DataPackLayout.FUNCTION.equals(resource.kind().id()));
+        if (word.isEmpty() || own.isEmpty()) {
+            return Optional.empty();
+        }
+        String id = own.get().id();
+        String written = word.get().text();
+        if (written.equals("this")) {
+            return Optional.of(new TabExpansion(word.get(), id, null));
+        }
+        if (!written.startsWith("/") || written.length() < 2 || written.endsWith("/")) {
+            return Optional.empty();
+        }
+        int colon = id.indexOf(':');
+        int slash = id.lastIndexOf('/');
+        String folder = slash > colon ? id.substring(0, slash + 1) : id.substring(0, colon + 1);
+        String name = written.substring(1);
+        Path sibling = file.resolveSibling(name + own.get().kind().extension());
+        return Optional.of(new TabExpansion(word.get(), folder + name, Files.notExists(sibling) ? sibling : null));
+    }
+
+    private boolean expandFunctionWord(Document document, String text, int caret) {
+        Optional<TabExpansion> expansion = tabExpansion(document, text, caret);
+        if (expansion.isEmpty()) {
+            return false;
+        }
+        TabExpansion tab = expansion.get();
+        if (tab.create() != null) {
+            try {
+                Files.createDirectories(tab.create().getParent());
+                Files.createFile(tab.create());
+            } catch (IOException | RuntimeException e) {
+                messageObserver.accept("Could not create " + tab.create().getFileName() + ": " + e.getMessage());
+                return false;
+            }
+        }
+        document.view.showHint(null);
+        document.view.replaceRange(tab.word().start(), tab.word().end(), tab.replacement());
+        document.view.setCaret(tab.word().start() + tab.replacement().length());
+        return true;
+    }
+
+    /** Tells the editor what Tab would do at the caret, so it can show it. */
+    private void showTabHint(Document document) {
+        String text = document.text;
+        int offset = 0;
+        for (int i = 1; i < document.line && offset >= 0; i++) {
+            int newline = text.indexOf('\n', offset);
+            offset = newline < 0 ? -1 : newline + 1;
+        }
+        EditorView.Hint hint = null;
+        if (offset >= 0 && offset + document.column - 1 <= text.length()) {
+            int caret = offset + document.column - 1;
+            hint = tabExpansion(document, text, caret).map(tab -> new EditorView.Hint(tab.word().start(),
+                    tab.word().end(), (tab.create() != null ? "Tab: create function " : "Tab: insert ") + tab.replacement(),
+                    tab.create() != null)).orElse(null);
+        }
+        document.view.showHint(hint);
     }
 
     private final LanguageSupportProvider languages;

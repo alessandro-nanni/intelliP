@@ -279,6 +279,10 @@ Rules. These are hard constraints; check every change against them:
 - Links exist only for files in the **project's** packs. Vanilla targets live inside the server jar and are not linked.
 - `start` must be the start of the resource token: RSyntaxTextArea underlines the token whose offset equals
   `LinkGeneratorResult.getSourceOffset()`.
+- A function reference with no file still links (`DocumentLink.exists` false, not for `minecraft:` or tags): Ctrl+click asks to create it
+  in the pack of the open file (`MainPresenter.offerToCreate`).
+- Tab in a function argument (`LanguageSupport.functionWordAt`, `EditorView.Listener.onTabPressed`): `this` becomes the open function's
+  id, `/name` the id of a sibling function, created if missing.
 - The view's `LinkGenerator` asks the language port (Ctrl+hover underline, Ctrl+click) and sends the click to
   `Listener.onLinkActivated`. `EditorPresenter` forwards it to `MainPresenter`, which resolves the path in the project's
   packs (`DataPackIndexer.resolve`) and opens the file. The view does not resolve files.
