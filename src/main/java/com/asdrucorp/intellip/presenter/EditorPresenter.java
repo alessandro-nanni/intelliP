@@ -236,6 +236,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
     private IntConsumer problemObserver = count -> { };
     private Consumer<DocumentLink> linkObserver = link -> { };
     private Consumer<String> messageObserver = message -> { };
+    private Consumer<Path> newFileObserver = folder -> { };
     private Runnable tabsObserver = () -> { };
     private DocumentObserver documentObserver = new DocumentObserver() {
         @Override
@@ -488,6 +489,25 @@ public class EditorPresenter implements EditorTabsView.Listener {
     @Override
     public void onCloseAllRequested() {
         List.copyOf(documents).forEach(this::close);
+    }
+
+    @Override
+    public void onTabMoved(EditorView editor, int index) {
+        byView(editor).ifPresent(document -> {
+            documents.remove(document);
+            documents.add(Math.clamp(index, 0, documents.size()), document);
+            tabsObserver.run();
+        });
+    }
+
+    @Override
+    public void onNewFileRequested(EditorView editor) {
+        byView(editor).map(document -> document.file).map(Path::getParent).ifPresent(newFileObserver);
+    }
+
+    /** Receives the folder of the tab on which the user chose New File. */
+    public void setNewFileObserver(Consumer<Path> observer) {
+        this.newFileObserver = observer;
     }
 
     /** Saves {@code document} if modified and closes its tab; a file that cannot be saved stays open. */

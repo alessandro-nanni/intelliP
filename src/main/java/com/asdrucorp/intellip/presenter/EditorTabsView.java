@@ -18,6 +18,12 @@ public interface EditorTabsView {
         void onCloseOthersRequested(EditorView editor);
 
         void onCloseAllRequested();
+
+        /** The user dragged the tab of {@code editor} to {@code index} (0 = first); the view already shows it there. */
+        void onTabMoved(EditorView editor, int index);
+
+        /** The user asked for a new file from the tab menu of {@code editor}. */
+        void onNewFileRequested(EditorView editor);
     }
 
     void setListener(Listener listener);

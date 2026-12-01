@@ -193,7 +193,9 @@ Rules. These are hard constraints; check every change against them:
   that cannot be saved stays open. Closing the active tab shows the one active before it.
 - The tab strip carries no content (`JTabbedPane` tabs with `null` components): `MainFrame` lays it out above the
   editor/misode split, so the single misode browser stays put across tab switches.
-- Close button (Alt-click: close others), middle click, tab menu (Close, Close Other Tabs, Close All Tabs), Window →
+- Tabs are draggable (`EditorTabsPanel.drag` moves the tab live, then `Listener.onTabMoved` reorders the presenter's
+  documents; page tabs stay after the editors). The tab menu's New File… asks `ProjectTreePresenter` to create in the file's folder.
+- Close button (Alt-click: close others), middle click, tab menu (Close, Close Other Tabs, Close All Tabs, New File…), Window →
   Close Tab (Ctrl+F4), Select Next/Previous Tab (Alt+Right / Alt+Left). Renames and moves update every affected tab;
   deleted files keep their text, marked "(deleted)".
 - One debounced analysis job re-analyzes every tab marked stale, so switching tabs never drops a pending analysis.

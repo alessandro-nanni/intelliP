@@ -4,7 +4,7 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ## Missing features
 
-- [ ] **Editor tabs**: draggable tabs for open files. Right-click menu: Close All, Close Others, New File, ... `Sonnet`
+- [x] **Editor tabs**: draggable tabs for open files. Right-click menu: Close All, Close Others, New File, ... `Sonnet`
 - [ ] **PNG editor** `Opus`
 - [x] **CI/CD pipeline** to build the jar and wizard (@package.ps1)
 - [ ] **Basic git integration** `Opus`

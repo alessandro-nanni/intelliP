@@ -471,6 +471,38 @@ class EditorPresenterTest {
     }
 
     @Test
+    void draggingATabReordersTheOpenFilesAndNewTabsOpenRightOfTheActiveOne(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.mcfunction"), "say a");
+        Path b = Files.writeString(dir.resolve("b.mcfunction"), "say b");
+        Path c = Files.writeString(dir.resolve("c.mcfunction"), "say c");
+        Path d = Files.writeString(dir.resolve("d.mcfunction"), "say d");
+        presenter.attach(tabs);
+        presenter.openFile(a);
+        presenter.openFile(b);
+        presenter.openFile(c);
+
+        tabs.listener.onTabMoved(tabs.tab("c.mcfunction"), 0);
+        assertThat(presenter.openFiles()).containsExactly(c, a, b);
+
+        presenter.openFile(a);
+        presenter.openFile(d);
+        assertThat(presenter.openFiles()).containsExactly(c, a, d, b);
+    }
+
+    @Test
+    void newFileFromATabMenuAsksForTheFilesFolder(@TempDir Path dir) throws IOException {
+        Path a = Files.writeString(dir.resolve("a.mcfunction"), "say a");
+        List<Path> asked = new ArrayList<>();
+        presenter.setNewFileObserver(asked::add);
+        presenter.attach(tabs);
+        presenter.openFile(a);
+
+        tabs.listener.onNewFileRequested(tabs.tab("a.mcfunction"));
+
+        assertThat(asked).containsExactly(dir);
+    }
+
+    @Test
     void aTabThatCannotBeSavedStaysOpen(@TempDir Path dir) throws IOException {
         Path folder = Files.createDirectories(dir.resolve("folder"));
         Path a = Files.writeString(folder.resolve("a.mcfunction"), "say a");

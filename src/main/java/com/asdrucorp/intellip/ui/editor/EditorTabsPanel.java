@@ -83,7 +83,17 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         @Override
         public void onCloseAllRequested() {
         }
+
+        @Override
+        public void onTabMoved(EditorView editor, int index) {
+        }
+
+        @Override
+        public void onNewFileRequested(EditorView editor) {
+        }
     };
+    /** The editor whose tab the user is dragging, or null. */
+    private EditorPanel dragged;
 
     public EditorTabsPanel() {
         setLayout(cards);
@@ -133,11 +143,15 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         strip.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
-                popup(e);
+                if (!popup(e) && SwingUtilities.isLeftMouseButton(e)) {
+                    int index = strip.indexAtLocation(e.getX(), e.getY());
+                    dragged = index >= 0 && !isPage(index) ? editors.get(index) : null;
+                }
             }
 
             @Override
             public void mouseReleased(MouseEvent e) {
+                dragged = null;
                 if (popup(e)) {
                     return;
                 }
@@ -151,9 +165,41 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
                 }
             }
         });
+        strip.addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                drag(e);
+            }
+        });
     }
 
-    /** Shows the tab menu (Close, Close Other Tabs, Close All Tabs) for a popup trigger on a tab. */
+    /** Moves the dragged editor's tab to the editor tab under the mouse. Pages stay after the editors. */
+    private void drag(MouseEvent e) {
+        EditorPanel editor = dragged;
+        int target = strip.indexAtLocation(e.getX(), e.getY());
+        int from = editors.indexOf(editor);
+        if (editor == null || from < 0 || target < 0 || target >= editors.size() || target == from) {
+            return;
+        }
+        String title = strip.getTitleAt(from);
+        Icon icon = strip.getIconAt(from);
+        String tooltip = strip.getToolTipTextAt(from);
+        java.awt.Color foreground = strip.getForegroundAt(from);
+        updating = true;
+        try {
+            strip.removeTabAt(from);
+            strip.insertTab(title, icon, null, tooltip, target);
+            strip.setForegroundAt(target, foreground == strip.getForeground() ? null : foreground);
+            strip.setSelectedIndex(target);
+        } finally {
+            updating = false;
+        }
+        editors.remove(from);
+        editors.add(target, editor);
+        listener.onTabMoved(editor, target);
+    }
+
+    /** Shows the tab menu (Close, Close Other Tabs, Close All Tabs, New File) for a popup trigger on a tab. */
     private boolean popup(MouseEvent e) {
         int index = strip.indexAtLocation(e.getX(), e.getY());
         if (!e.isPopupTrigger() || index < 0) {
@@ -179,9 +225,13 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         others.addActionListener(_ -> listener.onCloseOthersRequested(editor));
         JMenuItem all = new JMenuItem("Close All Tabs");
         all.addActionListener(_ -> listener.onCloseAllRequested());
+        JMenuItem newFile = new JMenuItem("New File…");
+        newFile.addActionListener(_ -> listener.onNewFileRequested(editor));
         menu.add(close);
         menu.add(others);
         menu.add(all);
+        menu.addSeparator();
+        menu.add(newFile);
         menu.show(strip, e.getX(), e.getY());
         return true;
     }

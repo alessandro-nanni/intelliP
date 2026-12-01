@@ -90,6 +90,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         editorPresenter.setCaretObserver(view::setCaretPosition);
         editorPresenter.setProblemObserver(view::setProblemCount);
         editorPresenter.setLinkObserver(this::openLink);
+        editorPresenter.setNewFileObserver(projectTreePresenter::onNewFileRequested);
         editorPresenter.setMessageObserver(message -> view.setBackgroundStatus(message, false));
         editorPresenter.setTabsObserver(this::rememberOpenFiles);
         misodePresenter.setStatusObserver(view::setBackgroundStatus);
