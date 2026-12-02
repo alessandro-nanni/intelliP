@@ -260,6 +260,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         consolePresenter.setLinkObserver(this::openConsoleLink);
         consolePresenter.attach(view.console());
         view.open();
+        view.setRecentProjects(recentFolders.list());
         if (reopenLast) {
             recentFolders.list().stream().findFirst().ifPresent(this::openFolder);
         }
@@ -344,6 +345,16 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     }
 
     @Override
+    public void onRecentProjectSelected(Path folder) {
+        if (java.nio.file.Files.isDirectory(folder)) {
+            openFolder(folder);
+        } else {
+            view.setBackgroundStatus("Folder no longer exists: " + folder, false);
+            view.setRecentProjects(recentFolders.list());
+        }
+    }
+
+    @Override
     public void openFolderRequested() {
         onOpenFolderRequested();
     }
@@ -357,6 +368,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         misodePresenter.setProject(folder);
         projectSettingsPresenter.projectOpened(folder);
         recentFolders.opened(folder);
+        view.setRecentProjects(recentFolders.list());
         view.setBackgroundStatus("Opened " + folder, false);
         reopenFiles(folder);
     }

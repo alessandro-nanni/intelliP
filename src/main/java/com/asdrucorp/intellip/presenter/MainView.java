@@ -17,6 +17,9 @@ public interface MainView {
 
         void onOpenFolderRequested();
 
+        /** File → Recent Projects → an entry. */
+        void onRecentProjectSelected(Path folder);
+
         void onSaveRequested();
 
         /** The gear icon in the title bar or File → Settings… was used. */
@@ -73,6 +76,9 @@ public interface MainView {
 
     /** The active document's name, for the window title; null when no document is open. */
     void setDocumentName(String name);
+
+    /** The File → Recent Projects entries, most recent first. */
+    void setRecentProjects(java.util.List<Path> folders);
 
     /** The open project's name, or {@code null} for none. */
     void setProjectName(String name);

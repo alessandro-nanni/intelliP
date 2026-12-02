@@ -117,6 +117,7 @@ public class MainFrame extends JFrame implements MainView {
     private final JLabel problems = new JLabel();
     private final JLabel grammar = new JLabel();
     private final JLabel caret = new JLabel();
+    private final JMenu recentMenu = new JMenu("Recent Projects");
     private final JRadioButtonMenuItem darculaItem = new JRadioButtonMenuItem("Darcula");
     private final JRadioButtonMenuItem intellijDarkItem = new JRadioButtonMenuItem("IntelliJ Dark");
     private final JRadioButtonMenuItem intellijItem = new JRadioButtonMenuItem("IntelliJ Light");
@@ -225,6 +226,9 @@ public class MainFrame extends JFrame implements MainView {
                 .setMnemonic('P');
         file.add(keyed(new JMenuItem("Open Folder…"), KeyAction.OPEN_FOLDER, () -> listener.onOpenFolderRequested()))
                 .setMnemonic('O');
+        recentMenu.setMnemonic('R');
+        recentMenu.setEnabled(false);
+        file.add(recentMenu);
         file.add(keyed(new JMenuItem("Save"), KeyAction.SAVE, () -> listener.onSaveRequested()));
         file.addSeparator();
         file.add(keyed(new JMenuItem("Settings…", SettingsIcons.gear()), KeyAction.SETTINGS,
@@ -510,6 +514,18 @@ public class MainFrame extends JFrame implements MainView {
     public void setDocumentName(String name) {
         documentName = name;
         updateTitle();
+    }
+
+    @Override
+    public void setRecentProjects(List<Path> folders) {
+        recentMenu.removeAll();
+        for (Path folder : folders) {
+            Path name = folder.getFileName();
+            JMenuItem item = new JMenuItem(name == null ? folder.toString() : name + "  (" + folder + ")");
+            item.addActionListener(_ -> listener.onRecentProjectSelected(folder));
+            recentMenu.add(item);
+        }
+        recentMenu.setEnabled(!folders.isEmpty());
     }
 
     @Override
