@@ -144,6 +144,23 @@ public final class SnbtArgument extends TextArgument {
         return checks(document.root()).stream().filter(problem -> !problem.error()).toList();
     }
 
+    /**
+     * The ids this argument names where the game reads an id of a registry or data pack kind ({@code DeathLootTable}),
+     * in {@code line[start, end)}; empty for anything but plain NBT of a known target.
+     */
+    public List<NbtChecker.Found> references(String line, int start, int end, ArgumentContext context) {
+        if (nbt == null || pathMode) {
+            return List.of();
+        }
+        NbtTargets.Target target = NbtTargets.find(context, nbt.schemas(), false);
+        if (target == null) {
+            return List.of();
+        }
+        SnbtDocument document = SnbtDocument.parse(line, start, end);
+        return document.firstProblem() != null ? List.of()
+                : nbt.references(document.root(), target.type(), target.owner());
+    }
+
     @Override
     public void highlight(String line, int start, int end, TokenSink sink) {
         StructureLexer.lexSnbt(line, start, end, sink, pathMode);

@@ -21,6 +21,7 @@ class EntityNbtArgumentTest {
         zombie.put("NoAI", new NbtType.Scalar(NbtType.Kind.BOOLEAN, true));
         zombie.put("Health", new NbtType.Scalar(NbtType.Kind.FLOAT, true));
         zombie.put("CustomName", NbtType.TEXT);
+        zombie.put("DeathLootTable", new NbtType.Ref("minecraft:loot_table"));
         NbtType.Compound brain = new NbtType.Compound(true, true);
         brain.put("memories", new NbtType.MapOf(NbtType.ANY));
         zombie.put("Brain", brain);
@@ -51,6 +52,19 @@ class EntityNbtArgumentTest {
 
     private List<String> complete(String line) {
         return support.complete(line, line.length()).items().stream().map(CompletionItem::label).toList();
+    }
+
+    @Test
+    void idsTheGameReadsAreLinks() {
+        LanguageSupport project = support.withDataPackFiles(List.of("my_pack/loot_table/boss.json"));
+        String summon = "summon zombie ~ ~ ~ {DeathLootTable:\"my_pack:boss\"}";
+        String block = "setblock ~ ~ ~ chest{LootTable:\"my_pack:boss\"}";
+
+        assertThat(project.linkAt(summon, summon.indexOf("boss"))).map(DocumentLink::path)
+                .contains("my_pack/loot_table/boss.json");
+        assertThat(project.linkAt(block, block.indexOf("boss"))).map(DocumentLink::path)
+                .contains("my_pack/loot_table/boss.json");
+        assertThat(project.linkAt(summon, summon.indexOf("NoAI"))).isEmpty();
     }
 
     @Test

@@ -8,9 +8,15 @@ package com.asdrucorp.intellip.language.json;
  * @param registry whether {@code id} is a registry of {@code registries.json}, whose entries are known exactly; data pack
  *                 kinds also take the project's own files
  * @param tags     whether tags ({@code #minecraft:logs}) are written here
+ * @param extension whether the files of a resource pack folder are written with their extension ({@code
+ *                  "file": "minecraft:font/ascii.png"}), as vanilla does at this position
  * @param strict   whether every string vanilla writes here is an entry of a registry, so an unknown one is worth a warning
  */
-public record Reference(String id, boolean registry, boolean tags, boolean strict) {
+public record Reference(String id, boolean registry, boolean tags, boolean strict, boolean extension) {
+
+    public Reference(String id, boolean registry, boolean tags, boolean strict) {
+        this(id, registry, tags, strict, false);
+    }
 
     /**
      * {@code minecraft:item -> item}, {@code minecraft:worldgen/biome -> worldgen/biome}, {@code mapper:item_models ->

@@ -48,6 +48,17 @@ class DocumentLinkTest {
     }
 
     @Test
+    void componentValuesNamingResourcePackFilesLink() {
+        LanguageSupport withAssets = support.withResourcePackFiles(List.of("demo/font/neon.json"));
+        String snbt = "tellraw @a {text:\"hi\",font:\"demo:neon\"}";
+        String json = "tellraw @a {\"text\": \"hi\", \"font\": \"demo:neon\"}";
+
+        assertThat(withAssets.linkAt(snbt, snbt.indexOf("neon")).map(DocumentLink::path)).contains("demo/font/neon.json");
+        assertThat(withAssets.linkAt(json, json.indexOf("neon")).map(DocumentLink::path)).contains("demo/font/neon.json");
+        assertThat(support.linkAt(snbt, snbt.indexOf("neon"))).isEmpty();
+    }
+
+    @Test
     void linkStartsAtTheTokenRSyntaxTextAreaUnderlines() {
         String line = "function my_pack:tick";
         int start = linkAt(line, "tick").orElseThrow().start();

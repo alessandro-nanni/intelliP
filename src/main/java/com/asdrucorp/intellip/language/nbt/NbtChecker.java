@@ -37,12 +37,26 @@ public final class NbtChecker {
     public List<ComponentChecker.Problem> check(SnbtNode node, NbtType type, String owner) {
         List<ComponentChecker.Problem> problems = new ArrayList<>();
         if (node != null && type != null) {
-            check(node, type, owner, problems, 0);
+            check(node, type, owner, problems, new ArrayList<>(), 0);
         }
         return problems;
     }
 
-    private void check(SnbtNode node, NbtType type, String owner, List<ComponentChecker.Problem> problems, int depth) {
+    /** A string the game reads as an id of {@code kind} (a registry or data pack kind): {@code DeathLootTable}. */
+    public record Found(int start, int end, String value, String kind) {
+    }
+
+    /** The ids {@code node} names where the game reads one ({@code minecraft:loot_table}), with where they are written. */
+    public List<Found> references(SnbtNode node, NbtType type, String owner) {
+        List<Found> refs = new ArrayList<>();
+        if (node != null && type != null) {
+            check(node, type, owner, new ArrayList<>(), refs, 0);
+        }
+        return refs;
+    }
+
+    private void check(SnbtNode node, NbtType type, String owner, List<ComponentChecker.Problem> problems,
+                       List<Found> refs, int depth) {
         if (depth > MAX_DEPTH || node == null) {
             return;
         }
@@ -68,13 +82,13 @@ public final class NbtChecker {
                                 + "'" + (name == null ? "" : " of " + name)
                                 + " is saved by the game but never read: setting it does nothing", false));
                     } else {
-                        check(entry.value(), field, name, problems, depth + 1);
+                        check(entry.value(), field, name, problems, refs, depth + 1);
                     }
                 }
             }
             case NbtType.ListOf(NbtType element, boolean strict) -> {
                 switch (node) {
-                    case SnbtNode.ListNode list -> list.elements().forEach(e -> check(e, element, owner, problems, depth + 1));
+                    case SnbtNode.ListNode list -> list.elements().forEach(e -> check(e, element, owner, problems, refs, depth + 1));
                     case SnbtNode.ArrayNode _ -> {
                     }
                     default -> {
@@ -86,7 +100,7 @@ public final class NbtChecker {
             }
             case NbtType.MapOf(NbtType value) -> {
                 if (node instanceof SnbtNode.Compound compound) {
-                    compound.entries().forEach(entry -> check(entry.value(), value, owner, problems, depth + 1));
+                    compound.entries().forEach(entry -> check(entry.value(), value, owner, problems, refs, depth + 1));
                 }
             }
             case NbtType.Scalar(NbtType.Kind kind, boolean strict) -> {
@@ -101,7 +115,12 @@ public final class NbtChecker {
                     }
                 }
             }
-            case NbtType.Ref _, NbtType.Any _ -> {
+            case NbtType.Ref(String registry) -> {
+                if (node instanceof SnbtNode.Text text && text.quoted() && !text.value().isBlank()) {
+                    refs.add(new Found(text.start(), text.end(), text.value(), registry));
+                }
+            }
+            case NbtType.Any _ -> {
             }
         }
     }

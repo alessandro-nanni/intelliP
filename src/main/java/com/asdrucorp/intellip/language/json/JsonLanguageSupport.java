@@ -527,10 +527,11 @@ public final class JsonLanguageSupport implements LanguageSupport {
             String assetFolder = AssetKinds.folder(reference.id());
             if (assetFolder != null) {
                 // a resource pack file: the project's first, then the client jar's
-                for (String id : assets.ids(assetFolder)) {
+                for (String id : reference.extension() ? assets.fileIds(assetFolder) : assets.ids(assetFolder)) {
                     addValue(items, id, assetFolder + " · resource pack", typed, quoted, closed);
                 }
-                for (String id : json.vanillaAssets().ids(assetFolder)) {
+                for (String id : reference.extension() ? json.vanillaAssets().fileIds(assetFolder)
+                        : json.vanillaAssets().ids(assetFolder)) {
                     addValue(items, id, assetFolder + " · vanilla", typed, quoted, closed);
                 }
                 continue;
@@ -697,7 +698,10 @@ public final class JsonLanguageSupport implements LanguageSupport {
             }
             String assetFolder = AssetKinds.folder(reference.id());
             if (assetFolder != null && !string.value().startsWith("#")) {
-                Optional<String> asset = assets.file(assetFolder, RegistryData.normalize(string.value()));
+                String normalized = RegistryData.normalize(string.value());
+                Optional<String> asset = reference.extension()
+                        ? Optional.of(normalized.replaceFirst(":", "/" + assetFolder + "/")).filter(assets::contains)
+                        : assets.file(assetFolder, normalized);
                 if (asset.isPresent()) {
                     return Optional.of(new DocumentLink(string.start(), string.end(), string.value(), asset.get(),
                             DocumentLink.Root.ASSETS));
@@ -709,17 +713,22 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 return Optional.of(new DocumentLink(string.start(), string.end(), string.value(), target.get()));
             }
         }
-        AssetFolder folder = namesAssets(shapes) ? assetFolder(path) : null;
         String id = RegistryData.normalize(string.value());
         int colon = id.indexOf(':');
-        if (folder == null || colon == id.length() - 1 || string.value().startsWith("#")) {
+        if (!namesAssets(shapes) || colon == id.length() - 1 || string.value().startsWith("#")) {
             return Optional.empty();
         }
-        String asset = id.substring(0, colon) + "/" + folder.name() + "/" + id.substring(colon + 1) + folder.extension();
-        return assets.contains(asset)
-                ? Optional.of(new DocumentLink(string.start(), string.end(), string.value(), asset,
-                DocumentLink.Root.ASSETS))
-                : Optional.empty();
+        // the folders the keys around the value suggest, innermost first: the first that has the file wins
+        // ("particle" would be the particles folder, but in a model's "textures" it names a texture)
+        for (AssetFolder folder : assetFolders(path)) {
+            String asset = id.substring(0, colon) + "/" + folder.name() + "/" + id.substring(colon + 1)
+                    + folder.extension();
+            if (assets.contains(asset)) {
+                return Optional.of(new DocumentLink(string.start(), string.end(), string.value(), asset,
+                        DocumentLink.Root.ASSETS));
+            }
+        }
+        return Optional.empty();
     }
 
     /**
@@ -735,30 +744,10 @@ public final class JsonLanguageSupport implements LanguageSupport {
     record AssetFolder(String name, String extension) {
     }
 
-    private static final List<String> ASSET_EXTENSIONS = List.of(".json", ".png", ".ogg");
-
-    /**
-     * The resource pack folder that values of {@code key} name, if the project has files there: the key's name or its
-     * first word, plural like the game's folders ({@code item_model -> items}, {@code texture -> textures}).
-     */
+    /** The resource pack folder that values of {@code key} name, if the project has files there ({@link AssetNames}). */
     AssetFolder assetFolder(String key) {
-        if (key == null || assets.isEmpty()) {
-            return null;
-        }
-        String id = componentKey(key);
-        String name = id.substring(id.indexOf(':') + 1);
-        int underscore = name.indexOf('_');
-        List<String> words = underscore > 0 ? List.of(name, name.substring(0, underscore)) : List.of(name);
-        for (String word : words) {
-            for (String folder : List.of(word + "s", word)) {
-                for (String extension : ASSET_EXTENSIONS) {
-                    if (!assets.ids(folder, extension).isEmpty()) {
-                        return new AssetFolder(folder, extension);
-                    }
-                }
-            }
-        }
-        return null;
+        return AssetNames.folder(assets, key).map(folder -> new AssetFolder(folder.name(), folder.extension()))
+                .orElse(null);
     }
 
     /**
@@ -767,17 +756,24 @@ public final class JsonLanguageSupport implements LanguageSupport {
      * a file of the folder the open file is in.
      */
     AssetFolder assetFolder(List<Step> path) {
+        List<AssetFolder> folders = assetFolders(path);
+        return folders.isEmpty() ? null : folders.getFirst();
+    }
+
+    /** Every folder {@link #assetFolder(List)} would consider, innermost key first, without repeats. */
+    List<AssetFolder> assetFolders(List<Step> path) {
+        List<AssetFolder> found = new ArrayList<>();
         for (int i = path.size() - 1; i >= 0; i--) {
             String key = path.get(i).key();
             if (key == null) {
                 continue;
             }
             AssetFolder folder = key.equals("parent") && i == path.size() - 1 ? ownAssetFolder() : assetFolder(key);
-            if (folder != null) {
-                return folder;
+            if (folder != null && !found.contains(folder)) {
+                found.add(folder);
             }
         }
-        return null;
+        return found;
     }
 
     /** The folder below {@code assets/<namespace>/} the open file is in ({@code models}), if it has files of its type. */

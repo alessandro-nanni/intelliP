@@ -24,12 +24,14 @@ class AssetSchemaTest {
             "minecraft/models/item/stick.json", "{\"parent\": \"minecraft:item/generated\", \"textures\": {\"layer0\": \"minecraft:item/stick\"}}",
             "minecraft/models/item/diamond.json", "{\"parent\": \"minecraft:item/generated\", \"textures\": {\"layer0\": \"minecraft:item/diamond\"}}",
             "minecraft/items/stick.json", "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"minecraft:item/stick\"}}",
-            "minecraft/items/diamond.json", "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"minecraft:item/diamond\"}}");
+            "minecraft/items/diamond.json", "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"minecraft:item/diamond\"}}",
+            "minecraft/font/default.json", "{\"providers\": [{\"type\": \"bitmap\", \"file\": \"minecraft:font/ascii.png\", \"chars\": [\"a\"]}]}");
 
     private static final DataPackContents VANILLA_FILES = DataPackContents.of(List.of(
             "minecraft/models/item/generated.json", "minecraft/models/item/stick.json", "minecraft/models/item/diamond.json",
             "minecraft/items/stick.json", "minecraft/items/diamond.json",
-            "minecraft/textures/item/stick.png", "minecraft/textures/item/diamond.png"));
+            "minecraft/textures/item/stick.png", "minecraft/textures/item/diamond.png", "minecraft/textures/font/ascii.png",
+            "minecraft/font/default.json"));
 
     private static McFunctionLanguageSupport languages() {
         CodecType.Dispatch itemModel = new CodecType.Dispatch("type", new CodecType.Ref("mapper:item_models", false));
@@ -77,6 +79,18 @@ class AssetSchemaTest {
         assertThat(labels(withProject, "{\"textures\": {\"layer0\": \"demo:|\"}}")).containsExactly("demo:item/wand");
         assertThat(withProject.linkAt(text, text.indexOf("wand"))).map(DocumentLink::path)
                 .contains("demo/textures/item/wand.png");
+    }
+
+    @Test
+    void valuesWrittenWithTheirExtensionLinkToo() {
+        String font = "/p/assets/demo/font/icons.json";
+        LanguageSupport support = file(font, "demo/textures/font/icons.png");
+        String text = "{\"providers\": [{\"type\": \"bitmap\", \"file\": \"demo:font/icons.png\", \"chars\": [\"a\"]}]}";
+
+        assertThat(support.linkAt(text, text.indexOf("icons"))).map(DocumentLink::path)
+                .contains("demo/textures/font/icons.png");
+        assertThat(labels(support, "{\"providers\": [{\"type\": \"bitmap\", \"file\": \"demo:|\"}]}"))
+                .containsExactly("demo:font/icons.png");
     }
 
     @Test

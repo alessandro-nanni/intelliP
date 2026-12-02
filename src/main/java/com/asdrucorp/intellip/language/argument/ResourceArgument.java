@@ -174,6 +174,29 @@ public final class ResourceArgument extends TextArgument {
         return items.check(line, open, groupEnd - 1);
     }
 
+    /** The ids the {@code {nbt}} of a block names ({@code DeathLootTable} of a spawner's entity, …); see {@link #warnings}. */
+    public List<com.asdrucorp.intellip.language.nbt.NbtChecker.Found> references(String line, int start, int end) {
+        int brace = start;
+        while (brace < end && line.charAt(brace) != '{' && line.charAt(brace) != '[') {
+            brace++;
+        }
+        if (brace < end && line.charAt(brace) == '[') {
+            brace = Readers.findGroupEnd(line, brace, end);
+        }
+        if (brace < 0 || brace >= end || line.charAt(brace) != '{') {
+            return List.of();
+        }
+        com.asdrucorp.intellip.language.nbt.NbtType.Compound blockEntity = blockEntity(line, start);
+        if (blockEntity == null) {
+            return List.of();
+        }
+        com.asdrucorp.intellip.language.snbt.SnbtDocument document =
+                com.asdrucorp.intellip.language.snbt.SnbtDocument.parse(line, brace, end);
+        return document.firstProblem() != null ? List.of()
+                : nbt.references(document.root(), blockEntity, RegistryData.normalize(
+                line.substring(start, idEnd(line, start, line.length()))));
+    }
+
     /** The {@code {nbt}} of a block, from {@code brace} to {@code end}, checked against its block entity. */
     private List<com.asdrucorp.intellip.language.component.ComponentChecker.Problem> blockNbt(String line, int start,
                                                                                             int brace, int end) {

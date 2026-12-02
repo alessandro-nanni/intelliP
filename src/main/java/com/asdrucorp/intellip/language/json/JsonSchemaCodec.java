@@ -32,7 +32,7 @@ import java.util.TreeMap;
 public final class JsonSchemaCodec {
 
     /** Bumped whenever learning changes, so caches of older builds are learned again. */
-    public static final int FORMAT = 12;
+    public static final int FORMAT = 13;
 
     private JsonSchemaCodec() {
     }
@@ -164,7 +164,7 @@ public final class JsonSchemaCodec {
         if (shape.reference != null) {
             Reference reference = shape.reference;
             writer.name("r").beginArray().value(reference.id()).value(reference.registry()).value(reference.tags())
-                    .value(reference.strict()).endArray();
+                    .value(reference.strict()).value(reference.extension()).endArray();
         }
         if (shape.range != null) {
             NumberRange range = shape.range;
@@ -297,11 +297,12 @@ public final class JsonSchemaCodec {
                     boolean registry = reader.nextBoolean();
                     boolean tags = reader.nextBoolean();
                     boolean strict = reader.nextBoolean();
+                    boolean extension = reader.peek() == JsonToken.BOOLEAN && reader.nextBoolean();
                     while (reader.peek() != JsonToken.END_ARRAY) {
                         reader.skipValue();
                     }
                     reader.endArray();
-                    shape.reference = new Reference(id, registry, tags, strict);
+                    shape.reference = new Reference(id, registry, tags, strict, extension);
                 }
                 case "g" -> {
                     reader.beginArray();

@@ -172,7 +172,8 @@ public final class JsonSchemaBuilder {
         }
         for (Map.Entry<String, Shape> root : roots.entrySet()) {
             collapseMaps(root.getValue(), componentTargets);
-            resolve(root.getValue(), "", "", root.getKey().startsWith(AssetKinds.PREFIX) ? assetResolver : resolver, done);
+            // data pack files name resource pack files too (a variant's texture, an advancement's background)
+            resolve(root.getValue(), "", "", assetResolver, done);
         }
         Map<String, Map<String, Shape>> tables = Map.of();
         if (!codecRecords.isEmpty() || !codecRoots.isEmpty() || !codecVariants.isEmpty() || !codecFolders.isEmpty()) {
@@ -492,7 +493,7 @@ public final class JsonSchemaBuilder {
 
     private static Reference lenient(Reference reference) {
         return reference == null ? null
-                : new Reference(reference.id(), reference.registry(), reference.tags(), false);
+                : new Reference(reference.id(), reference.registry(), reference.tags(), false, reference.extension());
     }
 
     /** Matches the strings of a position against every registry and data pack kind. */
@@ -500,7 +501,7 @@ public final class JsonSchemaBuilder {
 
         private static final Pattern ID = Pattern.compile("([a-z0-9_.-]+:)?[a-z0-9_./-]+");
 
-        private record Source(String id, boolean registry, int size, String name) {
+        private record Source(String id, boolean registry, int size, String name, boolean extension) {
         }
 
         private final Map<String, List<Source>> elements = new HashMap<>();
@@ -511,6 +512,10 @@ public final class JsonSchemaBuilder {
             for (String folder : assets.folders()) {
                 List<String> ids = assets.ids(folder);
                 index(elements, ids, source(AssetKinds.PREFIX + folder, false, ids.size()));
+                // some positions write the file name, extension included: "file": "minecraft:font/ascii.png"
+                List<String> files = assets.fileIds(folder);
+                Source named = source(AssetKinds.PREFIX + folder, false, files.size(), true);
+                index(elements, files, named);
             }
             for (Map.Entry<String, List<String>> registry : registries.registries().entrySet()) {
                 Source source = source(registry.getKey(), true, registry.getValue().size());
@@ -532,8 +537,12 @@ public final class JsonSchemaBuilder {
         }
 
         private static Source source(String id, boolean registry, int size) {
+            return source(id, registry, size, false);
+        }
+
+        private static Source source(String id, boolean registry, int size, boolean extension) {
             String path = id.substring(id.indexOf(':') + 1);
-            return new Source(id, registry, size, path.substring(path.lastIndexOf('/') + 1));
+            return new Source(id, registry, size, path.substring(path.lastIndexOf('/') + 1), extension);
         }
 
         private static void index(Map<String, List<Source>> index, List<String> ids, Source source) {
@@ -587,7 +596,7 @@ public final class JsonSchemaBuilder {
                 return null;
             }
             // Strict only when every vanilla string here is a known entry or tag: then an unknown one is a mistake.
-            return new Reference(best.id(), best.registry(), sawTag, best.registry() && score == values.size());
+            return new Reference(best.id(), best.registry(), sawTag, best.registry() && score == values.size(), best.extension());
         }
     }
 }

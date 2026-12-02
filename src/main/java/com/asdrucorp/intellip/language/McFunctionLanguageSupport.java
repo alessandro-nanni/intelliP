@@ -187,7 +187,10 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     }
 
     /** A parsed argument that names a data pack resource of {@code kind}: the id, with its {@code #} if a tag. */
-    record Reference(int start, int end, String kind) {
+    record Reference(int start, int end, String kind, String value) {
+        Reference(int start, int end, String kind) {
+            this(start, end, kind, null);
+        }
     }
 
     record Problem(int start, int end, String message) {
@@ -388,10 +391,14 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                                 parsed.getRange().getStart());
                         snbt.warnings(line, start, end, before).forEach(warning -> warnings.add(
                                 new Problem(warning.start(), warning.end(), warning.message())));
+                        snbt.references(line, start, end, before).forEach(found -> references.add(
+                                new Reference(found.start(), found.end(), found.kind(), found.value())));
                     }
                     if (argument.getType() instanceof ResourceArgument item) {
                         item.warnings(line, start, end).forEach(warning -> warnings.add(
                                 new Problem(warning.start(), warning.end(), warning.message())));
+                        item.references(line, start, end).forEach(found -> references.add(
+                                new Reference(found.start(), found.end(), found.kind(), found.value())));
                     }
                     if (argument.getType() instanceof ResourceArgument resource && resource.resourceKind() != null) {
                         int idEnd = start;
@@ -492,7 +499,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         int column = offset - lineStart;
         for (Reference reference : analyze(line).references()) {
             if (reference.start() <= column && column < reference.end()) {
-                String written = line.substring(reference.start(), reference.end());
+                String written = reference.value() != null ? reference.value()
+                        : line.substring(reference.start(), reference.end());
                 int start = lineStart + reference.start();
                 int end = lineStart + reference.end();
                 Optional<String> path = builtIn.layout().path(written, reference.kind());
@@ -513,7 +521,34 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                         scoped.definition()));
             }
         }
-        return translationLinkAt(line, column, lineStart);
+        Optional<DocumentLink> translation = translationLinkAt(line, column, lineStart);
+        return translation.isPresent() ? translation : assetLinkAt(line, column, lineStart);
+    }
+
+    /**
+     * {@code key:"ns:id"} (SNBT) or {@code "key": "ns:id"} (JSON) where the key names a folder of the project's resource
+     * packs and the file exists ({@code font}, {@code texture} …): found lexically, like translation keys.
+     */
+    private static final Pattern KEYED_ID = Pattern.compile(
+            "(?<![\\w.])([\"']?)([a-z_]+)\\1\\s*:\\s*(?:\"([a-z0-9_.-]+:[a-z0-9_./-]+)\"|'([a-z0-9_.-]+:[a-z0-9_./-]+)')");
+
+    private Optional<DocumentLink> assetLinkAt(String line, int column, int lineStart) {
+        if (assets.isEmpty()) {
+            return Optional.empty();
+        }
+        Matcher matcher = KEYED_ID.matcher(line);
+        while (matcher.find()) {
+            int group = matcher.group(3) != null ? 3 : 4;
+            int start = matcher.start(group) - 1;
+            int end = matcher.end(group) + 1;
+            if (start <= column && column < end) {
+                String value = matcher.group(group);
+                return com.asdrucorp.intellip.language.json.AssetNames.file(assets, matcher.group(2), value)
+                        .map(path -> new DocumentLink(lineStart + start, lineStart + end, value, path,
+                                DocumentLink.Root.ASSETS));
+            }
+        }
+        return Optional.empty();
     }
 
     /**
