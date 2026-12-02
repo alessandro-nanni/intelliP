@@ -27,6 +27,14 @@ public interface Codec<A> {
         return new MapCodec<>();
     }
 
+    default <E> Codec<E> dispatch(String key, Function<E, A> type, Function<A, MapCodec<? extends E>> codec) {
+        return new Codec<>() { };
+    }
+
+    default MapCodec<Optional<A>> lenientOptionalFieldOf(String name) {
+        return new MapCodec<>();
+    }
+
     default <E> Codec<E> dispatch(Function<E, A> type, Function<A, Object> codec) {
         return new Codec<>() { };
     }

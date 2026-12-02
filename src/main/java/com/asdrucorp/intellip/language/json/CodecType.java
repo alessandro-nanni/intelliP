@@ -2,8 +2,10 @@ package com.asdrucorp.intellip.language.json;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * What one of the game's codecs reads, as far as JSON support cares: an object with named fields, a list, a map, a
@@ -17,8 +19,14 @@ import java.util.Map;
 public sealed interface CodecType {
 
     CodecType UNKNOWN = new Unknown();
+    /** A text component ({@code ComponentSerialization.CODEC}): a string, a list of components or an object. */
+    CodecType TEXT = new Text();
 
     record Unknown() implements CodecType {
+    }
+
+    /** A text component wherever the game's code reads one; its fields come from {@code GameComponents}. */
+    record Text() implements CodecType {
     }
 
     /**
@@ -54,15 +62,32 @@ public sealed interface CodecType {
     }
 
     /**
+     * Fields of several kinds, exactly one of which an object has ({@code ComponentSerialization.createLegacyComponentMatcher}:
+     * the kind is named by {@code key} or recognized by its fields). Inside a record its fields are all optional.
+     */
+    record Variants(String key, Map<String, CodecType> variants) implements CodecType {
+    }
+
+    /**
      * An object with fixed fields ({@code RecordCodecBuilder}). Fields are filled in after creation, so recursive codecs
      * can point at themselves.
      *
-     * @param name where it was read from ({@code net/minecraft/advancements/AdvancementRewards.lambda$static$0}), for logs
+     * @param name     where it was read from ({@code net/minecraft/advancements/AdvancementRewards.lambda$static$0}), for logs
+     * @param optional the fields that may be left out ({@code optionalFieldOf}); the others ({@code fieldOf}) are required
      */
-    record Record(String name, Map<String, CodecType> fields) implements CodecType {
+    record Record(String name, Map<String, CodecType> fields, Set<String> optional) implements CodecType {
 
         public Record(String name) {
-            this(name, new LinkedHashMap<>());
+            this(name, new LinkedHashMap<>(), new LinkedHashSet<>());
+        }
+
+        public Record(String name, Map<String, CodecType> fields) {
+            this(name, fields, new LinkedHashSet<>());
+        }
+
+        /** The fields that must be there. */
+        public List<String> required() {
+            return fields.keySet().stream().filter(field -> !optional.contains(field)).toList();
         }
 
         @Override

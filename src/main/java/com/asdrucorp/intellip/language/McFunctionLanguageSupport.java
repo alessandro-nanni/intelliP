@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.language;
 import com.asdrucorp.intellip.language.argument.HighlightingArgumentType;
 import com.asdrucorp.intellip.language.argument.Readers;
 import com.asdrucorp.intellip.language.argument.ResourceArgument;
+import com.asdrucorp.intellip.language.argument.SnbtArgument;
 import com.asdrucorp.intellip.language.argument.TokenSpanException;
 import com.asdrucorp.intellip.language.json.JsonLanguageSupport;
 import com.asdrucorp.intellip.language.json.JsonResources;
@@ -49,7 +50,7 @@ import java.util.stream.Collectors;
 public final class McFunctionLanguageSupport implements LanguageSupport {
 
     private static final int CACHE_SIZE = 2048;
-    private static final LineAnalysis EMPTY = new LineAnalysis(List.of(), null, List.of());
+    private static final LineAnalysis EMPTY = new LineAnalysis(List.of(), null, List.of(), List.of());
 
     private final CommandGrammar grammar;
     private final CommandDispatcher<ParseSource> dispatcher;
@@ -142,8 +143,12 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         return completionSource.resources();
     }
 
-    /** Tokens, the first problem and the resource references of one line. Offsets are line-relative. */
-    record LineAnalysis(List<SemanticToken> tokens, Problem problem, List<Reference> references) {
+    /**
+     * Tokens, the first problem, the resource references and the warnings of one line (what the game accepts but
+     * ignores). Offsets are line-relative.
+     */
+    record LineAnalysis(List<SemanticToken> tokens, Problem problem, List<Reference> references,
+                        List<Problem> warnings) {
     }
 
     /** A parsed argument that names a data pack resource of {@code kind}: the id, with its {@code #} if a tag. */
@@ -185,6 +190,10 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                 diagnostics.add(new Diagnostic(lineIndex, lineStart + problem.start(), lineStart + problem.end(),
                         problem.message(), Diagnostic.Severity.ERROR));
             }
+            for (Problem warning : analyze(line).warnings()) {
+                diagnostics.add(new Diagnostic(lineIndex, lineStart + warning.start(), lineStart + warning.end(),
+                        warning.message(), Diagnostic.Severity.WARNING));
+            }
             if (newline < 0) {
                 break;
             }
@@ -213,11 +222,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         char c = line.charAt(first);
         if (c == '#') {
             tokens.token(first, line.length(), TokenKind.COMMENT);
-            return new LineAnalysis(tokens.build(), null, List.of());
+            return new LineAnalysis(tokens.build(), null, List.of(), List.of());
         }
         if (c == '$') {
             FallbackLexer.lexMacroLine(line, first, last, tokens);
-            return new LineAnalysis(tokens.build(), null, List.of());
+            return new LineAnalysis(tokens.build(), null, List.of(), List.of());
         }
 
         Problem slashProblem = null;
@@ -231,7 +240,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         String command = line.substring(commandStart, last);
         ParseResults<ParseSource> parse = dispatcher.parse(command, ParseSource.INSTANCE);
         List<Reference> references = new ArrayList<>();
-        int covered = highlightParse(line, commandStart, parse, tokens, references);
+        List<Problem> warnings = new ArrayList<>();
+        int covered = highlightParse(line, commandStart, parse, tokens, references, warnings);
         if (covered < last) {
             FallbackLexer.lex(line, covered, last, tokens);
         }
@@ -243,12 +253,12 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                 problem = new Problem(commandStart + relative.start(), commandStart + relative.end(), relative.message());
             }
         }
-        return new LineAnalysis(tokens.build(), problem, List.copyOf(references));
+        return new LineAnalysis(tokens.build(), problem, List.copyOf(references), List.copyOf(warnings));
     }
 
     /** Emits tokens for every parsed node; returns the line offset where parsed text ends. */
     private int highlightParse(String line, int offset, ParseResults<ParseSource> parse, TokenSink sink,
-                               List<Reference> references) {
+                               List<Reference> references, List<Problem> warnings) {
         int covered = offset;
         CommandContextBuilder<ParseSource> context = parse.getContext();
         while (context != null) {
@@ -263,6 +273,10 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                     sink.token(start, end, rootLiteral ? TokenKind.COMMAND : TokenKind.LITERAL);
                 } else if (node instanceof ArgumentCommandNode<ParseSource, ?> argument) {
                     highlightArgument(argument.getType(), line, start, end, sink);
+                    if (argument.getType() instanceof SnbtArgument snbt) {
+                        snbt.warnings(line, start, end).forEach(warning -> warnings.add(
+                                new Problem(warning.start(), warning.end(), warning.message())));
+                    }
                     if (argument.getType() instanceof ResourceArgument resource && resource.resourceKind() != null) {
                         int idEnd = start;
                         while (idEnd < end && line.charAt(idEnd) != '[' && line.charAt(idEnd) != '{') {

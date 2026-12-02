@@ -119,7 +119,9 @@ com.asdrucorp.intellip
 ├── settings/                 MODEL: UserSettings, SettingsStore (~/.intellip/settings.json; plain Java, wired in app/SettingsConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers, GameArgumentInfo
-│   ├── bytecode/             ClassIndex, Interpreter (symbolic bytecode), GameArguments, GameCodecs: what the game jar's code says
+│   ├── bytecode/             ClassIndex, Interpreter (symbolic bytecode), GameArguments, GameCodecs, GameComponents: what the game jar's code says
+│   ├── component/            ComponentInfo (what the text component codec accepts), ComponentChecker (SNBT tree → problems)
+│   ├── snbt/                 SnbtDocument (tolerant parser), SnbtNode (tree with offsets)
 │   ├── json/                 JsonLanguageSupport, JsonDocument (parser), JsonLexer, JsonSchema(Builder/Codec), Shape
 │   ├── lang/                 LangFile, LangDocument (smallest-edit writes), TranslationTable (resource pack lang files)
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
@@ -334,7 +336,24 @@ Rules. These are hard constraints; check every change against them:
 - **SNBT** (`nbt_compound_tag`, `nbt_tag`, `component`, `style`) is parsed by `language/snbt/SnbtDocument`, a tolerant parser that
   keeps offsets and builds a `SnbtNode` tree (1.21.5+ syntax: typed/unsigned/hex numbers, `[B;]`/`[I;]`/`[L;]`, `bool()`,
   `uuid()`, trailing commas, escapes). It stops at the first syntax error, which `SnbtArgument` throws as a `TokenSpanException`
-  so only that spot is underlined. `nbt_path` only gets balanced brackets. Content checks (keys, types) build on the tree later.
+  so only that spot is underlined. `nbt_path` only gets balanced brackets. Content checks (keys, types) of plain NBT build on the
+  tree later.
+- **Text components** (`component`, `style`) are also checked against the game's own codec. `GameComponents` reads
+  `ComponentSerialization` (the content types put into its id mapper: `text`, `translatable`, `score` …; the `type` key; the
+  `extra` field; the `Style.Serializer.MAP_CODEC` fields) through `GameCodecs`, which now tells required fields (`fieldOf`) from
+  optional ones (`optionalFieldOf`, `CodecType.Record.optional`), reads `ComponentSerialization.CODEC` as `CodecType.TEXT` and
+  flattens a legacy matcher (`createLegacyComponentMatcher(ID_MAPPER, …)`: the `nbt` data sources, `object` sprites) into
+  `CodecType.Variants`. `click_event` / `hover_event` take their actions and each action's fields from the enum their codec
+  dispatches on (`ClickEvent.Action` constants carry the `MapCodec`). `ComponentChecker` walks the `SnbtNode` tree and follows what
+  the game does: an object no content type fits, an unknown `type`, a missing required field, an unknown action or a non-boolean
+  `bold` are **errors** (`SnbtArgument` throws them as `TokenSpanException`, the narrowest one); a key nobody reads is only a
+  **warning** (the game ignores it; an error instead when no content fits, as it is then the likely cause), with a "did you
+  mean". Nested objects whose codec was read incompletely (`player` of an object component, `components` of a shown item) and
+  scalar kinds other than booleans are never checked: a false error is worse than a missed one. Empty `ComponentInfo` (bundled
+  grammar, unreadable jar) checks nothing. Item components (`give … [custom_name=…]`) are not checked yet.
+- **Warnings in commands**: `McFunctionLanguageSupport.LineAnalysis` carries `warnings` next to its single error. An argument type
+  that can tell "accepted but suspicious" (`SnbtArgument.warnings`) is asked for them after a successful parse, and `diagnose`
+  reports them as `Diagnostic.Severity.WARNING`. A line whose argument fails to parse has only its error.
 - Macro functions take their arguments inline (`function ns:macro {id: 1}`, the `arguments` node); `nbt_compound_tag`
   suggests `{` so that form shows next to `with`.
 - Auto-popup triggers: letters, space, `@`, `:`, `#`, `~`, `^`, `[`, `,`, `"`. Ctrl+Space always works. Typing `"` or `[`

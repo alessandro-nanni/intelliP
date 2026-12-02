@@ -4,6 +4,8 @@ import com.asdrucorp.intellip.language.BlockStates;
 import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.TokenKind;
+import com.asdrucorp.intellip.language.component.ComponentChecker;
+import com.asdrucorp.intellip.language.component.ComponentInfo;
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.BoolArgumentType;
@@ -63,6 +65,7 @@ public final class ArgumentTypeFactory {
     private final RegistryData registries;
     private final Map<String, GameArgumentInfo> game;
     private final BlockStates blocks;
+    private final ComponentChecker components;
 
     public ArgumentTypeFactory(RegistryData registries) {
         this(registries, Map.of());
@@ -80,9 +83,19 @@ public final class ArgumentTypeFactory {
      *               against them, and left alone when empty
      */
     public ArgumentTypeFactory(RegistryData registries, Map<String, GameArgumentInfo> game, BlockStates blocks) {
+        this(registries, game, blocks, ComponentInfo.EMPTY);
+    }
+
+    /**
+     * @param components what the game's text component codec accepts; {@code component} and {@code style} arguments are
+     *                   checked against it, and left alone when empty
+     */
+    public ArgumentTypeFactory(RegistryData registries, Map<String, GameArgumentInfo> game, BlockStates blocks,
+                               ComponentInfo components) {
         this.registries = registries;
         this.game = Map.copyOf(game);
         this.blocks = blocks;
+        this.components = new ComponentChecker(components);
     }
 
     public boolean isKnown(ArgumentType<?> type) {
@@ -161,8 +174,10 @@ public final class ArgumentTypeFactory {
                     ResourceArgument.withData(false, false, false, true, registries.entries("minecraft:particle_type"));
 
             // SNBT and text
-            case "minecraft:nbt_compound_tag", "minecraft:style" -> new SnbtArgument(true, false);
-            case "minecraft:nbt_tag", "minecraft:component" -> new SnbtArgument(false, false);
+            case "minecraft:nbt_compound_tag" -> new SnbtArgument(true, false);
+            case "minecraft:style" -> new SnbtArgument(true, false, SnbtArgument.Role.STYLE, components);
+            case "minecraft:nbt_tag" -> new SnbtArgument(false, false);
+            case "minecraft:component" -> new SnbtArgument(false, false, SnbtArgument.Role.COMPONENT, components);
             case "minecraft:nbt_path" -> new SnbtArgument(false, true);
             case "minecraft:message" -> new MessageArgument();
 

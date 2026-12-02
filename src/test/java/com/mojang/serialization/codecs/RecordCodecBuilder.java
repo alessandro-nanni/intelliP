@@ -14,6 +14,10 @@ public final class RecordCodecBuilder<O, F> {
         return new Codec<>() { };
     }
 
+    public static <O> com.mojang.serialization.MapCodec<O> mapCodec(Function<Instance<O>, Object> builder) {
+        return new com.mojang.serialization.MapCodec<>();
+    }
+
     public static final class Instance<O> {
 
         public Object group(Object... fields) {

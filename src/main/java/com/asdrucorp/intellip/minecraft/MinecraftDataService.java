@@ -16,6 +16,8 @@ import com.asdrucorp.intellip.language.argument.GameArgumentInfo;
 import com.asdrucorp.intellip.language.bytecode.ClassIndex;
 import com.asdrucorp.intellip.language.bytecode.GameArguments;
 import com.asdrucorp.intellip.language.bytecode.GameCodecs;
+import com.asdrucorp.intellip.language.bytecode.GameComponents;
+import com.asdrucorp.intellip.language.component.ComponentInfo;
 import com.asdrucorp.intellip.language.json.AssetKinds;
 import com.asdrucorp.intellip.language.json.JsonResources;
 import com.asdrucorp.intellip.language.json.JsonSchema;
@@ -115,8 +117,9 @@ public class MinecraftDataService implements LanguageSupportProvider {
             Map<String, GameArgumentInfo> arguments = gameArguments(classes, version);
             JsonSchema schema = jsonSchema(versionDir, registries, resources, classes, vanillaAssets);
             BlockStates blocks = blockStates(reports);
+            ComponentInfo components = textComponents(classes, version);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
-                    schema, arguments, vanillaAssets, blocks, "Minecraft " + version);
+                    schema, arguments, vanillaAssets, blocks, components, "Minecraft " + version);
             current = generated;
             events.publishEvent(new MinecraftDataChangedEvent(generated, version));
             status("Loaded command grammar for Minecraft " + version, false);
@@ -243,7 +246,14 @@ public class MinecraftDataService implements LanguageSupportProvider {
     static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
                                 Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
                                 BlockStates blocks, String description) {
-        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries, arguments, blocks))
+        return load(commands, registries, resources, schema, arguments, vanillaAssets, blocks, ComponentInfo.EMPTY,
+                description);
+    }
+
+    static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
+                                Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
+                                BlockStates blocks, ComponentInfo components, String description) {
+        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries, arguments, blocks, components))
                 .load(commands, description);
         return new McFunctionLanguageSupport(grammar, resources,
                 new JsonResources(registries, schema, vanillaAssets, blocks));
@@ -292,6 +302,18 @@ public class MinecraftDataService implements LanguageSupportProvider {
             log.warn("Cannot read the game classes of {}: argument and JSON details fall back to defaults",
                     versionDir.getFileName(), e);
             return new ClassIndex(Map.of());
+        }
+    }
+
+    /** What the game's text component codec accepts; nothing (components are not checked) when it cannot be read. */
+    private static ComponentInfo textComponents(ClassIndex classes, String version) {
+        try {
+            ComponentInfo components = GameComponents.read(classes);
+            log.info("Read {} text component kinds from the code of {}", components.contents().size(), version);
+            return components;
+        } catch (RuntimeException e) {
+            log.warn("Cannot read the text components of {}: they are not checked", version, e);
+            return ComponentInfo.EMPTY;
         }
     }
 

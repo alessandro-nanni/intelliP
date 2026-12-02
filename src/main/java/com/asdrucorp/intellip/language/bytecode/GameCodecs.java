@@ -72,6 +72,7 @@ public final class GameCodecs {
     private static final String DFU = "com/mojang/serialization/";
     private static final String CODEC = "com/mojang/serialization/Codec";
     private static final String CACHEABLE_FUNCTION = "net/minecraft/commands/CacheableFunction";
+    static final String COMPONENT_SERIALIZATION = "net/minecraft/network/chat/ComponentSerialization";
     private static final String REGISTRY = "net/minecraft/core/Registry";
     private static final String FILE_TO_ID = "net/minecraft/resources/FileToIdConverter";
     private static final int MAX_DEPTH = 24;
@@ -325,6 +326,11 @@ public final class GameCodecs {
         return new GameCodecs(classes).describe(new Value.Static(owner, name, "Lcom/mojang/serialization/Codec;"), null, 0);
     }
 
+    /** What the codec that {@code value} (an expression read from the game's code) builds reads. */
+    static CodecType describeValue(ClassIndex classes, Value value) {
+        return new GameCodecs(classes).describe(value, null, 0);
+    }
+
     /** {@code new RegistryData(Registries.X, X.DIRECT_CODEC)}: a registry key next to a codec. */
     private void root(Value.New created, Map<String, CodecType> roots) {
         String registry = null;
@@ -384,6 +390,9 @@ public final class GameCodecs {
         if (field.owner().equals(CACHEABLE_FUNCTION)) {
             return new CodecType.Ref(DataPackLayout.FUNCTION, false);
         }
+        if (field.owner().equals(COMPONENT_SERIALIZATION) && field.name().endsWith("CODEC")) {
+            return CodecType.TEXT;
+        }
         if (field.name().equals("CODEC")
                 && (field.owner().endsWith("/Identifier") || field.owner().endsWith("/ResourceLocation"))) {
             return new CodecType.Plain(Shape.STRING, true);
@@ -419,6 +428,12 @@ public final class GameCodecs {
         if (call.owner().equals(RECORD_BUILDER) && !args.isEmpty() && args.getFirst() instanceof Value.Lambda lambda) {
             return record(lambda, env, depth + 1);
         }
+        if (call.owner().equals(COMPONENT_SERIALIZATION) && name.equals("createLegacyComponentMatcher") && args.size() == 3) {
+            CodecType matcher = matcher(args, env, depth);
+            if (matcher != null) {
+                return matcher;
+            }
+        }
         switch (name) {
             case "fieldOf", "optionalFieldOf", "lenientOptionalFieldOf" -> {
                 String field = args.isEmpty() ? null : resolveString(args.getFirst(), env);
@@ -427,6 +442,9 @@ public final class GameCodecs {
                 }
                 CodecType.Record single = new CodecType.Record("field");
                 single.fields().put(field, describe(receiver, env, depth + 1));
+                if (name.endsWith("ptionalFieldOf")) {
+                    single.optional().add(field);
+                }
                 return single;
             }
             case "listOf", "sizeLimitedListOf" -> {
@@ -472,6 +490,25 @@ public final class GameCodecs {
             }
         }
         return receiver != null ? describe(receiver, env, depth + 1) : CodecType.UNKNOWN;
+    }
+
+    /**
+     * {@code ComponentSerialization.createLegacyComponentMatcher(ID_MAPPER, Type::codec, "source")}: the codecs put into
+     * the id mapper are its kinds. Null when the mapper is not a static field this can follow.
+     */
+    private CodecType matcher(List<Value> args, Env env, int depth) {
+        String key = resolveString(args.get(2), env);
+        if (key == null || !(resolve(args.getFirst(), env) instanceof Value.Static mapper)) {
+            return null;
+        }
+        Map<String, CodecType> variants = new LinkedHashMap<>();
+        for (Value value : classes.staticInit(mapper.owner()).calls()) {
+            if (value instanceof Value.Call put && put.name().equals("put") && mapper.equals(put.receiver())
+                    && put.args().size() == 2 && Value.string(put.args().getFirst()) != null) {
+                variants.put(Value.string(put.args().getFirst()), describe(put.args().get(1), env, depth + 1));
+            }
+        }
+        return variants.isEmpty() ? null : new CodecType.Variants(key, variants);
     }
 
     /** DataFixerUpper's own methods, whose code is not in the game jar, by what they are known to do. */
@@ -582,6 +619,19 @@ public final class GameCodecs {
                 if (part instanceof CodecType.Record fields && fields != record) {
                     fields.fields().forEach((name, type) -> record.fields().merge(name, type,
                             (a, b) -> CodecType.union(List.of(a, b))));
+                    record.optional().addAll(fields.optional());
+                } else if (part instanceof CodecType.Variants(String key, Map<String, CodecType> variants)) {
+                    // a legacy matcher: the key that may name the kind, and the fields of every kind, each optional
+                    record.fields().putIfAbsent(key, new CodecType.Plain(Shape.STRING, false));
+                    record.optional().add(key);
+                    variants.values().forEach(variant -> {
+                        if (variant instanceof CodecType.Record fields) {
+                            fields.fields().forEach((name, type) -> {
+                                record.fields().putIfAbsent(name, type);
+                                record.optional().add(name);
+                            });
+                        }
+                    });
                 } else if (part instanceof CodecType.Dispatch(String key, CodecType type)) {
                     // an inlined dispatch map codec ("property": …): its key is a field naming the type
                     record.fields().putIfAbsent(key, type);
