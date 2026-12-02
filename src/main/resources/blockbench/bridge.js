@@ -173,6 +173,14 @@
     };
 
     function install() {
+        // The panel shows only the IDE's model: Blockbench's project tabs (and their New Tab button) are hidden.
+        // !important beats the inline display Blockbench's Vue binding sets.
+        var style = document.createElement('style');
+        style.textContent = '#tab_bar { display: none !important; }';
+        document.head.appendChild(style);
+        if (typeof resizeWindow === 'function') {
+            resizeWindow();
+        }
         // Saving inside Blockbench saves the file in the IDE instead of downloading a copy.
         ['export_over', 'save_project', 'save_textures'].forEach(function (id) {
             var action = BarItems[id];
