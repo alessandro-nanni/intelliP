@@ -180,6 +180,15 @@ class McFunctionLanguageSupportTest {
     }
 
     @Test
+    void snbtSyntaxErrorsAreReportedWhereTheyAre() {
+        String line = "summon minecraft:pig ~ ~ ~ {NoAI:}";
+        var diagnostics = support.diagnose(line);
+        assertThat(diagnostics).hasSize(1);
+        assertThat(diagnostics.getFirst().start()).isEqualTo(line.indexOf('}'));
+        assertThat(support.diagnose("summon minecraft:pig ~ ~ ~ {NoAI:1b,Tags:[\"a\"]}")).isEmpty();
+    }
+
+    @Test
     void unknownParsersFallBackInsteadOfFailing() {
         com.google.gson.JsonObject tree = com.google.gson.JsonParser.parseString("""
                 {"type":"root","children":{"future":{"type":"literal","children":{

@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.language.argument;
 
 import com.asdrucorp.intellip.language.TokenKind;
 import com.asdrucorp.intellip.language.TokenSink;
+import com.asdrucorp.intellip.language.snbt.SnbtDocument;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -13,7 +14,8 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * SNBT-like values: {@code nbt_compound_tag}, {@code nbt_tag}, {@code nbt_path}, {@code component},
- * {@code style}. Brackets and quotes must balance; deeper validation is future work.
+ * {@code style}. Parsed with {@link SnbtDocument}, so syntax errors are reported where they are; paths
+ * ({@code nbt_path}) only get balanced brackets. Validating the content is future work.
  */
 public final class SnbtArgument extends TextArgument {
 
@@ -35,7 +37,16 @@ public final class SnbtArgument extends TextArgument {
         if (requireCompound && (!reader.canRead() || reader.peek() != '{')) {
             throw Readers.error(reader, "Expected '{'");
         }
+        int start = reader.getCursor();
         Readers.readBalancedToken(reader);
+        if (pathMode) {
+            return;
+        }
+        String s = reader.getString();
+        SnbtDocument.Problem problem = SnbtDocument.parse(s, start, reader.getCursor()).firstProblem();
+        if (problem != null) {
+            throw new TokenSpanException(problem.message(), s, problem.start(), problem.end());
+        }
     }
 
     @Override

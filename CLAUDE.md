@@ -331,6 +331,10 @@ Rules. These are hard constraints; check every change against them:
   value (`TokenSpanException` underlines just that word, "did you mean" via `Typos`). Tags accept any property some block has;
   unknown blocks are not checked. JSON (`JsonLanguageSupport.blockProperties`) does the same, as warnings, for `Name` +
   `Properties`, `block` + `properties` and `blocks` + `state`.
+- **SNBT** (`nbt_compound_tag`, `nbt_tag`, `component`, `style`) is parsed by `language/snbt/SnbtDocument`, a tolerant parser that
+  keeps offsets and builds a `SnbtNode` tree (1.21.5+ syntax: typed/unsigned/hex numbers, `[B;]`/`[I;]`/`[L;]`, `bool()`,
+  `uuid()`, trailing commas, escapes). It stops at the first syntax error, which `SnbtArgument` throws as a `TokenSpanException`
+  so only that spot is underlined. `nbt_path` only gets balanced brackets. Content checks (keys, types) build on the tree later.
 - Macro functions take their arguments inline (`function ns:macro {id: 1}`, the `arguments` node); `nbt_compound_tag`
   suggests `{` so that form shows next to `with`.
 - Auto-popup triggers: letters, space, `@`, `:`, `#`, `~`, `^`, `[`, `,`, `"`. Ctrl+Space always works. Typing `"` or `[`
