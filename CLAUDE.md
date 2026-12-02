@@ -417,6 +417,9 @@ Rules. These are hard constraints; check every change against them:
   serializer for a recipe's `type`, items for a loot entry's `name`). Objects keyed by free names (criteria) become maps
   (`Shape.any`). Learned once per version, cached as `<cache>/<version>/vanilla-json-schema.json` (`JsonSchemaCodec`;
   bump `FORMAT` when learning changes). Do not hand-write per-kind JSON schemas.
+- Learning copies whole subtrees (components, predicates, keyed maps) into many positions; `ShapeInterner` makes equal
+  shapes one shared shape at the end of `build`, and the codec writes each shared shape once (`shared`, `{"@": n}`).
+  Shapes are read-only after `build`: never mutate one, it may be shared.
 - **Codecs fill in what vanilla never writes** (`GameCodecs` → `CodecType` → `JsonSchemaBuilder.addCodecs` → `CodecAligner`):
   each record codec's fields and what they read (number, boolean, list, map, `Ref` to a registry or kind). Registry
   references are recognized by the key a codec is built from (`ResourceKey.codec(Registries.RECIPE)`, `RegistryFileCodec`,

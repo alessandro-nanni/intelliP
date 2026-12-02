@@ -2,10 +2,13 @@ package com.asdrucorp.intellip.language.json;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The shape of every kind of JSON file of one Minecraft version, learned from the vanilla data pack inside its server
@@ -36,10 +39,15 @@ public final class JsonSchema {
         tables.forEach((registry, types) -> copy.put(registry, Map.copyOf(types)));
         this.tables = Map.copyOf(copy);
         int nodes = 0;
+        // shapes are shared (ShapeInterner): each one is counted and listed once
+        Set<Shape> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         Deque<Shape> pending = new ArrayDeque<>(this.roots.values());
         this.tables.values().forEach(types -> pending.addAll(types.values()));
         while (!pending.isEmpty()) {
             Shape shape = pending.pop();
+            if (!seen.add(shape)) {
+                continue;
+            }
             nodes++;
             pending.addAll(shape.fields().values());
             shape.variants().forEach((key, variant) -> {
@@ -53,6 +61,11 @@ public final class JsonSchema {
                 pending.push(shape.any());
             }
         }
+        // a shared variant is reached from each parent that holds it
+        variants.replaceAll((key, shapes) -> {
+            Set<Shape> distinct = Collections.newSetFromMap(new IdentityHashMap<>());
+            return new ArrayList<>(shapes.stream().filter(distinct::add).toList());
+        });
         this.size = nodes;
     }
 

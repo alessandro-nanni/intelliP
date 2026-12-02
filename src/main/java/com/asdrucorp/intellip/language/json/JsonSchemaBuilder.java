@@ -178,6 +178,8 @@ public final class JsonSchemaBuilder {
             tables = aligner.tables();
             completeComponents(roots.values(), tables, componentTargets, resolver, done);
         }
+        // the copies of components, predicates and keyed maps above become one shared subtree each
+        ShapeInterner.intern(roots, tables);
         return new JsonSchema(roots, tables);
     }
 
