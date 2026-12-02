@@ -214,6 +214,15 @@ class MisodePresenterTest {
     }
 
     @Test
+    void filesClaimedByAnotherEditorGetNoGenerator() {
+        presenter.setClaimedFiles(LOOT::equals);
+        open(LOOT, "{}");
+        assertThat(view.switchVisible).isFalse();
+        open(RECIPE, "{}");
+        assertThat(view.switchVisible).isTrue();
+    }
+
+    @Test
     void firstUseShowsInstallProgressThenLoadsTheGenerator() {
         open(LOOT, "{\"pools\": []}");
         presenter.onModeSelected(MisodeView.Mode.SPLIT);

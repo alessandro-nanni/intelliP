@@ -98,6 +98,8 @@ com.asdrucorp.intellip
 │                             (plain Java, wired in app/ProjectConfiguration)
 ├── misode/                   MODEL: MisodeGenerators (misode's config.json → generator per file), MisodeCatalog, JsonSync
 │                             (plain Java, wired in app/MisodeConfiguration)
+├── blockbench/               MODEL: ModelTextures (which files are models, their textures in, painted textures out)
+│                             (plain Java, wired in app/BlockbenchConfiguration)
 ├── gamelog/                  MODEL: LogTailer (PollingLogTailer), GameLogParser, LogEntry, GameSession, LogReference, GameOptions
 │                             (plain Java, wired in app/GameLogConfiguration)
 ├── settings/                 MODEL: UserSettings, SettingsStore (~/.intellip/settings.json; plain Java, wired in app/SettingsConfiguration)
@@ -115,7 +117,9 @@ com.asdrucorp.intellip
     ├── lang/                 TranslationPanel (the translation table of a lang/ folder)
     ├── search/               SearchDialog (Find in Files / Go to File window)
     ├── settings/             SettingsPanel (the Settings tab), SettingsIcons
-    └── misode/               MisodePanel (embedded Chromium showing misode) + /misode/bridge.js
+    ├── browser/              BrowserPane (JCEF page + setup/message cards + focus handshake), ModeSwitch
+    ├── misode/               MisodePanel (embedded Chromium showing misode) + /misode/bridge.js
+    └── blockbench/           BlockbenchPanel (Blockbench's web app) + /blockbench/bridge.js
 ```
 
 Presenters depend on `LanguageSupportProvider` (implemented by `MinecraftDataService`), not on the service
@@ -411,6 +415,32 @@ Rules. These are hard constraints; check every change against them:
   misode reads that storage only on start, so added/removed files or a new project reload the page; changed contents do not.
   The mirror runs on each page load and each file switch (the file watcher reports no content edits). The disk wins: files
   created or edited inside misode's project are overwritten or deleted. Never bump the IndexedDB version (misode owns it).
+
+## Blockbench (3D model editor) next to the editor
+
+- For resource pack models (`assets/<ns>/models/**.json`, `ModelTextures.isModel`) the editor tab header shows **Text | Split |
+  Blockbench**. Textures get no switch. `BlockbenchPresenter` drives the passive `BlockbenchPanel`; `MainFrame` puts misode and
+  Blockbench in one card panel on the right of the editor split (cards, so neither browser ever leaves the window) and lays it out
+  for whichever of the two asks for more than Text. misode's own `model` generator is skipped for these files
+  (`MisodePresenter.setClaimedFiles`).
+- The page is Blockbench's web app (`intellip.blockbench.url`, web.blockbench.net) in the same JCEF engine as misode
+  (`BrowserRuntime`). Both panels wrap `ui/browser/BrowserPane`, which owns the browser, the setup/message cards and the focus
+  handshake; do not copy that code into a new panel.
+- `bridge.js` waits for `Blockbench.setup_successful`, then opens models with Blockbench's own codec: closes every open project,
+  `Codecs.java_block.load(model, {path, name})`, then `texture.fromDataURL` for each texture whose `javaTextureLink()` (normalized to
+  `ns:path`) the IDE found. The web app has no file system: `ModelTextures.load` reads `assets/<ns>/textures/<path>.png` from the
+  model's own pack first, then the project's other resource packs. Vanilla textures (client jar, never downloaded) stay missing.
+- Sync: right after a load the page reports the model compiled by `Codecs.java_block.compile` (`loaded`). It is a baseline and
+  never written to the file (Blockbench adds a credit, `format_version`, drops defaults). Later compiles that differ (`changed`,
+  polled each second and on `finished_edit`/`undo`/`redo`) reach the editor as the smallest edit. Keys Blockbench adds
+  (`credit`, `format_version`, empty objects) are dropped unless the file had them; output is indented with 2 spaces. Editor
+  edits reload the model (camera kept) only while the JSON is valid and means something else than either side last showed
+  (`JsonSync`).
+- Painted textures: each texture's `source` data URL is compared with the one last loaded or sent (not Blockbench's `saved` flag:
+  undoing a paint restores the image but not the flag). A change sends the PNG as base64 and `ModelTextures.save` writes it over the
+  file it was read from, or into the model's pack for a new location. Locations are validated (no `..`). Textures without a
+  resource location (created in Blockbench) are not saved.
+- Saving inside Blockbench (Ctrl+S: `export_over`, `save_project`, `save_textures`) saves the IDE's file instead of downloading.
 
 ## Testing
 

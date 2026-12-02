@@ -9,6 +9,7 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.Line2D;
+import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 
@@ -47,6 +48,24 @@ public final class EditorModeIcons {
             g.draw(new Rectangle2D.Float(4, 7.5f, 3, 3));
             g.draw(new Line2D.Float(9, 8.5f, 12, 8.5f));
             g.draw(new Line2D.Float(9, 10.5f, 11, 10.5f));
+        });
+    }
+
+    /** Blockbench only: a cube in isometric view. */
+    public static Icon blockbench() {
+        return icon(g -> {
+            Path2D.Float outline = new Path2D.Float();
+            outline.moveTo(8, 2);
+            outline.lineTo(13.5f, 5);
+            outline.lineTo(13.5f, 11);
+            outline.lineTo(8, 14);
+            outline.lineTo(2.5f, 11);
+            outline.lineTo(2.5f, 5);
+            outline.closePath();
+            g.draw(outline);
+            g.draw(new Line2D.Float(2.5f, 5, 8, 8));
+            g.draw(new Line2D.Float(13.5f, 5, 8, 8));
+            g.draw(new Line2D.Float(8, 8, 8, 14));
         });
     }
 

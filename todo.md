@@ -12,8 +12,10 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
     - [x] In the current file (`Ctrl+F`) `Sonnet`
     - [x] Across the project (`Ctrl+Shift+F`) `Sonnet`
     - [x] Search by file name (`Ctrl+Shift+N`)
-- [ ] **Blockbench Integration**: a webapp integration like misode 
-- 
+- [x] **Blockbench Integration**: a webapp integration like misode `Opus`
+  - Text | Split | Blockbench for `assets/<ns>/models/**.json` only; textures load from the resource packs and painted ones are saved back.
+  - Open: vanilla textures and `parent` models are not resolved (Blockbench shows only the file's own elements); `.bbmodel` not offered.
+
 ## Quality of life
 
 ### Editor

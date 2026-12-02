@@ -29,6 +29,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final ProjectTreePresenter projectTreePresenter;
     private final ConsolePresenter consolePresenter;
     private final MisodePresenter misodePresenter;
+    private final BlockbenchPresenter blockbenchPresenter;
     private final TranslationPresenter translationPresenter;
     private final SettingsPresenter settingsPresenter;
     private final SearchPresenter searchPresenter;
@@ -46,7 +47,8 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
 
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
                          ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
-                         MisodePresenter misodePresenter, TranslationPresenter translationPresenter,
+                         MisodePresenter misodePresenter, BlockbenchPresenter blockbenchPresenter,
+                         TranslationPresenter translationPresenter,
                          SettingsPresenter settingsPresenter, SearchPresenter searchPresenter, DataPackIndexer dataPackIndexer,
                          RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
                          AppLifecycle lifecycle, IntelliPProperties properties) {
@@ -55,6 +57,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         this.projectTreePresenter = projectTreePresenter;
         this.consolePresenter = consolePresenter;
         this.misodePresenter = misodePresenter;
+        this.blockbenchPresenter = blockbenchPresenter;
         this.translationPresenter = translationPresenter;
         this.settingsPresenter = settingsPresenter;
         this.searchPresenter = searchPresenter;
@@ -130,6 +133,8 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         editorPresenter.setMessageObserver(message -> view.setBackgroundStatus(message, false));
         editorPresenter.setTabsObserver(this::rememberOpenFiles);
         misodePresenter.setStatusObserver(view::setBackgroundStatus);
+        // Models open in Blockbench, not in misode's model generator.
+        misodePresenter.setClaimedFiles(blockbenchPresenter::claims);
         misodePresenter.attach(view.misode(), new MisodePresenter.Document() {
             @Override
             public String text() {
@@ -139,6 +144,32 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             @Override
             public void replaceText(String text) {
                 editorPresenter.replaceText(text);
+            }
+        });
+        blockbenchPresenter.attach(view.blockbench(), new BlockbenchPresenter.Document() {
+            @Override
+            public String text() {
+                return editorPresenter.text();
+            }
+
+            @Override
+            public void replaceText(String text) {
+                editorPresenter.replaceText(text);
+            }
+        }, new BlockbenchPresenter.Host() {
+            @Override
+            public List<Path> resourcePacks() {
+                return dataPackIndexer.resourcePacks();
+            }
+
+            @Override
+            public void save() {
+                onSaveRequested();
+            }
+
+            @Override
+            public void showStatus(String message, boolean busy) {
+                view.setBackgroundStatus(message, busy);
             }
         });
         translationPresenter.attach(view.translations(), new TranslationPresenter.Documents() {
@@ -174,6 +205,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             @Override
             public void documentOpened(Path file, String text) {
                 misodePresenter.documentOpened(file, text);
+                blockbenchPresenter.documentOpened(file, text);
                 translationPresenter.documentOpened(file, text);
                 view.setDocumentName(editorPresenter.activeTitle().orElse(null));
                 if (file != null && !restoring) {
@@ -184,6 +216,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             @Override
             public void textChanged(String text) {
                 misodePresenter.textChanged(text);
+                blockbenchPresenter.textChanged(text);
                 translationPresenter.textChanged(text);
             }
         });

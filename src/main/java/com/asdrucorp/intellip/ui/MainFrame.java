@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.ui;
 
+import com.asdrucorp.intellip.presenter.BlockbenchView;
 import com.asdrucorp.intellip.presenter.ConsoleView;
 import com.asdrucorp.intellip.presenter.EditorTabsView;
 import com.asdrucorp.intellip.presenter.MainView;
@@ -10,6 +11,7 @@ import com.asdrucorp.intellip.presenter.SearchView;
 import com.asdrucorp.intellip.presenter.SettingsView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.presenter.TranslationView;
+import com.asdrucorp.intellip.ui.blockbench.BlockbenchPanel;
 import com.asdrucorp.intellip.ui.console.ConsolePanel;
 import com.asdrucorp.intellip.ui.editor.EditorTabsPanel;
 import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
@@ -73,9 +75,21 @@ public class MainFrame extends JFrame implements MainView {
     private final ConsolePanel console;
     private final JSplitPane consoleSplit;
     private final MisodePanel misode;
-    /** The editors and misode side by side; one of them is hidden in the Text and misode modes. */
+    private final BlockbenchPanel blockbench;
+    /** misode or Blockbench, whichever the open file has, as cards: the browsers never leave the window. */
+    private final CardLayout sideCardLayout = new CardLayout();
+    private final JPanel sideCards = new JPanel(sideCardLayout);
+    private static final String MISODE_CARD = "misode";
+    private static final String BLOCKBENCH_CARD = "blockbench";
+    /** The editors and the side cards side by side; one of them is hidden in the Text and site-only modes. */
     private final JSplitPane editorSplit;
-    private MisodeView.Mode editorMode = MisodeView.Mode.TEXT;
+    /** The modes misode and Blockbench ask for; at most one of them is not Text, as no file has both. */
+    private MisodeView.Mode misodeMode = MisodeView.Mode.TEXT;
+    private BlockbenchView.Mode blockbenchMode = BlockbenchView.Mode.TEXT;
+    /** The layout on screen: which card, side by side, or the site only. */
+    private String shownCard = MISODE_CARD;
+    private boolean shownSplit;
+    private boolean shownOnly;
     /** The translation table of language files, shown instead of {@link #editorSplit} in Table mode. */
     private final TranslationPanel translations;
     private final CardLayout editorCards = new CardLayout();
@@ -87,7 +101,7 @@ public class MainFrame extends JFrame implements MainView {
     /** The page tab showing (see {@link EditorTabsPanel#openPage}), or null while an editor shows. */
     private String shownPage;
     private JComponent modeSwitches;
-    private double misodeShare = 0.5;
+    private double sideShare = 0.5;
     private final JCheckBoxMenuItem projectItem = new JCheckBoxMenuItem("Project", true);
     private final JCheckBoxMenuItem consoleItem = new JCheckBoxMenuItem("Minecraft Log", false);
     private final JToggleButton consoleButton = new JToggleButton("Minecraft Log");
@@ -118,7 +132,7 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     public MainFrame(EditorTabsPanel editors, ProjectTreePanel projectTree, ConsolePanel console, MisodePanel misode,
-                     TranslationPanel translations, SettingsPanel settings) {
+                     BlockbenchPanel blockbench, TranslationPanel translations, SettingsPanel settings) {
         super("intelliP");
         this.editors = editors;
         this.settings = settings;
@@ -126,6 +140,7 @@ public class MainFrame extends JFrame implements MainView {
         this.projectTree = projectTree;
         this.console = console;
         this.misode = misode;
+        this.blockbench = blockbench;
         setIconImages(appIcons());
         console.setVisibilityHandlers(() -> setConsoleVisible(true), () -> setConsoleVisible(false));
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
@@ -139,13 +154,16 @@ public class MainFrame extends JFrame implements MainView {
         });
 
         setJMenuBar(createMenuBar());
-        editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editors, misode);
+        sideCards.add(misode, MISODE_CARD);
+        sideCards.add(blockbench, BLOCKBENCH_CARD);
+        editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editors, sideCards);
         editorSplit.setBorder(BorderFactory.createEmptyBorder());
         editorSplit.setContinuousLayout(true);
         editorSplit.setResizeWeight(0.5);
-        misode.setVisible(false);
-        misode.setMinimumSize(new Dimension(200, 0));
-        misode.setLayoutHandler(this::showEditorMode);
+        sideCards.setVisible(false);
+        sideCards.setMinimumSize(new Dimension(200, 0));
+        misode.setLayoutHandler(this::showMisodeMode);
+        blockbench.setLayoutHandler(this::showBlockbenchMode);
         // The tabs carry no content: the selected tab's editor shows in the split, next to misode.
         translations.setLayoutHandler(this::showTranslationMode);
         JComponent tabStrip = editors.tabStrip();
@@ -153,6 +171,7 @@ public class MainFrame extends JFrame implements MainView {
         switches.setOpaque(false);
         switches.add(translations.modeSwitch());
         switches.add(misode.modeSwitch());
+        switches.add(blockbench.modeSwitch());
         tabStrip.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, switches);
         modeSwitches = switches;
         editorCardPanel.add(editorSplit, TranslationView.Mode.RAW.name());
@@ -357,6 +376,11 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
+    public BlockbenchView blockbench() {
+        return blockbench;
+    }
+
+    @Override
     public TranslationView translations() {
         return translations;
     }
@@ -417,23 +441,43 @@ public class MainFrame extends JFrame implements MainView {
         }
     }
 
-    /** Lays out the editor area for a misode mode, remembering how wide misode was. Presentation only. */
-    private void showEditorMode(MisodeView.Mode mode) {
-        if (mode == editorMode) {
+    private void showMisodeMode(MisodeView.Mode mode) {
+        misodeMode = mode;
+        layoutEditors();
+    }
+
+    private void showBlockbenchMode(BlockbenchView.Mode mode) {
+        blockbenchMode = mode;
+        layoutEditors();
+    }
+
+    /**
+     * Lays out the editor area for the modes misode and Blockbench ask for, remembering how wide the side was.
+     * Blockbench wins when both ask for more than Text (they never should). Presentation only.
+     */
+    private void layoutEditors() {
+        boolean model = blockbenchMode != BlockbenchView.Mode.TEXT;
+        String card = model ? BLOCKBENCH_CARD : MISODE_CARD;
+        boolean splitMode = model ? blockbenchMode == BlockbenchView.Mode.SPLIT : misodeMode == MisodeView.Mode.SPLIT;
+        boolean only = model ? blockbenchMode == BlockbenchView.Mode.BLOCKBENCH : misodeMode == MisodeView.Mode.MISODE;
+        if (card.equals(shownCard) && splitMode == shownSplit && only == shownOnly) {
             return;
         }
-        if (editorMode == MisodeView.Mode.SPLIT && editorSplit.getWidth() > 0) {
-            misodeShare = 1 - (double) editorSplit.getDividerLocation() / editorSplit.getWidth();
+        if (shownSplit && editorSplit.getWidth() > 0) {
+            sideShare = 1 - (double) editorSplit.getDividerLocation() / editorSplit.getWidth();
         }
-        editorMode = mode;
-        editors.setVisible(mode != MisodeView.Mode.MISODE);
-        misode.setVisible(mode != MisodeView.Mode.TEXT);
-        if (mode == MisodeView.Mode.SPLIT) {
-            editorSplit.setDividerLocation(1 - misodeShare);
+        shownCard = card;
+        shownSplit = splitMode;
+        shownOnly = only;
+        sideCardLayout.show(sideCards, card);
+        editors.setVisible(!only);
+        sideCards.setVisible(splitMode || only);
+        if (splitMode) {
+            editorSplit.setDividerLocation(1 - sideShare);
         }
         editorSplit.revalidate();
         editorSplit.repaint();
-        if (mode != MisodeView.Mode.MISODE) {
+        if (!only) {
             editors.requestFocusInWindow();
         }
     }
@@ -533,6 +577,7 @@ public class MainFrame extends JFrame implements MainView {
         editors.applyTheme(newTheme);
         console.applyTheme(newTheme);
         misode.applyTheme(newTheme);
+        blockbench.applyTheme(newTheme);
         translations.applyTheme(newTheme);
         if (searchDialog != null) {
             searchDialog.applyTheme(newTheme);

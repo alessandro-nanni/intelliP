@@ -12,7 +12,7 @@ import java.util.List;
 @ConfigurationProperties("intellip")
 public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValue Ui ui, @DefaultValue Projects projects,
                                  @DefaultValue Explorer explorer, @DefaultValue Console console,
-                                 @DefaultValue Misode misode) {
+                                 @DefaultValue Misode misode, @DefaultValue Blockbench blockbench) {
 
     /**
      * @param version         {@code latest-release}, {@code latest-snapshot} or an explicit id such as {@code 1.21.10}
@@ -127,5 +127,16 @@ public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValu
                     ? Path.of(System.getProperty("user.home"), ".intellip", "jcef")
                     : Path.of(browserDir);
         }
+    }
+
+    /**
+     * Blockbench's web app, the 3D model editor, shown next to the editor for resource pack models
+     * ({@code assets/<ns>/models/**.json}). It runs in misode's browser engine ({@code intellip.misode.browser-dir}).
+     *
+     * @param enabled offer the Text / Split / Blockbench switch at all
+     * @param url     Blockbench's web app
+     */
+    public record Blockbench(@DefaultValue("true") boolean enabled,
+                             @DefaultValue("https://web.blockbench.net") String url) {
     }
 }

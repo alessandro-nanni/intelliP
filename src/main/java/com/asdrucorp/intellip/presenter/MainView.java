@@ -40,6 +40,9 @@ public interface MainView {
     /** misode, next to or instead of the editor. */
     MisodeView misode();
 
+    /** Blockbench, next to or instead of the editor, for resource pack models. */
+    BlockbenchView blockbench();
+
     /** The translation table of language files, instead of the editor. */
     TranslationView translations();
 

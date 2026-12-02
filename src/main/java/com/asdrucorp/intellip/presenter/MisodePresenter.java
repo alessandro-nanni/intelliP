@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 /**
  * Drives the {@link MisodeView}: offers misode's generator for the open JSON file and keeps the page and the editor in
@@ -82,6 +83,8 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
     /** The stamps misode holds for the current page's mirror root; null before the page reported them. */
     private Map<String, String> mirrored;
     private BiConsumer<String, Boolean> statusObserver = (message, busy) -> { };
+    /** Files another editor (Blockbench) owns: misode offers no generator for them. */
+    private Predicate<Path> claimed = file -> false;
 
     // Progress throttling, touched on the engine's thread.
     private BrowserRuntime.Stage lastStage;
@@ -123,6 +126,11 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
     /** Receives progress and problems for the status bar ({@code busy} shows its progress indicator). */
     public void setStatusObserver(BiConsumer<String, Boolean> observer) {
         this.statusObserver = observer;
+    }
+
+    /** Files misode leaves to another editor, such as models, which Blockbench edits. Set before {@link #attach}. */
+    public void setClaimedFiles(Predicate<Path> claimed) {
+        this.claimed = claimed;
     }
 
     /** The project folder whose packs misode should know; null for none. Must be called on the UI thread. */
@@ -276,7 +284,8 @@ public class MisodePresenter implements MisodeView.Listener, EditorPresenter.Doc
 
     /** Re-evaluates which generator, if any, edits the open file. */
     private void refresh() {
-        generator = generators.find(filePath, version, layout).orElse(null);
+        generator = filePath != null && claimed.test(Path.of(filePath))
+                ? null : generators.find(filePath, version, layout).orElse(null);
         if (generator == null) {
             view.setModeSwitch(false, null);
             view.showMode(MisodeView.Mode.TEXT);
