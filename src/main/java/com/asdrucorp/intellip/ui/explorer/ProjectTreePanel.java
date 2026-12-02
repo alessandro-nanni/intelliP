@@ -130,6 +130,8 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     private Listener listener;
     private boolean silentExpand;
     private int treeIndent = 18;
+    /** What the active version reads below {@code data/<namespace>/}; null until the presenter says. */
+    private volatile java.util.Set<String> dataFolders;
     /** Paths being dragged from a tree, so a drop knows it is a move and not an external copy. */
     private List<Path> dragging;
 
@@ -311,6 +313,12 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     }
 
     @Override
+    public void setDataFolders(java.util.Set<String> folders) {
+        this.dataFolders = folders;
+        trees.values().forEach(tree -> tree.tree.repaint());
+    }
+
+    @Override
     public void setTreeIndent(int treeIndent) {
         this.treeIndent = treeIndent;
         trees.values().forEach(tree -> tree.tree.setIndent(treeIndent));
@@ -397,7 +405,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
             tree.setToggleClickCount(0);
             tree.setEditable(false);
             tree.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
-            tree.setCellRenderer(new Renderer());
+            tree.setCellRenderer(new Renderer(() -> dataFolders));
             tree.setDragEnabled(true);
             tree.setDropMode(DropMode.ON);
             tree.setTransferHandler(new FilesTransferHandler(this));
@@ -780,6 +788,11 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     private static final class Renderer extends DefaultTreeCellRenderer {
         private final Icon folder = FolderIcons.plain();
         private final Icon file = FileTypeIcons.generic();
+        private final java.util.function.Supplier<java.util.Set<String>> dataFolders;
+
+        Renderer(java.util.function.Supplier<java.util.Set<String>> dataFolders) {
+            this.dataFolders = dataFolders;
+        }
 
         @Override
         public java.awt.Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded,
@@ -804,7 +817,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                         setIcon(FolderIcons.forFolder(node.name, ancestors, expanded));
                         if (FolderIcons.isNamespace(node.name, ancestors)) {
                             setFont(tree.getFont().deriveFont(java.awt.Font.BOLD));
-                        } else if (FolderIcons.isMisspelled(node.name, ancestors)) {
+                        } else if (FolderIcons.isMisspelled(node.name, ancestors, dataFolders.get())) {
                             setFont(tree.getFont().deriveFont(java.awt.Font.ITALIC));
                         }
                     } else {

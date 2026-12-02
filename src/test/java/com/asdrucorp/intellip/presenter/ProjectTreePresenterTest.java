@@ -123,6 +123,13 @@ class ProjectTreePresenterTest {
         public void setTreeIndent(int treeIndent) {
         }
 
+        java.util.Set<String> dataFolders;
+
+        @Override
+        public void setDataFolders(java.util.Set<String> folders) {
+            dataFolders = folders;
+        }
+
         List<String> names(Path directory) {
             return children.getOrDefault(directory, List.of()).stream().map(FileEntry::name).toList();
         }

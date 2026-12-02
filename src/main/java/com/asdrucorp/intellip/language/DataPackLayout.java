@@ -5,10 +5,12 @@ import com.google.gson.JsonObject;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Where a data pack keeps each kind of resource for one Minecraft version: {@code function} files live in
@@ -118,6 +120,29 @@ public final class DataPackLayout {
     }
 
     /** The kinds this layout knows by name (from the report, or the legacy folders). */
+    /**
+     * The folder names the game reads right below {@code data/<ns>/} for this layout: the first part of every kind's
+     * folder and tag folder ({@code loot_table}, {@code worldgen}, {@code tags} …). Anything else there is ignored by
+     * the game.
+     */
+    public Set<String> topFolders() {
+        Set<String> folders = new TreeSet<>();
+        for (Kind kind : kinds()) {
+            if (kind.folder() != null) {
+                folders.add(firstSegment(kind.folder()));
+            }
+            if (kind.tagFolder() != null) {
+                folders.add(firstSegment(kind.tagFolder()));
+            }
+        }
+        return Collections.unmodifiableSet(folders);
+    }
+
+    private static String firstSegment(String folder) {
+        int slash = folder.indexOf('/');
+        return slash < 0 ? folder : folder.substring(0, slash);
+    }
+
     public Collection<Kind> kinds() {
         return kinds.values();
     }

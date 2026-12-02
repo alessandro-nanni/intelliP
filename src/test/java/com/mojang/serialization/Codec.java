@@ -1,0 +1,41 @@
+/*
+ * Test fixture: a stand-in with the same bytecode shape as the game or library class of the same name, so the readers
+ * in com.asdrucorp.intellip.language.bytecode are tested without the server jar (no network in tests, ever).
+ */
+package com.mojang.serialization;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+
+public interface Codec<A> {
+
+    Codec<Integer> INT = new Codec<>() { };
+    Codec<String> STRING = new Codec<>() { };
+    Codec<Boolean> BOOL = new Codec<>() { };
+
+    default MapCodec<A> fieldOf(String name) {
+        return new MapCodec<>();
+    }
+
+    default MapCodec<Optional<A>> optionalFieldOf(String name) {
+        return new MapCodec<>();
+    }
+
+    default MapCodec<A> optionalFieldOf(String name, A defaultValue) {
+        return new MapCodec<>();
+    }
+
+    default <E> Codec<E> dispatch(Function<E, A> type, Function<A, Object> codec) {
+        return new Codec<>() { };
+    }
+
+    default Codec<List<A>> listOf() {
+        return new Codec<>() { };
+    }
+
+    static <K, V> Codec<Map<K, V>> unboundedMap(Codec<K> key, Codec<V> value) {
+        return new Codec<>() { };
+    }
+}

@@ -4,6 +4,7 @@ import com.asdrucorp.intellip.project.FileEntry;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The passive project tree (the explorer sidebar). Folders load lazily: the view shows a folder's children only
@@ -122,4 +123,10 @@ public interface ProjectTreeView {
 
     /** How far each level of the tree is indented, in pixels (scaled by the view on HiDPI screens). */
     void setTreeIndent(int treeIndent);
+
+    /**
+     * The folder names the active Minecraft version reads right below {@code data/<namespace>/}
+     * ({@code DataPackLayout.topFolders}); other folders there are shown as likely typos.
+     */
+    void setDataFolders(Set<String> folders);
 }

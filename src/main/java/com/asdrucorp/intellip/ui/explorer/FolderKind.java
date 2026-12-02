@@ -81,9 +81,14 @@ enum FolderKind {
      * spelled with the wrong case (the game's folders are lower case): a likely typo such as {@code lot_tables} or
      * {@code advencementS}. Only the level below the namespace is judged; deeper folders are free names.
      *
-     * @param ancestors the names of the folders above it, outermost first
+     * <p>Below {@code data/} the game's own layout decides ({@code dataFolders}, from the version's {@code datapack.json}),
+     * so new registries ({@code slot_source}) are never flagged; the built-in list is only used until it is known.
+     * Resource packs keep the built-in list: the server jar knows nothing about assets.
+     *
+     * @param ancestors   the names of the folders above it, outermost first
+     * @param dataFolders the folders the active version reads below {@code data/<namespace>/}, or null
      */
-    static boolean isMisspelled(String name, List<String> ancestors) {
+    static boolean isMisspelled(String name, List<String> ancestors, Set<String> dataFolders) {
         int root = -1;
         for (int i = 0; i < ancestors.size() && root < 0; i++) {
             if (isRoot(ancestors.get(i))) {
@@ -92,6 +97,9 @@ enum FolderKind {
         }
         if (root < 0 || ancestors.size() != root + 2) {
             return false;
+        }
+        if (dataFolders != null && rootKind(ancestors.get(root)) == DATA) {
+            return !dataFolders.contains(name);
         }
         return !BY_NAME.containsKey(name) && !OTHER_KNOWN.contains(name);
     }

@@ -41,6 +41,9 @@ public final class JsonSchemaBuilder {
     private final Map<String, Shape> roots = new HashMap<>();
     /** The shape of an item's data components, from the data generator's item components report. */
     private final Shape itemComponents = new Shape();
+    private List<CodecType.Record> codecRecords = List.of();
+    private Map<String, CodecType> codecRoots = Map.of();
+    private Map<String, Map<String, CodecType>> codecVariants = Map.of();
     private int files;
 
     public JsonSchemaBuilder(DataPackLayout layout) {
@@ -72,6 +75,28 @@ public final class JsonSchemaBuilder {
         merge(itemComponents, components, 0);
     }
 
+    /**
+     * Adds what the game's codecs say ({@link com.asdrucorp.intellip.language.bytecode.GameCodecs}): every record codec
+     * and the root codec of the kinds the code pairs with one. After learning, each learned object is paired with its
+     * record and gets the fields and references vanilla never shows ({@link CodecAligner}); kinds without vanilla files
+     * get a root from their codec.
+     */
+    public void addCodecs(List<CodecType.Record> records, Map<String, CodecType> roots) {
+        addCodecs(records, roots, Map.of());
+    }
+
+    /**
+     * Like {@link #addCodecs(List, Map)}, with the codec of each type of the game's dispatching codecs, by type registry
+     * then type id: they become the schema's variant tables, so an object of type {@code minecraft:add} in a float
+     * provider is read as a float provider's {@code add}, wherever it is.
+     */
+    public void addCodecs(List<CodecType.Record> records, Map<String, CodecType> roots,
+                          Map<String, Map<String, CodecType>> variants) {
+        this.codecRecords = List.copyOf(records);
+        this.codecRoots = Map.copyOf(roots);
+        this.codecVariants = Map.copyOf(variants);
+    }
+
     /** Number of files learned so far. */
     public int files() {
         return files;
@@ -94,7 +119,14 @@ public final class JsonSchemaBuilder {
             collapseMaps(root.getValue());
             resolve(root.getValue(), "", resolver, done);
         }
-        return new JsonSchema(roots);
+        Map<String, Map<String, Shape>> tables = Map.of();
+        if (!codecRecords.isEmpty() || !codecRoots.isEmpty() || !codecVariants.isEmpty()) {
+            CodecAligner aligner = new CodecAligner(codecRecords, codecRoots, codecVariants, registries, layout);
+            aligner.align(roots);
+            aligner.addMissingRoots(roots);
+            tables = aligner.tables();
+        }
+        return new JsonSchema(roots, tables);
     }
 
     private static void markDefaults(Shape shape) {

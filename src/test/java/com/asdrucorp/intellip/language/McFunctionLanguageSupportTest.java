@@ -172,6 +172,14 @@ class McFunctionLanguageSupportTest {
     }
 
     @Test
+    void macroFunctionsTakeTheirArgumentsInline() {
+        assertThat(support.diagnose("function demo:macro {id: 1, name: \"a b\"}\n"
+                + "execute as @a run function demo:macro {ids: [1, 2], text: '{\"a\": 1}'}")).isEmpty();
+        String line = "function demo:macro ";
+        assertThat(support.complete(line, line.length()).items()).extracting(CompletionItem::label).contains("{");
+    }
+
+    @Test
     void unknownParsersFallBackInsteadOfFailing() {
         com.google.gson.JsonObject tree = com.google.gson.JsonParser.parseString("""
                 {"type":"root","children":{"future":{"type":"literal","children":{

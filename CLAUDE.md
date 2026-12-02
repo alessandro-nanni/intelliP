@@ -60,6 +60,12 @@ Pipeline (`com.asdrucorp.intellip.minecraft`):
    `server.jar` or the generated reports.
 5. Load `commands.json` into a real Brigadier `CommandDispatcher` (`CommandTreeLoader`). Brigadier then
    does the parsing, error positions and suggestion contexts exactly the way the game does.
+6. **Read the game's code** for what the reports leave out (`language/bytecode`). The class files of the game jar are
+   read as bytes with the JDK's class file API (`java.lang.classfile`, no dependency) and interpreted symbolically
+   (`Interpreter`: each stack value is the expression that built it); nothing is loaded or run. `GameArguments` reads
+   what each parser accepts, `GameCodecs` reads every `RecordCodecBuilder` and the codec each data pack registry loads
+   with. Needs readable class names (26.1+ ships unobfuscated); older or missing jars give nothing and the IDE keeps its
+   defaults. The classes are read once per start (~0.5 s, on the worker thread) and dropped after loading.
 
 Until generation finishes, or when it is disabled or fails, the IDE uses a **bundled fallback grammar**
 (`src/main/resources/minecraft/fallback/commands.json` + `registries.json`). It is hand-written in
@@ -107,7 +113,8 @@ com.asdrucorp.intellip
 │                             (plain Java, wired in app/GameLogConfiguration)
 ├── settings/                 MODEL: UserSettings, SettingsStore (~/.intellip/settings.json; plain Java, wired in app/SettingsConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
-│   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers
+│   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers, GameArgumentInfo
+│   ├── bytecode/             ClassIndex, Interpreter (symbolic bytecode), GameArguments, GameCodecs: what the game jar's code says
 │   ├── json/                 JsonLanguageSupport, JsonDocument (parser), JsonLexer, JsonSchema(Builder/Codec), Shape
 │   ├── lang/                 LangFile, LangDocument (smallest-edit writes), TranslationTable (resource pack lang files)
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
@@ -219,8 +226,11 @@ Rules. These are hard constraints; check every change against them:
   `data/<ns>/` or `assets/<ns>/` are recognized (plus `data`/`assets` themselves), sub folders keep the outermost kind
   (`worldgen/structure` is worldgen, `tags/item` is tags). The folder right below `data/` or `assets/` is a namespace: creeper
   face icon and a bold name. Unknown folders keep FlatLaf's plain folder. A folder right below a namespace that the game
-  does not read (not in `FolderKind.BY_NAME` / `OTHER_KNOWN`, or with the wrong case: `lot_tables`, `advencementS`) is
-  shown in *italic* (`FolderKind.isMisspelled`); deeper folders are free names.
+  does not read, or with the wrong case (`lot_tables`, `advencementS`), is shown in *italic* (`FolderKind.isMisspelled`);
+  deeper folders are free names. Below `data/` the game decides: `ProjectTreePresenter` hands the view the active version's
+  `DataPackLayout.topFolders()` (`ProjectTreeView.setDataFolders`) on every grammar change, so new registries are never
+  flagged and folders of another version (`functions/` on 1.21+) are. `FolderKind.BY_NAME` / `OTHER_KNOWN` only serve
+  resource packs and the time before the grammar loads.
 - Two-way sync: tree actions (create, rename, delete to trash, drag-and-drop move, external drops copy) change the
   disk, and `DirectoryWatcher` pushes outside changes back. Only folders the user expanded are listed and reported.
   On Windows the watcher uses one recursive `FILE_TREE` registration, because a handle per folder would stop Windows
@@ -300,6 +310,18 @@ Rules. These are hard constraints; check every change against them:
   for example `<targets> minecraft:entity`).
 - Registry-backed arguments (`minecraft:resource`, `item_stack`, `block_state` …) suggest from
   `registries.json`. Suggestions match with or without the `minecraft:` namespace.
+- **Parser values come from the game's code** (`GameArguments` → `GameArgumentInfo` → `ArgumentTypeFactory`): the parser ids
+  `ArgumentTypeInfos` registers with their argument class; a registry key passed to that class's constructors
+  (`new ResourceOrIdArgument(…, Registries.SLOT_SOURCE, …)`) is its registry; the stream given to
+  `SharedSuggestionProvider.suggest` in `listSuggestions` (or the enum of a `StringRepresentableArgument`) is its words: enum
+  serialized names, slot names expanded from `SlotRanges`' `(prefix, start, count)` helpers, strings a class registers in its
+  static initializer (objective criteria, scoreboard display slots). The lists in `ArgumentTypeFactory` are only defaults
+  for the bundled grammar. A parser with no case there but a registry or words from the game becomes a lenient
+  `ResourceArgument` (any token, never a false error); one nobody describes stays a `GreedyTokenArgument`.
+- `ResourceOrIdArgument` parsers (`loot_table`, `loot_predicate`, `loot_modifier`, `dialog`, `feature`, `*_provider`, the
+  registry half of `slot_source`) take an id or the value inline (`{…}`, `[…]`, a quoted string).
+- Macro functions take their arguments inline (`function ns:macro {id: 1}`, the `arguments` node); `nbt_compound_tag`
+  suggests `{` so that form shows next to `with`.
 - Auto-popup triggers: letters, space, `@`, `:`, `#`, `~`, `^`, `[`, `,`, `"`. Ctrl+Space always works. Typing `"` or `[`
   also inserts the closing character and moves the caret back between them, which cancels the AutoComplete library's own
   popup, so `EditorPanel.completeAfterPair` opens it once the caret has settled.
@@ -317,9 +339,10 @@ Rules. These are hard constraints; check every change against them:
 - **Project data**: `DataPackScanner` lists `data/` of the project folder or of its direct sub folders that are data packs.
   `DataPackIndexer` rescans when a watched folder changes and hands the list to `EditorPresenter.setDataPackFiles`,
   which calls `LanguageSupport.withDataPackFiles`. Folders of another version (`functions/` on 1.21+) are not suggested.
-- Argument → kind (`ArgumentTypeFactory`): the `registry` property, or the parser id (`function`, `loot_table` →
-  `minecraft:loot_table`, `loot_predicate` → `minecraft:predicate`, `loot_modifier` → `minecraft:item_modifier`, `dialog`).
-  Old `resource_location` arguments map by node name (`advancement`, `recipe`, `template` …).
+- Argument → kind (`ArgumentTypeFactory`): the `registry` property, else the registry the game's code gives the parser,
+  else defaults by parser id (`function`, `loot_table` → `minecraft:loot_table`, `loot_predicate` → `minecraft:predicate`,
+  `loot_modifier` → `minecraft:item_modifier`, `dialog`). Old `resource_location` arguments map by node name
+  (`advancement`, `recipe`, `template` …).
 
 ## Hyperlinks
 
@@ -350,21 +373,42 @@ Rules. These are hard constraints; check every change against them:
   serializer for a recipe's `type`, items for a loot entry's `name`). Objects keyed by free names (criteria) become maps
   (`Shape.any`). Learned once per version, cached as `<cache>/<version>/vanilla-json-schema.json` (`JsonSchemaCodec`;
   bump `FORMAT` when learning changes). Do not hand-write per-kind JSON schemas.
+- **Codecs fill in what vanilla never writes** (`GameCodecs` → `CodecType` → `JsonSchemaBuilder.addCodecs` → `CodecAligner`):
+  each record codec's fields and what they read (number, boolean, list, map, `Ref` to a registry or kind). Registry
+  references are recognized by the key a codec is built from (`ResourceKey.codec(Registries.RECIPE)`, `RegistryFileCodec`,
+  holder sets, `BuiltInRegistries.X.byNameCodec()`); functions by `CacheableFunction` (no registry); a bare
+  `Identifier.CODEC` field named after a data pack kind (`function`) names that kind. Codecs carry no paths, so each learned
+  object is paired with a record: from its parent's field, the kind's root codec (`new RegistryData(Registries.X, CODEC)`
+  pairs), or by its keys (all learned keys present, tightest fit, unique). Codecs only add: missing fields (advancement
+  `rewards.function`), missing references, and roots for kinds vanilla ships none of. DataFixerUpper combinators
+  (`listOf`, `either`, `unboundedMap`, `dispatch`, `xmap` …) are known by name; the game's own helpers are followed into
+  their bodies.
+- **Dispatching codecs** (objects that name their `type`) take their variants from the game's registrations
+  (`Registry.register(registry, "abs", Absolute.MAP_CODEC)`, in a bootstrap method handed to `registerSimple(Registries.X, …)`
+  or through a `register(name, codec)` helper): `GameCodecs.Result.variants`, by type registry then type id, become the
+  schema's variant tables (`JsonSchema.variant(registry, typeId)`). A position whose codec dispatches is marked
+  (`Shape.dispatchKey` / `dispatchRegistry`), so `{"type": "minecraft:add"}` in a float provider is the float provider's
+  `add` at any depth, never a density function's. Its type values are strict (the registry in `registries.json` lists every
+  type), so a misspelled type warns with a "did you mean". Types registered in loops (density function `Ap2` types) are not
+  read; vanilla files still teach them.
+- **Every vanilla file must pass**: diagnosing all JSON files of the vanilla data pack gives no warnings (8,266 files for
+  26.3). Check this after changing learning, codec reading or diagnostics.
 - **Data components** come from the data generator's `reports/minecraft/components/item/*.json` (default components of
   every item), merged into every `components` object the vanilla files have. Defaults never make a position strict (a
   custom `item_model` is not an unknown item). Keys in such maps are read like the game: `item_model` and
   `!minecraft:item_model` are `minecraft:item_model`.
 - Tags are the exception: their format is fixed and documented, so `JsonLanguageSupport` builds that shape itself, and its ids
   are of the kind the tag's folder names.
-- Where a position is unknown (deep nesting, kinds vanilla ships none of, like item modifiers), an object's type still finds
-  its keys through `JsonSchema.variants`.
+- Where a position is unknown and has no dispatch marker, an object's type still finds its keys through
+  `JsonSchema.variants` (any kind's variant of that type key). Shapes borrowed that way complete but never warn.
 - Highlighting is lexical, like JetBrains JSON (`JsonLexer`: keys `NBT_KEY`, strings, numbers, keywords). Diagnostics: strict JSON
   syntax errors (`JsonDocument`, a tolerant parser that keeps offsets), duplicate keys, and unknown entries where every vanilla
   value is a registry entry (`Reference.strict`), with a "did you mean". Data pack references are never warned about.
 - Links: strings whose position names a data pack kind link to the project's file, like command arguments.
 - **Resource pack assets**: the server jar knows nothing about assets, so a value whose key's name (or first word) is a
   folder of the project's resource packs, in plural (`item_model` → `items/`, `model` → `models/`, `texture` → `textures/`),
-  suggests and links that folder's files (`DocumentLink.Root.ASSETS`, resolved by `DataPackIndexer.resolveAsset`). Not at
+  else the nearest enclosing key that is (`"textures": {"layer0": …}` → `textures/`), suggests and links that folder's
+  files; a model's `parent` names a file of the open file's own folder, and `#layer0` references are not links (`DocumentLink.Root.ASSETS`, resolved by `DataPackIndexer.resolveAsset`). Not at
   strict registry positions, and in data pack files only at positions vanilla uses. `DataPackScanner` lists resource packs
   (`pack.mcmeta` + `assets/`) next to data packs; `EditorPresenter.setResourcePackFiles` → `LanguageSupport.withResourcePackFiles`.
 - `LanguageSupport.indentsBlocks()` (JSON): Enter after `{`/`[` indents, Enter after `{` closes it; JSON tabs are 2 spaces.
@@ -480,6 +524,9 @@ Rules. These are hard constraints; check every change against them:
 
 ## Testing
 
+- The jar readers (`language/bytecode`) are tested against stand-ins compiled from `src/test/java/net/minecraft/**` and
+  `src/test/java/com/mojang/serialization/**`: tiny classes with the same bytecode shape as the game's. Add one when a new
+  code pattern is read.
 - Every argument type and every `commands.json` quirk gets a unit test in `language/`, run against the
   bundled fallback grammar (no network in tests, ever).
 - Presenters are tested with hand-written fake views, a direct `UiExecutor` (`Runnable::run`) and a direct

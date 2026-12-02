@@ -151,16 +151,21 @@ public final class JsonLanguageSupport implements LanguageSupport {
                     Diagnostic.Severity.ERROR));
         }
         if (document.root() != null) {
-            check(document.root(), rootShapes(), lineStarts, diagnostics);
+            check(document.root(), rootShapes(), true, lineStarts, diagnostics);
         }
         diagnostics.sort(Comparator.comparingInt(Diagnostic::start));
         return diagnostics;
     }
 
-    private void check(JsonNode node, List<Shape> shapes, int[] lineStarts, List<Diagnostic> diagnostics) {
+    /**
+     * @param known whether {@code shapes} describe this very position; shapes borrowed from another position (an object
+     *              whose type its position does not know, looked up anywhere) never warn
+     */
+    private void check(JsonNode node, List<Shape> shapes, boolean known, int[] lineStarts, List<Diagnostic> diagnostics) {
         switch (node) {
             case ObjectNode object -> {
                 List<Shape> objects = objectShapes(shapes, object, false);
+                boolean stillKnown = known && !borrowed(shapes, object);
                 Set<String> seen = new HashSet<>();
                 for (Member member : object.members()) {
                     StringNode key = member.key();
@@ -169,17 +174,21 @@ public final class JsonLanguageSupport implements LanguageSupport {
                                 "Duplicate key '" + key.value() + "'", Diagnostic.Severity.WARNING));
                     }
                     if (member.value() != null) {
-                        check(member.value(), fields(objects, key.value()), lineStarts, diagnostics);
+                        check(member.value(), fields(objects, key.value()), stillKnown, lineStarts, diagnostics);
                     }
                 }
             }
             case ArrayNode array -> {
                 List<Shape> items = items(shapes);
                 for (JsonNode item : array.items()) {
-                    check(item, items, lineStarts, diagnostics);
+                    check(item, items, known, lineStarts, diagnostics);
                 }
             }
-            case StringNode string -> checkReference(string, shapes, lineStarts, diagnostics);
+            case StringNode string -> {
+                if (known) {
+                    checkReference(string, shapes, lineStarts, diagnostics);
+                }
+            }
             default -> {
             }
         }
@@ -376,7 +385,7 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 }
             }
         }
-        AssetFolder folder = namesAssets(shapes) ? assetFolder(lastKey(context.path())) : null;
+        AssetFolder folder = namesAssets(shapes) ? assetFolder(context.path()) : null;
         if (folder != null) {
             for (String id : assets.ids(folder.name(), folder.extension())) {
                 addValue(items, id, folder.name() + " · resource pack", typed, quoted, closed);
@@ -530,10 +539,10 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 return Optional.of(new DocumentLink(string.start(), string.end(), string.value(), target.get()));
             }
         }
-        AssetFolder folder = namesAssets(shapes) ? assetFolder(lastKey(path)) : null;
+        AssetFolder folder = namesAssets(shapes) ? assetFolder(path) : null;
         String id = RegistryData.normalize(string.value());
         int colon = id.indexOf(':');
-        if (folder == null || colon == id.length() - 1) {
+        if (folder == null || colon == id.length() - 1 || string.value().startsWith("#")) {
             return Optional.empty();
         }
         String asset = id.substring(0, colon) + "/" + folder.name() + "/" + id.substring(colon + 1) + folder.extension();
@@ -582,14 +591,42 @@ public final class JsonLanguageSupport implements LanguageSupport {
         return null;
     }
 
-    /** The key the value at the end of {@code path} is written under (an array item's key is its array's). */
-    private static String lastKey(List<Step> path) {
+    /**
+     * The resource pack folder the value at the end of {@code path} names: by its key, else by the keys around it,
+     * innermost first ({@code "textures": {"layer0": "demo:item/wand"}} names a texture). A model's {@code parent} names
+     * a file of the folder the open file is in.
+     */
+    AssetFolder assetFolder(List<Step> path) {
         for (int i = path.size() - 1; i >= 0; i--) {
-            if (path.get(i).key() != null) {
-                return path.get(i).key();
+            String key = path.get(i).key();
+            if (key == null) {
+                continue;
+            }
+            AssetFolder folder = key.equals("parent") && i == path.size() - 1 ? ownAssetFolder() : assetFolder(key);
+            if (folder != null) {
+                return folder;
             }
         }
         return null;
+    }
+
+    /** The folder below {@code assets/<namespace>/} the open file is in ({@code models}), if it has files of its type. */
+    private AssetFolder ownAssetFolder() {
+        if (path == null) {
+            return null;
+        }
+        String normalized = path.replace('\\', '/');
+        int assetsAt = normalized.lastIndexOf("/assets/");
+        if (assetsAt < 0) {
+            return null;
+        }
+        String[] parts = normalized.substring(assetsAt + "/assets/".length()).split("/");
+        if (parts.length < 3) {
+            return null;
+        }
+        String name = parts[parts.length - 1];
+        String extension = name.lastIndexOf('.') < 0 ? "" : name.substring(name.lastIndexOf('.'));
+        return assets.ids(parts[1], extension).isEmpty() ? null : new AssetFolder(parts[1], extension);
     }
 
     /** The string value (not a key) covering {@code offset}, filling {@code path} with the steps to it. */
@@ -657,7 +694,7 @@ public final class JsonLanguageSupport implements LanguageSupport {
         List<Shape> result = new ArrayList<>();
         if (variant != null) {
             for (Shape shape : shapes) {
-                Shape match = shape.variants().get(variant);
+                Shape match = variantAt(shape, variant);
                 if (match != null) {
                     result.add(match);
                 }
@@ -674,6 +711,31 @@ public final class JsonLanguageSupport implements LanguageSupport {
             result.addAll(shape.variants().values());
         }
         return result;
+    }
+
+    /**
+     * The variant {@code variantKey} ({@code type=minecraft:add}) of objects at {@code shape}: learned there, or from the
+     * variant table of the type registry the game's codec dispatches on there. Null when the position does not know it.
+     */
+    private Shape variantAt(Shape shape, String variantKey) {
+        Shape learned = shape.variants().get(variantKey);
+        if (learned != null || shape.dispatchRegistry() == null
+                || !Discriminators.keyOf(variantKey).equals(shape.dispatchKey())) {
+            return learned;
+        }
+        return json.schema().variant(shape.dispatchRegistry(), Discriminators.valueOf(variantKey));
+    }
+
+    /**
+     * Whether describing {@code object} borrows its type's shape from other positions: its position knows neither the
+     * type nor which registry types come from there, and another position has that type. A position whose codec dispatches on that key knows every type, so
+     * an unknown one there is a mistake, not a reason to borrow.
+     */
+    private boolean borrowed(List<Shape> shapes, ObjectNode object) {
+        String variant = Discriminators.of(object);
+        return variant != null && shapes.stream().allMatch(shape -> variantAt(shape, variant) == null
+                && !Discriminators.keyOf(variant).equals(shape.dispatchKey()))
+                && !json.schema().variants(variant).isEmpty();
     }
 
     private static List<Shape> fields(List<Shape> objects, String key) {

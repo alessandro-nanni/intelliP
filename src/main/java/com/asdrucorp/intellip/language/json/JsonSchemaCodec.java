@@ -22,7 +22,7 @@ import java.util.TreeMap;
 public final class JsonSchemaCodec {
 
     /** Bumped whenever learning changes, so caches of older builds are learned again. */
-    public static final int FORMAT = 2;
+    public static final int FORMAT = 5;
 
     private JsonSchemaCodec() {
     }
@@ -35,6 +35,12 @@ public final class JsonSchemaCodec {
         for (Map.Entry<String, Shape> root : new TreeMap<>(schema.roots()).entrySet()) {
             writer.name(root.getKey());
             write(root.getValue(), writer);
+        }
+        writer.endObject();
+        writer.name("tables").beginObject();
+        for (Map.Entry<String, Map<String, Shape>> table : new TreeMap<>(schema.tables()).entrySet()) {
+            writer.name(table.getKey());
+            writeMap(new TreeMap<>(table.getValue()), writer);
         }
         writer.endObject();
         writer.endObject();
@@ -71,6 +77,9 @@ public final class JsonSchemaCodec {
             writer.name("a");
             write(shape.any, writer);
         }
+        if (shape.dispatchRegistry != null) {
+            writer.name("d").beginArray().value(shape.dispatchKey).value(shape.dispatchRegistry).endArray();
+        }
         if (shape.reference != null) {
             Reference reference = shape.reference;
             writer.name("r").beginArray().value(reference.id()).value(reference.registry()).value(reference.tags())
@@ -93,6 +102,7 @@ public final class JsonSchemaCodec {
         JsonReader reader = new JsonReader(in);
         int format = -1;
         Map<String, Shape> roots = new HashMap<>();
+        Map<String, Map<String, Shape>> tables = new HashMap<>();
         reader.beginObject();
         while (reader.hasNext()) {
             String name = reader.nextName();
@@ -103,12 +113,18 @@ public final class JsonSchemaCodec {
                 }
             } else if (name.equals("roots")) {
                 roots = readMap(reader);
+            } else if (name.equals("tables")) {
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    tables.put(reader.nextName(), readMap(reader));
+                }
+                reader.endObject();
             } else {
                 reader.skipValue();
             }
         }
         reader.endObject();
-        return format == FORMAT ? Optional.of(new JsonSchema(roots)) : Optional.empty();
+        return format == FORMAT ? Optional.of(new JsonSchema(roots, tables)) : Optional.empty();
     }
 
     private static Map<String, Shape> readMap(JsonReader reader) throws IOException {
@@ -141,6 +157,12 @@ public final class JsonSchemaCodec {
                 case "v" -> shape.variants = readMap(reader);
                 case "i" -> shape.items = readShape(reader);
                 case "a" -> shape.any = readShape(reader);
+                case "d" -> {
+                    reader.beginArray();
+                    shape.dispatchKey = reader.nextString();
+                    shape.dispatchRegistry = reader.nextString();
+                    reader.endArray();
+                }
                 case "r" -> {
                     reader.beginArray();
                     String id = reader.nextString();

@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -109,6 +111,57 @@ final class VanillaDataPack {
             }
         }
         throw new IOException("The server jar in " + versionDir + " contains no data pack");
+    }
+
+    /**
+     * The game's own classes ({@code net/minecraft/**}), by internal name, read from the game jar the data generator
+     * extracted or the one nested in {@code server.jar}. Only bytes: nothing is loaded or run. Empty when there is no jar.
+     */
+    static Map<String, byte[]> gameClasses(Path versionDir) throws IOException {
+        Optional<Path> extracted = extractedGameJar(versionDir.resolve("work").resolve("versions"));
+        Path jarPath = extracted.orElse(versionDir.resolve("server.jar"));
+        Map<String, byte[]> classes = new HashMap<>();
+        if (!Files.isRegularFile(jarPath)) {
+            return classes;
+        }
+        try (ZipFile jar = new ZipFile(jarPath.toFile())) {
+            Enumeration<? extends ZipEntry> entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                if (isGameClass(entry)) {
+                    try (InputStream in = jar.getInputStream(entry)) {
+                        classes.put(className(entry), in.readAllBytes());
+                    }
+                }
+            }
+            if (!classes.isEmpty()) {
+                return classes;
+            }
+            entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry nested = entries.nextElement();
+                if (nested.getName().startsWith("META-INF/versions/") && nested.getName().endsWith(".jar")) {
+                    try (ZipInputStream in = new ZipInputStream(jar.getInputStream(nested))) {
+                        ZipEntry entry;
+                        while ((entry = in.getNextEntry()) != null) {
+                            if (isGameClass(entry)) {
+                                classes.put(className(entry), in.readAllBytes());
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        return classes;
+    }
+
+    private static boolean isGameClass(ZipEntry entry) {
+        return !entry.isDirectory() && entry.getName().startsWith("net/minecraft/") && entry.getName().endsWith(".class");
+    }
+
+    private static String className(ZipEntry entry) {
+        return entry.getName().substring(0, entry.getName().length() - ".class".length());
     }
 
     /** The path below {@code data/} of a vanilla JSON resource, or null for anything else. */

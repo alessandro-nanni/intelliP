@@ -1,0 +1,414 @@
+package com.asdrucorp.intellip.language.json;
+
+import com.asdrucorp.intellip.language.DataPackLayout;
+import com.asdrucorp.intellip.language.RegistryData;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/**
+ * Lays the game's codecs ({@link CodecType}) over the shapes learned from vanilla files, so a position knows what the
+ * game accepts there and not only what vanilla happens to write: fields vanilla never sets
+ * ({@code rewards.function} of an advancement, rare loot function options) and the kind of string positions vanilla
+ * never filled with a recognizable id.
+ *
+ * <p>Codecs carry no paths, so each learned object is paired with a record codec: from its parent (the record of
+ * {@code rewards} is what the advancement record's {@code rewards} field reads), from the kind's root codec, or by its
+ * keys (the record whose fields include every key vanilla wrote there, fitting tightest, and only when one fits best).
+ * What the learned shape already says always wins: codecs only add.
+ */
+final class CodecAligner {
+
+    /** Depth of a subtree added for a field vanilla never wrote. */
+    private static final int NEW_DEPTH = 3;
+    private static final int MAX_DEPTH = 64;
+
+    private final List<CodecType.Record> records;
+    private final Map<String, CodecType> roots;
+    /** The codec of each type of a dispatching codec, by type registry then type id. */
+    private final Map<String, Map<String, CodecType>> variants;
+    private final RegistryData registries;
+    /** Data pack kinds by the name a field would have: {@code function}, {@code loot_table}, {@code recipe} … */
+    private final Map<String, String> kindsByName = new HashMap<>();
+    private final Set<Shape> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    CodecAligner(List<CodecType.Record> records, Map<String, CodecType> roots,
+                 Map<String, Map<String, CodecType>> variants, RegistryData registries, DataPackLayout layout) {
+        this.records = records.stream().filter(r -> !r.fields().isEmpty()).toList();
+        this.roots = roots;
+        this.variants = variants;
+        this.registries = registries;
+        for (DataPackLayout.Kind kind : layout.kinds()) {
+            String path = kind.id().substring(kind.id().indexOf(':') + 1);
+            kindsByName.putIfAbsent(path.substring(path.lastIndexOf('/') + 1), kind.id());
+        }
+    }
+
+    void align(Map<String, Shape> shapes) {
+        for (Map.Entry<String, Shape> root : shapes.entrySet()) {
+            apply(root.getValue(), roots.get(root.getKey()), 0);
+        }
+    }
+
+    /**
+     * The variant tables: for every type of every dispatching codec the game registers, the shape of its objects, built
+     * from its codec. Nested dispatching positions are only marked ({@link Shape#dispatchRegistry}), so tables stay small
+     * and recursive codecs (density functions, providers) resolve through the table at any depth.
+     */
+    Map<String, Map<String, Shape>> tables() {
+        Map<String, Map<String, Shape>> tables = new HashMap<>();
+        variants.forEach((registry, types) -> types.forEach((id, codec) -> {
+            Shape shape = shapeOf(codec, "", NEW_DEPTH);
+            if (shape != null && shape.has(Shape.OBJECT)) {
+                tables.computeIfAbsent(registry, r -> new HashMap<>()).put(id, shape);
+            }
+        }));
+        return tables;
+    }
+
+    /** Roots for kinds vanilla ships no file of, built from their codec alone. */
+    void addMissingRoots(Map<String, Shape> shapes) {
+        roots.forEach((kind, codec) -> {
+            if (!shapes.containsKey(kind)) {
+                Shape shape = shapeOf(codec, "", NEW_DEPTH);
+                if (shape != null && shape.has(Shape.OBJECT)) {
+                    shapes.put(kind, shape);
+                }
+            }
+        });
+    }
+
+    private void apply(Shape shape, CodecType codec, int depth) {
+        if (depth > MAX_DEPTH) {
+            return;
+        }
+        if (codec == null && !visited.add(shape)) {
+            return;
+        }
+        CodecType.Dispatch dispatch = dispatch(codec);
+        if (dispatch != null && shape.dispatchRegistry == null && ref(dispatch.type()) != null
+                && (shape.has(Shape.OBJECT) || shape.types == 0)) {
+            shape.dispatchKey = dispatch.key();
+            shape.dispatchRegistry = ref(dispatch.type()).kind();
+        }
+        if (shape.variants != null) {
+            for (Map.Entry<String, Shape> variant : shape.variants.entrySet()) {
+                String typeKey = Discriminators.keyOf(variant.getKey());
+                CodecType.Record exact = typeKey.equals(shape.dispatchKey)
+                        ? registered(shape.dispatchRegistry, Discriminators.valueOf(variant.getKey())) : null;
+                applyObject(variant.getValue(), exact != null ? exact : match(variant.getValue(), typeKey, null),
+                        typeKey, depth);
+            }
+        }
+        if (shape.fields != null) {
+            applyObject(shape, match(shape, null, codec), null, depth);
+        }
+        if (shape.any != null) {
+            apply(shape.any, mapValue(codec), depth + 1);
+        }
+        if (shape.items != null) {
+            apply(shape.items, listElement(codec), depth + 1);
+        }
+        if (shape.reference == null && shape.has(Shape.STRING)) {
+            CodecType.Ref ref = ref(codec);
+            if (ref != null) {
+                shape.reference = reference(ref);
+            }
+        }
+    }
+
+    private void applyObject(Shape object, CodecType.Record record, String typeKey, int depth) {
+        if (record != null) {
+            record.fields().forEach((name, type) -> {
+                if (name.equals(typeKey)) {
+                    return;
+                }
+                Shape field = object.fields == null ? null : object.fields.get(name);
+                if (field == null) {
+                    Shape added = shapeOf(type, name, NEW_DEPTH);
+                    if (added != null) {
+                        put(object, name, added);
+                    }
+                } else {
+                    apply(field, named(type, name), depth + 1);
+                }
+            });
+        }
+        if (object.fields != null) {
+            for (Map.Entry<String, Shape> field : List.copyOf(object.fields.entrySet())) {
+                if (record == null || !record.fields().containsKey(field.getKey())) {
+                    apply(field.getValue(), null, depth + 1);
+                }
+            }
+        }
+    }
+
+    /**
+     * The record that describes an object: the one its codec is, else the one that fits its keys. The type key of a
+     * variant is left out, since the dispatching codec adds it.
+     */
+    private CodecType.Record match(Shape object, String typeKey, CodecType codec) {
+        List<CodecType.Record> own = new ArrayList<>();
+        collectRecords(codec, own, 0);
+        Set<String> keys = new HashSet<>(object.fields == null ? Set.of() : object.fields.keySet());
+        if (typeKey != null) {
+            keys.remove(typeKey);
+        }
+        if (own.size() == 1) {
+            return own.getFirst();
+        }
+        List<CodecType.Record> candidates = own.isEmpty() ? records : own;
+        int minimum = own.isEmpty() ? 2 : 1;
+        if (keys.size() < minimum) {
+            return null;
+        }
+        CodecType.Record best = null;
+        int bestMissing = Integer.MAX_VALUE;
+        int bestExtra = Integer.MAX_VALUE;
+        boolean ambiguous = false;
+        int allowedMissing = keys.size() >= 5 ? 1 : 0;
+        for (CodecType.Record record : candidates) {
+            Set<String> fields = record.fields().keySet();
+            int missing = 0;
+            for (String key : keys) {
+                if (!fields.contains(key)) {
+                    missing++;
+                }
+            }
+            if (missing > allowedMissing || keys.size() - missing < minimum) {
+                continue;
+            }
+            int extra = 0;
+            for (String field : fields) {
+                if (!keys.contains(field) && !field.equals(typeKey)) {
+                    extra++;
+                }
+            }
+            if (missing < bestMissing || (missing == bestMissing && extra < bestExtra)) {
+                best = record;
+                bestMissing = missing;
+                bestExtra = extra;
+                ambiguous = false;
+            } else if (missing == bestMissing && extra == bestExtra && !fields.equals(best.fields().keySet())) {
+                ambiguous = true;
+            }
+        }
+        return ambiguous ? null : best;
+    }
+
+    /** The record the game registers for type {@code id} of {@code registry}, or null. */
+    private CodecType.Record registered(String registry, String id) {
+        Map<String, CodecType> types = registry == null ? null : variants.get(registry);
+        List<CodecType.Record> found = new ArrayList<>();
+        collectRecords(types == null ? null : types.get(id), found, 0);
+        return found.size() == 1 ? found.getFirst() : null;
+    }
+
+    /** The dispatch a codec is, or one of its forms is. */
+    private static CodecType.Dispatch dispatch(CodecType codec) {
+        return switch (codec) {
+            case CodecType.Dispatch dispatch -> dispatch;
+            case CodecType.Union(List<CodecType> members) -> {
+                for (CodecType member : members) {
+                    if (member instanceof CodecType.Dispatch dispatch) {
+                        yield dispatch;
+                    }
+                }
+                yield null;
+            }
+            case null, default -> null;
+        };
+    }
+
+    private static void collectRecords(CodecType codec, List<CodecType.Record> found, int depth) {
+        if (depth > 4) {
+            return;
+        }
+        switch (codec) {
+            case CodecType.Record record -> {
+                if (!found.contains(record)) {
+                    found.add(record);
+                }
+            }
+            case CodecType.Union(List<CodecType> members) -> members.forEach(m -> collectRecords(m, found, depth + 1));
+            case null, default -> {
+            }
+        }
+    }
+
+    private static CodecType listElement(CodecType codec) {
+        return switch (codec) {
+            case CodecType.ListOf(CodecType element) -> element;
+            case CodecType.Union(List<CodecType> members) -> {
+                List<CodecType> elements = new ArrayList<>();
+                for (CodecType member : members) {
+                    if (member instanceof CodecType.ListOf(CodecType element)) {
+                        elements.add(element);
+                    }
+                }
+                yield elements.isEmpty() ? null : CodecType.union(elements);
+            }
+            case null, default -> null;
+        };
+    }
+
+    private static CodecType mapValue(CodecType codec) {
+        return switch (codec) {
+            case CodecType.MapOf(CodecType value) -> value;
+            case CodecType.Union(List<CodecType> members) -> members.stream()
+                    .filter(m -> m instanceof CodecType.MapOf).map(m -> ((CodecType.MapOf) m).value())
+                    .findFirst().orElse(null);
+            case null, default -> null;
+        };
+    }
+
+    /** The id a string here names: a registry reference, a single id of the codec, or an id inside a list. */
+    private static CodecType.Ref ref(CodecType codec) {
+        return switch (codec) {
+            case CodecType.Ref ref -> ref;
+            case CodecType.Union(List<CodecType> members) -> {
+                for (CodecType member : members) {
+                    if (member instanceof CodecType.Ref ref) {
+                        yield ref;
+                    }
+                }
+                yield null;
+            }
+            case null, default -> null;
+        };
+    }
+
+    /**
+     * A plain id field named after a data pack kind ({@code "function": "my_pack:reward"}) names that kind: some codecs
+     * read references as bare ids ({@code Identifier.CODEC.fieldOf("function")}).
+     */
+    private CodecType named(CodecType type, String fieldName) {
+        if (type instanceof CodecType.Plain(int types, boolean identifier) && identifier && (types & Shape.STRING) != 0) {
+            String kind = kindsByName.get(fieldName);
+            if (kind != null) {
+                return new CodecType.Ref(kind, false);
+            }
+        }
+        if (type instanceof CodecType.ListOf(CodecType element)) {
+            String singular = fieldName.endsWith("s") ? fieldName.substring(0, fieldName.length() - 1) : fieldName;
+            CodecType inner = named(element, singular);
+            return inner == element ? type : new CodecType.ListOf(inner);
+        }
+        return type;
+    }
+
+    private Reference reference(CodecType.Ref ref) {
+        return new Reference(ref.kind(), registries.registries().containsKey(ref.kind()), ref.tags(), false);
+    }
+
+    /**
+     * The type key of a dispatching codec: strict when its types are a registry of {@code registries.json}, which lists
+     * every type the game knows (data packs cannot add types), so a misspelled type is worth a warning.
+     */
+    private Reference typeReference(CodecType.Ref ref) {
+        boolean complete = !registries.entries(ref.kind()).isEmpty();
+        return new Reference(ref.kind(), complete, false, complete);
+    }
+
+    /** A shape for a field vanilla never wrote, {@code depth} levels deep; null when the codec says nothing useful. */
+    private Shape shapeOf(CodecType codec, String name, int depth) {
+        CodecType type = named(codec, name);
+        Shape shape = new Shape();
+        switch (type) {
+            case CodecType.Plain(int types, boolean _) -> shape.types = types;
+            case CodecType.Ref ref -> {
+                shape.types = Shape.STRING;
+                shape.reference = reference(ref);
+            }
+            case CodecType.ListOf(CodecType element) -> {
+                shape.types = Shape.ARRAY;
+                Shape items = depth > 0 ? shapeOf(element, name, depth - 1) : null;
+                if (items != null) {
+                    shape.items = items;
+                }
+            }
+            case CodecType.MapOf(CodecType value) -> {
+                shape.types = Shape.OBJECT;
+                Shape any = depth > 0 ? shapeOf(value, "", depth - 1) : null;
+                if (any != null) {
+                    shape.any = any;
+                }
+            }
+            case CodecType.Record record -> {
+                shape.types = Shape.OBJECT;
+                if (depth > 0) {
+                    record.fields().forEach((field, fieldType) -> {
+                        Shape child = shapeOf(fieldType, field, depth - 1);
+                        if (child != null) {
+                            put(shape, field, child);
+                        }
+                    });
+                }
+            }
+            case CodecType.Dispatch(String key, CodecType typeCodec) -> {
+                shape.types = Shape.OBJECT;
+                CodecType.Ref ref = ref(typeCodec);
+                Shape typeField = shape.field(key);
+                typeField.types = Shape.STRING;
+                if (ref != null) {
+                    typeField.reference = typeReference(ref);
+                    shape.dispatchKey = key;
+                    shape.dispatchRegistry = ref.kind();
+                }
+            }
+            case CodecType.Union(List<CodecType> members) -> {
+                for (CodecType member : members) {
+                    Shape part = shapeOf(member, name, depth);
+                    if (part != null) {
+                        Reference keep = shape.reference;
+                        shape.mergeFrom(part);
+                        copyReferences(part, shape);
+                        shape.reference = keep != null ? keep : part.reference;
+                    }
+                }
+                if (shape.types == 0) {
+                    return null;
+                }
+            }
+            default -> {
+                return null;
+            }
+        }
+        return shape;
+    }
+
+    private static void put(Shape object, String key, Shape value) {
+        if (object.fields == null) {
+            object.fields = new TreeMap<>();
+        }
+        object.fields.put(key, value);
+    }
+
+    /** {@link Shape#mergeFrom} does not carry references (they are resolved after learning); this does. */
+    private static void copyReferences(Shape from, Shape to) {
+        if (to.reference == null) {
+            to.reference = from.reference;
+        }
+        if (from.fields != null && to.fields != null) {
+            from.fields.forEach((key, field) -> {
+                Shape target = to.fields.get(key);
+                if (target != null) {
+                    copyReferences(field, target);
+                }
+            });
+        }
+        if (from.items != null && to.items != null) {
+            copyReferences(from.items, to.items);
+        }
+        if (from.any != null && to.any != null) {
+            copyReferences(from.any, to.any);
+        }
+    }
+}

@@ -1,0 +1,61 @@
+package com.asdrucorp.intellip.language.bytecode;
+
+import com.asdrucorp.intellip.language.json.CodecType;
+import com.asdrucorp.intellip.language.json.Shape;
+import org.junit.jupiter.api.Test;
+
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class GameCodecsTest {
+
+    private final GameCodecs.Result codecs = GameCodecs.read(GameFixtures.classes());
+
+    private CodecType.Record record(String className) {
+        return codecs.records().stream().filter(r -> r.name().startsWith(className + ".")).findFirst().orElseThrow();
+    }
+
+    @Test
+    void recordFieldsAndWhatTheyReadAreFound() {
+        Map<String, CodecType> rewards = record("net/minecraft/advancements/AdvancementRewards").fields();
+
+        assertThat(rewards).containsOnlyKeys("experience", "loot", "recipes", "function");
+        assertThat(rewards.get("experience")).isEqualTo(new CodecType.Plain(Shape.NUMBER, false));
+        assertThat(rewards.get("loot")).isEqualTo(new CodecType.ListOf(new CodecType.Ref("minecraft:loot_table", false)));
+        assertThat(rewards.get("recipes")).isEqualTo(new CodecType.ListOf(new CodecType.Ref("minecraft:recipe", false)));
+        assertThat(rewards.get("function")).isEqualTo(new CodecType.Ref("function", false));
+    }
+
+    @Test
+    void nestedCodecsAndMapsAreFollowed() {
+        Map<String, CodecType> advancement = record("net/minecraft/advancements/Advancement").fields();
+
+        assertThat(advancement.get("rewards")).isSameAs(record("net/minecraft/advancements/AdvancementRewards"));
+        assertThat(advancement.get("criteria")).isEqualTo(new CodecType.MapOf(new CodecType.Plain(Shape.STRING, false)));
+        assertThat(advancement.get("sends_telemetry_event")).isEqualTo(new CodecType.Plain(Shape.BOOLEAN, false));
+    }
+
+    @Test
+    void rootCodecsComeFromRegistryCodecPairs() {
+        assertThat(codecs.roots()).containsOnlyKeys("minecraft:advancement");
+        assertThat(codecs.roots().get("minecraft:advancement")).isSameAs(record("net/minecraft/advancements/Advancement"));
+    }
+
+    @Test
+    void registeredTypesOfADispatchingCodecAreItsVariants() {
+        Map<String, CodecType> types = codecs.variants().get("minecraft:float_provider_type");
+
+        assertThat(types).containsOnlyKeys("minecraft:constant", "minecraft:add");
+        assertThat(((CodecType.Record) types.get("minecraft:constant")).fields())
+                .containsOnlyKeys("value");
+        // through a register(registry, name, codec) helper; the inputs are providers again
+        assertThat(((CodecType.Record) types.get("minecraft:add")).fields().get("inputs")).isEqualTo(new CodecType.ListOf(
+                new CodecType.Dispatch("type", new CodecType.Ref("minecraft:float_provider_type", false))));
+    }
+
+    @Test
+    void anEmptyJarHasNoCodecs() {
+        assertThat(GameCodecs.read(new ClassIndex(Map.of()))).isEqualTo(GameCodecs.Result.EMPTY);
+    }
+}

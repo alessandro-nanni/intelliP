@@ -43,20 +43,31 @@ class FolderKindTest {
 
     @Test
     void unknownFoldersRightBelowANamespaceAreMisspelled() {
-        assertThat(FolderKind.isMisspelled("lot_tables", List.of("data", "ns"))).isTrue();
-        assertThat(FolderKind.isMisspelled("advencementS", List.of("datapack", "data", "ns"))).isTrue();
-        assertThat(FolderKind.isMisspelled("Function", List.of("data", "ns"))).isTrue();
-        assertThat(FolderKind.isMisspelled("texure", List.of("assets", "ns"))).isTrue();
+        assertThat(FolderKind.isMisspelled("lot_tables", List.of("data", "ns"), null)).isTrue();
+        assertThat(FolderKind.isMisspelled("advencementS", List.of("datapack", "data", "ns"), null)).isTrue();
+        assertThat(FolderKind.isMisspelled("Function", List.of("data", "ns"), null)).isTrue();
+        assertThat(FolderKind.isMisspelled("texure", List.of("assets", "ns"), null)).isTrue();
+    }
+
+    @Test
+    void dataFoldersComeFromTheGameOnceKnown() {
+        java.util.Set<String> game = java.util.Set.of("slot_source", "loot_table", "worldgen", "tags");
+        assertThat(FolderKind.isMisspelled("slot_source", List.of("data", "ns"), game)).isFalse();
+        assertThat(FolderKind.isMisspelled("slot_sources", List.of("data", "ns"), game)).isTrue();
+        // A folder of another version (plural before 1.21) is not read by this one.
+        assertThat(FolderKind.isMisspelled("loot_tables", List.of("data", "ns"), game)).isTrue();
+        // Resource packs keep the built-in list.
+        assertThat(FolderKind.isMisspelled("textures", List.of("assets", "ns"), game)).isFalse();
     }
 
     @Test
     void realFoldersAndOtherLevelsAreNotMisspelled() {
-        assertThat(FolderKind.isMisspelled("loot_table", List.of("data", "ns"))).isFalse();
-        assertThat(FolderKind.isMisspelled("advancements", List.of("data", "ns"))).isFalse();
-        assertThat(FolderKind.isMisspelled("dialog", List.of("data", "ns"))).isFalse();
-        assertThat(FolderKind.isMisspelled("anything", List.of("data", "ns", "function"))).isFalse();
-        assertThat(FolderKind.isMisspelled("mypack", List.of("data"))).isFalse();
-        assertThat(FolderKind.isMisspelled("src", List.of())).isFalse();
+        assertThat(FolderKind.isMisspelled("loot_table", List.of("data", "ns"), null)).isFalse();
+        assertThat(FolderKind.isMisspelled("advancements", List.of("data", "ns"), null)).isFalse();
+        assertThat(FolderKind.isMisspelled("dialog", List.of("data", "ns"), null)).isFalse();
+        assertThat(FolderKind.isMisspelled("anything", List.of("data", "ns", "function"), null)).isFalse();
+        assertThat(FolderKind.isMisspelled("mypack", List.of("data"), null)).isFalse();
+        assertThat(FolderKind.isMisspelled("src", List.of(), null)).isFalse();
     }
 
     @Test

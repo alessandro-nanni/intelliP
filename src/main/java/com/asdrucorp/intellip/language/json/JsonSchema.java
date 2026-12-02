@@ -20,14 +20,24 @@ public final class JsonSchema {
     public static final JsonSchema EMPTY = new JsonSchema(Map.of());
 
     private final Map<String, Shape> roots;
+    /** The variants of dispatching codecs, by type registry then type id, from the game's registrations. */
+    private final Map<String, Map<String, Shape>> tables;
     /** Every variant anywhere, by variant key: where a position is unknown, an object's type still tells its keys. */
     private final Map<String, List<Shape>> variants = new HashMap<>();
     private final int size;
 
     JsonSchema(Map<String, Shape> roots) {
+        this(roots, Map.of());
+    }
+
+    JsonSchema(Map<String, Shape> roots, Map<String, Map<String, Shape>> tables) {
         this.roots = Map.copyOf(roots);
+        Map<String, Map<String, Shape>> copy = new HashMap<>();
+        tables.forEach((registry, types) -> copy.put(registry, Map.copyOf(types)));
+        this.tables = Map.copyOf(copy);
         int nodes = 0;
         Deque<Shape> pending = new ArrayDeque<>(this.roots.values());
+        this.tables.values().forEach(types -> pending.addAll(types.values()));
         while (!pending.isEmpty()) {
             Shape shape = pending.pop();
             nodes++;
@@ -53,6 +63,20 @@ public final class JsonSchema {
 
     public Map<String, Shape> roots() {
         return roots;
+    }
+
+    /**
+     * The shape of objects of type {@code typeId} of the dispatching codec over {@code registry}
+     * ({@code minecraft:context_float_provider_type}, {@code minecraft:add}), or null.
+     */
+    public Shape variant(String registry, String typeId) {
+        Map<String, Shape> types = tables.get(registry);
+        return types == null ? null : types.get(typeId);
+    }
+
+    /** Every variant table, by type registry. */
+    public Map<String, Map<String, Shape>> tables() {
+        return tables;
     }
 
     /** Every shape of objects whose type is {@code variantKey} ({@code type=minecraft:set_count}), in any kind of file. */

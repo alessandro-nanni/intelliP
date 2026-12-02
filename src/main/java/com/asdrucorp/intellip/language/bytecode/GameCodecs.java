@@ -1,0 +1,528 @@
+package com.asdrucorp.intellip.language.bytecode;
+
+import com.asdrucorp.intellip.language.DataPackLayout;
+import com.asdrucorp.intellip.language.RegistryData;
+import com.asdrucorp.intellip.language.json.CodecType;
+import com.asdrucorp.intellip.language.json.Shape;
+
+import java.lang.classfile.MethodModel;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Reads the game's codecs out of its code: every {@code RecordCodecBuilder} with its fields and what each field reads
+ * ({@code AdvancementRewards}: {@code experience} a number, {@code loot} loot tables, {@code recipes} recipes,
+ * {@code function} a function), and the codec each data pack registry is loaded with where the code pairs them
+ * ({@code new RegistryData(Registries.BIOME, Biome.DIRECT_CODEC)}).
+ *
+ * <p>Codecs are values built by calls, so this follows the calls: static fields to their initializer, the game's own
+ * helper methods into their bodies (arguments substituted), and the DataFixerUpper combinators ({@code listOf},
+ * {@code either}, {@code unboundedMap}, {@code dispatch}, {@code xmap} …) by name, since their code is not in the jar.
+ * Registry references are recognized by the registry key a codec is built from ({@code ResourceKey.codec(Registries.RECIPE)},
+ * {@code RegistryFileCodec.create(Registries.LOOT_TABLE, …)}, {@code BuiltInRegistries.ITEM.holderByNameCodec()}).
+ * The one name this knows is {@code CacheableFunction}: function references have no registry.
+ *
+ * <p>Needs readable class names (Minecraft 26.1 and later); older jars give nothing.
+ */
+public final class GameCodecs {
+
+    /**
+     * @param records  every record codec of the game
+     * @param roots    the codec of whole files of a data pack kind, by kind id, where the code pairs them
+     * @param variants what each type of a dispatching codec reads, by type registry then type id:
+     *                 {@code minecraft:context_float_provider_type} → {@code minecraft:abs} → its record, from
+     *                 {@code Registry.register(registry, "abs", Absolute.MAP_CODEC)}
+     */
+    public record Result(List<CodecType.Record> records, Map<String, CodecType> roots,
+                         Map<String, Map<String, CodecType>> variants) {
+
+        public static final Result EMPTY = new Result(List.of(), Map.of(), Map.of());
+    }
+
+    /** A {@code Registry.register(registry, name, value)} call inside {@code owner.method}. */
+    private record Registration(String owner, MethodModel method, Value registry, Value name, Value value) {
+    }
+
+    private static final String RECORD_BUILDER = "com/mojang/serialization/codecs/RecordCodecBuilder";
+    private static final String DFU = "com/mojang/serialization/";
+    private static final String CODEC = "com/mojang/serialization/Codec";
+    private static final String CACHEABLE_FUNCTION = "net/minecraft/commands/CacheableFunction";
+    private static final String REGISTRY = "net/minecraft/core/Registry";
+    private static final int MAX_DEPTH = 24;
+
+    private final GameCode code;
+    private final ClassIndex classes;
+    private final Map<String, CodecType> staticCodecs = new HashMap<>();
+    private final Set<String> inProgress = new HashSet<>();
+    /** Times a description was cut short (a cycle or {@link #MAX_DEPTH}). */
+    private int cuts;
+    private final Map<String, CodecType.Record> records = new LinkedHashMap<>();
+
+    private GameCodecs(ClassIndex classes) {
+        this.classes = classes;
+        this.code = new GameCode(classes);
+    }
+
+    public static Result read(ClassIndex classes) {
+        if (classes.isEmpty()) {
+            return Result.EMPTY;
+        }
+        GameCodecs reader = new GameCodecs(classes);
+        Map<String, CodecType> roots = new LinkedHashMap<>();
+        /* Bootstrap methods by "owner.name descriptor": registerSimple(Registries.X, Types::bootstrap) */
+        Map<String, String> bootstraps = new HashMap<>();
+        List<Registration> registrations = new ArrayList<>();
+        for (String className : List.copyOf(classes.names())) {
+            boolean builds = classes.mentions(className, "RecordCodecBuilder");
+            boolean pairs = classes.mentions(className, "ResourceKey") && classes.mentions(className, "Codec");
+            boolean registers = classes.mentions(className, REGISTRY);
+            if (!builds && !pairs && !registers) {
+                continue;
+            }
+            for (MethodModel method : classes.methods(className)) {
+                boolean init = method.methodName().equalsString("<clinit>");
+                for (Value call : classes.facts(className, method).calls()) {
+                    try {
+                        if (builds && call instanceof Value.Call c && c.owner().equals(RECORD_BUILDER)
+                                && !c.args().isEmpty() && c.args().getFirst() instanceof Value.Lambda lambda
+                                && lambda.captured().isEmpty()) {
+                            reader.record(lambda, null, 0);
+                        }
+                        if (pairs && init && call instanceof Value.New created) {
+                            reader.root(created, roots);
+                        }
+                        if (registers && call instanceof Value.Call c) {
+                            reader.registration(className, method, c, bootstraps, registrations);
+                        }
+                    } catch (RuntimeException | StackOverflowError e) {
+                        // Odd code: skip it, never fail the whole read.
+                    }
+                }
+            }
+        }
+        Map<String, Map<String, CodecType>> variants = new LinkedHashMap<>();
+        for (Registration registration : registrations) {
+            try {
+                reader.resolve(registration, bootstraps, variants, 0);
+            } catch (RuntimeException | StackOverflowError e) {
+                // skip it
+            }
+        }
+        Map<String, Map<String, CodecType>> frozen = new LinkedHashMap<>();
+        variants.forEach((registry, types) -> frozen.put(registry, Map.copyOf(types)));
+        return new Result(List.copyOf(reader.records.values()), Map.copyOf(roots), Map.copyOf(frozen));
+    }
+
+    /**
+     * Notes a {@code Registry.register(registry, name, value)} call, and a bootstrap method handed to a registry
+     * ({@code registerSimple(Registries.LOOT_FUNCTION_TYPE, LootItemFunctions::bootstrap)}), whose {@code Registry}
+     * parameter is then that registry.
+     */
+    private void registration(String owner, MethodModel method, Value.Call call, Map<String, String> bootstraps,
+                              List<Registration> found) {
+        if (call.owner().equals(REGISTRY) && call.name().startsWith("register") && call.args().size() == 3) {
+            found.add(new Registration(owner, method, call.args().get(0), call.args().get(1), call.args().get(2)));
+            return;
+        }
+        String registry = null;
+        Value.Lambda bootstrap = null;
+        for (Value arg : call.args()) {
+            if (registry == null) {
+                registry = registryKey(arg);
+            }
+            if (arg instanceof Value.Lambda lambda && lambda.descriptor().startsWith("(L" + REGISTRY + ";)")) {
+                bootstrap = lambda;
+            }
+        }
+        if (registry != null && bootstrap != null) {
+            bootstraps.putIfAbsent(bootstrap.owner() + "." + bootstrap.name() + bootstrap.descriptor(), registry);
+        }
+    }
+
+    /**
+     * Turns a registration into a variant: the registry from a static field or the bootstrap parameter, the name from
+     * a constant ({@code "abs"}, {@code Identifier.withDefaultNamespace("abs")}), the codec from the registered value
+     * ({@code Absolute.MAP_CODEC}, {@code new LootItemFunctionType(SetItemCountFunction.MAP_CODEC)}). A helper whose
+     * name or value is a parameter ({@code register(String name, MapCodec codec)}) is followed into the calls to it
+     * from its own class.
+     */
+    private void resolve(Registration registration, Map<String, String> bootstraps,
+                         Map<String, Map<String, CodecType>> variants, int depth) {
+        String methodKey = registration.owner() + "." + registration.method().methodName().stringValue()
+                + registration.method().methodType().stringValue();
+        String registry = registration.registry() instanceof Value.Param ? bootstraps.get(methodKey)
+                : registryKey(registration.registry());
+        boolean helper = registration.name() instanceof Value.Param || registration.value() instanceof Value.Param
+                || (registration.registry() instanceof Value.Param && registry == null);
+        if (helper) {
+            if (depth > 1) {
+                return;
+            }
+            String name = registration.method().methodName().stringValue();
+            String descriptor = registration.method().methodType().stringValue();
+            for (MethodModel caller : classes.methods(registration.owner())) {
+                for (Value value : classes.facts(registration.owner(), caller).calls()) {
+                    if (value instanceof Value.Call call && call.owner().equals(registration.owner())
+                            && call.name().equals(name) && call.descriptor().equals(descriptor)) {
+                        resolve(new Registration(registration.owner(), caller,
+                                substitute(registration.registry(), call.args()),
+                                substitute(registration.name(), call.args()),
+                                substitute(registration.value(), call.args())), bootstraps, variants, depth + 1);
+                    }
+                }
+            }
+            return;
+        }
+        String id = idOf(registration.name());
+        if (registry == null || id == null) {
+            return;
+        }
+        CodecType codec = registeredCodec(registration.value());
+        if (codec instanceof CodecType.Record || codec instanceof CodecType.Union || codec instanceof CodecType.Dispatch) {
+            variants.computeIfAbsent(registry, r -> new LinkedHashMap<>())
+                    .putIfAbsent(RegistryData.normalize(id), codec);
+        }
+    }
+
+    /** {@code value} with the parameters of a static helper replaced by the arguments of a call to it. */
+    private static Value substitute(Value value, List<Value> args) {
+        return value instanceof Value.Param(int index) && index < args.size() ? args.get(index) : value;
+    }
+
+    /** The id a registration names: {@code "abs"}, {@code Identifier.withDefaultNamespace("abs")}, a key of it. */
+    private static String idOf(Value value) {
+        if (value instanceof Value.Const(String s)) {
+            return s;
+        }
+        if (value instanceof Value.Call call) {
+            for (Value arg : call.args()) {
+                String id = idOf(arg);
+                if (id != null) {
+                    return id;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The codec of a registered value: the value itself, or the codec its wrapper is built from. */
+    private CodecType registeredCodec(Value value) {
+        CodecType direct = describe(value, null, 0);
+        if (!(direct instanceof CodecType.Unknown)) {
+            return direct;
+        }
+        Value resolved = value instanceof Value.Static(String owner, String name, String _)
+                ? classes.staticValue(owner, name) : value;
+        if (resolved instanceof Value.New(String _, List<Value> args)) {
+            for (Value arg : args) {
+                CodecType type = describe(arg, null, 0);
+                if (!(type instanceof CodecType.Unknown)) {
+                    return type;
+                }
+            }
+        }
+        return CodecType.UNKNOWN;
+    }
+
+    /** What the codec in the static field {@code owner.name} reads. */
+    public static CodecType describeField(ClassIndex classes, String owner, String name) {
+        return new GameCodecs(classes).describe(new Value.Static(owner, name, "Lcom/mojang/serialization/Codec;"), null, 0);
+    }
+
+    /** {@code new RegistryData(Registries.X, X.DIRECT_CODEC)}: a registry key next to a codec. */
+    private void root(Value.New created, Map<String, CodecType> roots) {
+        String registry = null;
+        CodecType codec = null;
+        for (Value arg : created.args()) {
+            if (registry == null && registryKey(arg) != null) {
+                registry = registryKey(arg);
+            } else if (codec == null && arg instanceof Value.Static(String _, String _, String descriptor)
+                    && descriptor.contains("Codec;")) {
+                CodecType type = describe(arg, null, 0);
+                if (type instanceof CodecType.Record || type instanceof CodecType.Dispatch
+                        || type instanceof CodecType.Union) {
+                    codec = type;
+                }
+            }
+        }
+        if (registry != null && codec != null) {
+            roots.putIfAbsent(registry, codec);
+        }
+    }
+
+    /** The values a method's parameters stand for; {@code parent} resolves parameters inside those values. */
+    private record Env(List<Value> values, Env parent) {
+    }
+
+    private CodecType describe(Value value, Env env, int depth) {
+        if (depth > MAX_DEPTH) {
+            cuts++;
+            return CodecType.UNKNOWN;
+        }
+        return switch (value) {
+            case Value.Param(int index) -> env != null && index < env.values().size()
+                    ? describe(env.values().get(index), env.parent(), depth + 1) : CodecType.UNKNOWN;
+            case Value.Static s -> describeStatic(s, depth);
+            case Value.Call call -> describeCall(call, env, depth);
+            case Value.New(String _, List<Value> args) -> {
+                // a wrapper built from codecs (KeyDispatchDataCodec, a type object): what they read
+                List<CodecType> parts = new ArrayList<>();
+                for (Value arg : args) {
+                    parts.add(describe(arg, env, depth + 1));
+                }
+                yield CodecType.union(parts);
+            }
+            default -> CodecType.UNKNOWN;
+        };
+    }
+
+    private CodecType describeStatic(Value.Static field, int depth) {
+        if (field.owner().equals(CODEC)) {
+            return switch (field.name()) {
+                case "INT", "LONG", "SHORT", "BYTE", "FLOAT", "DOUBLE" -> new CodecType.Plain(Shape.NUMBER, false);
+                case "BOOL" -> new CodecType.Plain(Shape.BOOLEAN, false);
+                case "STRING" -> new CodecType.Plain(Shape.STRING, false);
+                default -> CodecType.UNKNOWN;
+            };
+        }
+        if (field.owner().equals(CACHEABLE_FUNCTION)) {
+            return new CodecType.Ref(DataPackLayout.FUNCTION, false);
+        }
+        if (field.name().equals("CODEC")
+                && (field.owner().endsWith("/Identifier") || field.owner().endsWith("/ResourceLocation"))) {
+            return new CodecType.Plain(Shape.STRING, true);
+        }
+        String key = field.owner() + "." + field.name();
+        CodecType known = staticCodecs.get(key);
+        if (known != null) {
+            return known;
+        }
+        if (!inProgress.add(key)) {
+            cuts++;
+            return CodecType.UNKNOWN;
+        }
+        try {
+            // A field's value is a fresh expression: memoized and cycle-guarded, so it starts at depth 0. What a cut
+            // (cycle or depth) left incomplete is not memoized, or it would stay incomplete for every later use.
+            int before = cuts;
+            CodecType type = describe(classes.staticValue(field.owner(), field.name()), null, 0);
+            if (cuts == before) {
+                staticCodecs.put(key, type);
+            }
+            return type;
+        } finally {
+            inProgress.remove(key);
+        }
+    }
+
+    private CodecType describeCall(Value.Call call, Env env, int depth) {
+        String name = call.name();
+        List<Value> args = call.args();
+        Value receiver = call.receiver();
+
+        if (call.owner().equals(RECORD_BUILDER) && !args.isEmpty() && args.getFirst() instanceof Value.Lambda lambda) {
+            return record(lambda, env, depth + 1);
+        }
+        switch (name) {
+            case "fieldOf", "optionalFieldOf", "lenientOptionalFieldOf" -> {
+                String field = args.isEmpty() ? null : resolveString(args.getFirst(), env);
+                if (field == null) {
+                    return CodecType.UNKNOWN;
+                }
+                CodecType.Record single = new CodecType.Record("field");
+                single.fields().put(field, describe(receiver, env, depth + 1));
+                return single;
+            }
+            case "listOf", "sizeLimitedListOf" -> {
+                return new CodecType.ListOf(describe(receiver, env, depth + 1));
+            }
+            case "dispatch", "dispatchMap", "partialDispatch", "dispatchStable" -> {
+                String key = args.isEmpty() ? null : resolveString(args.getFirst(), env);
+                return new CodecType.Dispatch(key == null ? "type" : key, describe(receiver, env, depth + 1));
+            }
+            default -> {
+            }
+        }
+
+        String registry = registryKey(receiver);
+        for (int i = 0; registry == null && i < args.size(); i++) {
+            registry = registryKey(resolve(args.get(i), env));
+        }
+        if (registry != null && returnsCodec(call)) {
+            return registryCodec(call, registry, env, depth);
+        }
+
+        if (call.owner().startsWith(DFU)) {
+            return combinator(call, env, depth);
+        }
+        if (classes.model(call.owner()).isPresent() && returnsCodec(call)) {
+            List<Value> values = new ArrayList<>();
+            if (receiver != null) {
+                values.add(receiver);
+            }
+            values.addAll(args);
+            Env inner = new Env(values, env);
+            List<CodecType> returned = new ArrayList<>();
+            for (Value result : classes.facts(call.owner(), call.name(), call.descriptor()).returns()) {
+                returned.add(describe(result, inner, depth + 1));
+            }
+            CodecType type = CodecType.union(returned);
+            if (!(type instanceof CodecType.Unknown) || receiver == null) {
+                return type;
+            }
+        }
+        return receiver != null ? describe(receiver, env, depth + 1) : CodecType.UNKNOWN;
+    }
+
+    /** DataFixerUpper's own methods, whose code is not in the game jar, by what they are known to do. */
+    private CodecType combinator(Value.Call call, Env env, int depth) {
+        List<Value> args = call.args();
+        List<CodecType> codecArgs = new ArrayList<>();
+        for (Value arg : args) {
+            if (arg instanceof Value.Lambda lambda) {
+                codecArgs.add(lambdaResult(lambda, env, depth));
+            } else {
+                CodecType type = describe(arg, env, depth + 1);
+                if (!(type instanceof CodecType.Unknown)) {
+                    codecArgs.add(type);
+                }
+            }
+        }
+        switch (call.name()) {
+            case "list" -> {
+                return codecArgs.isEmpty() ? CodecType.UNKNOWN : new CodecType.ListOf(codecArgs.getFirst());
+            }
+            case "unboundedMap", "simpleMap" -> {
+                return codecArgs.size() < 2 ? CodecType.UNKNOWN : new CodecType.MapOf(codecArgs.get(1));
+            }
+            case "intRange", "floatRange", "doubleRange" -> {
+                return new CodecType.Plain(Shape.NUMBER, false);
+            }
+            case "pair", "mapPair", "unit", "empty", "of" -> {
+                return CodecType.UNKNOWN;
+            }
+            default -> {
+            }
+        }
+        if (call.receiver() != null) {
+            // xmap, validate, orElse, codec(), stable() …: what the receiver reads; withAlternative adds a form
+            CodecType self = describe(call.receiver(), env, depth + 1);
+            if (call.name().equals("withAlternative") || call.name().equals("either") || call.name().equals("xor")) {
+                List<CodecType> all = new ArrayList<>(codecArgs);
+                all.addFirst(self);
+                return CodecType.union(all);
+            }
+            return self;
+        }
+        // either, withAlternative, xor, lazyInitialized, recursive …: any of the codecs it combines
+        return CodecType.union(codecArgs);
+    }
+
+    private CodecType lambdaResult(Value.Lambda lambda, Env env, int depth) {
+        List<CodecType> returned = new ArrayList<>();
+        Env inner = new Env(lambda.captured(), env);
+        for (Value result : code.facts(lambda.owner(), lambda.name(), lambda.descriptor()).returns()) {
+            returned.add(describe(result, inner, depth + 1));
+        }
+        return CodecType.union(returned);
+    }
+
+    /** A codec built from a registry key: ids of it, a list or tag of them, or the entry written inline. */
+    private CodecType registryCodec(Value.Call call, String registry, Env env, int depth) {
+        String owner = call.owner();
+        String method = call.name().toLowerCase(Locale.ROOT);
+        // RegistryCodecs.holderSet / homogeneousList, HolderSetCodec: "#tag", "id" or ["id", …]; RegistryCodecs.holder: one
+        boolean holderSet = owner.contains("HolderSet") || method.contains("set") || method.contains("list");
+        boolean inlineAllowed = owner.contains("RegistryFileCodec") || owner.contains("RegistryCodecs") || holderSet;
+        boolean tags = owner.endsWith("/TagKey") || method.contains("tag");
+        CodecType.Ref ref = new CodecType.Ref(registry, tags || holderSet);
+        List<CodecType> forms = new ArrayList<>();
+        forms.add(ref);
+        if (holderSet) {
+            forms.add(new CodecType.ListOf(new CodecType.Ref(registry, false)));
+        }
+        if (inlineAllowed) {
+            for (Value arg : call.args()) {
+                CodecType inline = describe(arg, env, depth + 1);
+                if (!(inline instanceof CodecType.Unknown) && !(inline instanceof CodecType.Ref)) {
+                    forms.add(holderSet ? new CodecType.ListOf(inline) : inline);
+                }
+            }
+        }
+        return CodecType.union(forms);
+    }
+
+    /**
+     * The record a {@code RecordCodecBuilder.create(i -> i.group(…))} lambda builds: every
+     * {@code codec.fieldOf("name").forGetter(…)} in it, including those of helper methods it calls with the builder
+     * instance ({@code LootPoolSingletonContainer.singletonFields(i)}) and of map codecs it inlines.
+     */
+    private CodecType.Record record(Value.Lambda lambda, Env env, int depth) {
+        String key = lambda.owner() + "." + lambda.name() + lambda.descriptor();
+        boolean shared = lambda.captured().isEmpty();
+        if (shared && records.containsKey(key)) {
+            return records.get(key);
+        }
+        CodecType.Record record = new CodecType.Record(key);
+        if (shared) {
+            records.put(key, record);
+        }
+        collectFields(code.facts(lambda.owner(), lambda.name(), lambda.descriptor()),
+                new Env(lambda.captured(), env), record, depth, 0);
+        return record;
+    }
+
+    private void collectFields(Interpreter.Facts facts, Env env, CodecType.Record record, int depth, int helpers) {
+        for (Value value : facts.calls()) {
+            if (!(value instanceof Value.Call call)) {
+                continue;
+            }
+            if (call.name().equals("forGetter") && call.receiver() != null) {
+                if (describe(call.receiver(), env, depth + 1) instanceof CodecType.Record fields && fields != record) {
+                    fields.fields().forEach((name, type) -> record.fields().merge(name, type,
+                            (a, b) -> CodecType.union(List.of(a, b))));
+                }
+            } else if (helpers < 3 && call.receiver() == null && call.descriptor().contains("RecordCodecBuilder$Instance")
+                    && classes.model(call.owner()).isPresent()) {
+                List<Value> values = new ArrayList<>(call.args());
+                collectFields(classes.facts(call.owner(), call.name(), call.descriptor()), new Env(values, env),
+                        record, depth + 1, helpers + 1);
+            }
+        }
+    }
+
+    /** The registry a value is the key of ({@code Registries.ITEM}) or a registry of ({@code BuiltInRegistries.ITEM}). */
+    private String registryKey(Value value) {
+        if (value instanceof Value.Static(String _, String _, String descriptor)
+                && (descriptor.equals("L" + GameCode.RESOURCE_KEY + ";") || descriptor.endsWith("Registry;"))) {
+            return code.registryOf(value);
+        }
+        return null;
+    }
+
+    private static Value resolve(Value value, Env env) {
+        Value current = value;
+        Env scope = env;
+        for (int i = 0; i < 8 && current instanceof Value.Param(int index) && scope != null
+                && index < scope.values().size(); i++) {
+            current = scope.values().get(index);
+            scope = scope.parent();
+        }
+        return current;
+    }
+
+    private static String resolveString(Value value, Env env) {
+        return Value.string(resolve(value, env));
+    }
+
+    private static boolean returnsCodec(Value.Call call) {
+        String type = call.returnType();
+        return type.endsWith("Codec") || type.endsWith("MapCodec") || type.endsWith("Decoder");
+    }
+}

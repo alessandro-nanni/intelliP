@@ -35,15 +35,21 @@ public final class ResourceArgument extends TextArgument {
     private final boolean allowNbt;
     private final Collection<String> candidates;
     private final String resourceKind;
+    /** Also takes the value itself instead of an id: {@code {…}}, {@code […]} or a quoted string. */
+    private final boolean inline;
+    /** Words that are not ids ({@code container.*}): any token is read, words highlight as identifiers. */
+    private final Set<String> words;
 
     private ResourceArgument(boolean allowTag, boolean allowWildcard, boolean allowStates, boolean allowNbt,
-                             Collection<String> candidates, String resourceKind) {
+                             Collection<String> candidates, String resourceKind, boolean inline, Set<String> words) {
         this.allowTag = allowTag;
         this.allowWildcard = allowWildcard;
         this.allowStates = allowStates;
         this.allowNbt = allowNbt;
         this.candidates = candidates;
         this.resourceKind = resourceKind;
+        this.inline = inline;
+        this.words = words;
     }
 
     /** A plain id, e.g. {@code minecraft:resource} or {@code minecraft:dimension}. */
@@ -56,7 +62,27 @@ public final class ResourceArgument extends TextArgument {
      * {@code minecraft:advancement} …; null for none).
      */
     public static ResourceArgument id(boolean allowTag, Collection<String> candidates, String resourceKind) {
-        return new ResourceArgument(allowTag, false, false, false, candidates, resourceKind);
+        return new ResourceArgument(allowTag, false, false, false, candidates, resourceKind, false, null);
+    }
+
+    /**
+     * An id of {@code resourceKind} or the value itself, written inline: the game's {@code ResourceOrIdArgument}
+     * ({@code loot_table}, {@code loot_predicate}, {@code feature} …) reads {@code my_pack:table} as well as
+     * {@code {pools: […]}}.
+     */
+    public static ResourceArgument idOrInline(Collection<String> candidates, String resourceKind) {
+        return new ResourceArgument(false, false, false, false, candidates, resourceKind, true, null);
+    }
+
+    /**
+     * A parser the IDE knows only from the game's code: any token is accepted (never a false error), {@code words}
+     * and the ids of {@code resourceKind} (null for none) are suggested, and values may be written inline.
+     */
+    public static ResourceArgument lenient(Collection<String> words, Collection<String> candidates, String resourceKind) {
+        Set<String> all = new LinkedHashSet<>(words);
+        all.addAll(candidates);
+        return new ResourceArgument(resourceKind != null, false, false, false, List.copyOf(all), resourceKind, true,
+                Set.copyOf(words));
     }
 
     /** An id with optional {@code [...]} and {@code {...}}, e.g. {@code item_stack}, {@code block_state}. */
@@ -68,7 +94,7 @@ public final class ResourceArgument extends TextArgument {
     /** Like {@link #withData(boolean, boolean, boolean, boolean, Collection)}, with tags of {@code resourceKind}. */
     public static ResourceArgument withData(boolean allowTag, boolean allowWildcard, boolean allowStates,
                                             boolean allowNbt, Collection<String> candidates, String resourceKind) {
-        return new ResourceArgument(allowTag, allowWildcard, allowStates, allowNbt, candidates, resourceKind);
+        return new ResourceArgument(allowTag, allowWildcard, allowStates, allowNbt, candidates, resourceKind, false, null);
     }
 
     /** The data pack resource kind this argument refers to, or null. */
@@ -85,6 +111,10 @@ public final class ResourceArgument extends TextArgument {
     protected void read(StringReader reader) throws CommandSyntaxException {
         if (!reader.canRead()) {
             throw Readers.error(reader, "Expected a resource location");
+        }
+        if (words != null || (inline && isInlineStart(reader.peek()))) {
+            Readers.readBalancedToken(reader);
+            return;
         }
         if (allowWildcard && reader.peek() == '*') {
             reader.skip();
@@ -130,8 +160,20 @@ public final class ResourceArgument extends TextArgument {
         reader.setCursor(end);
     }
 
+    private static boolean isInlineStart(char c) {
+        return c == '{' || c == '[' || c == '"' || c == '\'';
+    }
+
     @Override
     public void highlight(String line, int start, int end, TokenSink sink) {
+        if (start < end && inline && isInlineStart(line.charAt(start))) {
+            StructureLexer.lexSnbt(line, start, end, sink, false);
+            return;
+        }
+        if (words != null && words.contains(line.substring(start, end))) {
+            sink.token(start, end, TokenKind.IDENTIFIER);
+            return;
+        }
         int i = start;
         while (i < end && line.charAt(i) != '[' && line.charAt(i) != '{') {
             i++;

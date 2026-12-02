@@ -12,8 +12,11 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Maps a {@code commands.json} parser id plus its {@code properties} to a Brigadier {@link ArgumentType}.
@@ -24,6 +27,12 @@ import java.util.Map;
  * {@code function}, {@code loot_table}, {@code loot_predicate}, {@code loot_modifier} and {@code dialog} name it in the
  * parser id. Before 1.20.5 the game used a plain {@code resource_location} with a server-side suggestion provider
  * that the report does not record; for those, the argument's name in the tree decides ({@link #LEGACY_NAMED_KINDS}).
+ *
+ * <p>What a parser accepts comes from the game when the IDE could read its server jar ({@link GameArgumentInfo}): the
+ * words it suggests (slot names, team colors, scoreboard display slots, enum values …) and the registry it reads ids of
+ * ({@code loot_table}, {@code feature}, {@code slot_source} …). The lists written here are only the defaults for the
+ * bundled grammar and jars the IDE cannot read. A parser the IDE has no case for but the game describes still gets its
+ * suggestions and links; one nobody describes reads as a {@link GreedyTokenArgument}.
  */
 public final class ArgumentTypeFactory {
 
@@ -51,9 +60,18 @@ public final class ArgumentTypeFactory {
             "function", DataPackLayout.FUNCTION);
 
     private final RegistryData registries;
+    private final Map<String, GameArgumentInfo> game;
 
     public ArgumentTypeFactory(RegistryData registries) {
+        this(registries, Map.of());
+    }
+
+    /**
+     * @param game what the game's code says about each parser, by parser id; empty when the jar could not be read
+     */
+    public ArgumentTypeFactory(RegistryData registries, Map<String, GameArgumentInfo> game) {
         this.registries = registries;
+        this.game = Map.copyOf(game);
     }
 
     public boolean isKnown(ArgumentType<?> type) {
@@ -72,6 +90,7 @@ public final class ArgumentTypeFactory {
     public ArgumentType<?> create(String name, String parser, JsonObject properties) {
         JsonObject props = properties == null ? new JsonObject() : properties;
         String registry = stringProp(props, "registry", "");
+        GameArgumentInfo info = game.get(parser);
         return switch (parser) {
             // Brigadier's own types
             case "brigadier:bool" -> BoolArgumentType.bool();
@@ -111,10 +130,10 @@ public final class ArgumentTypeFactory {
             case "minecraft:resource_or_tag", "minecraft:resource_or_tag_key", "minecraft:resource_selector" ->
                     ResourceArgument.id(true, registries.entries(registry), registryKind(registry));
             case "minecraft:resource_location" -> ResourceArgument.id(false, List.of(), LEGACY_NAMED_KINDS.get(name));
-            case "minecraft:loot_table" -> ResourceArgument.id(false, List.of(), "minecraft:loot_table");
-            case "minecraft:loot_predicate" -> ResourceArgument.id(false, List.of(), "minecraft:predicate");
-            case "minecraft:loot_modifier" -> ResourceArgument.id(false, List.of(), "minecraft:item_modifier");
-            case "minecraft:dialog" -> ResourceArgument.id(false, List.of(), "minecraft:dialog");
+            case "minecraft:loot_table" -> idOrInline(info, "minecraft:loot_table");
+            case "minecraft:loot_predicate" -> idOrInline(info, "minecraft:predicate");
+            case "minecraft:loot_modifier" -> idOrInline(info, "minecraft:item_modifier");
+            case "minecraft:dialog" -> idOrInline(info, "minecraft:dialog");
             case "minecraft:function" -> ResourceArgument.id(true, List.of(), DataPackLayout.FUNCTION);
             case "minecraft:dimension" -> ResourceArgument.id(false, DIMENSIONS, "minecraft:dimension");
             case "minecraft:entity_summon" -> ResourceArgument.id(false, registries.entries("minecraft:entity_type"));
@@ -138,24 +157,25 @@ public final class ArgumentTypeFactory {
 
             // Words
             case "minecraft:objective", "minecraft:team" -> WordArgument.any(TokenKind.IDENTIFIER, "a name", List.of());
-            case "minecraft:objective_criteria" -> WordArgument.any(TokenKind.IDENTIFIER, "a criterion",
-                    List.of("dummy", "trigger", "deathCount", "playerKillCount", "totalKillCount", "health", "xp", "level", "food", "air", "armor"));
+            case "minecraft:objective_criteria" -> WordArgument.any(TokenKind.IDENTIFIER, "a criterion", values(info,
+                    List.of("dummy", "trigger", "deathCount", "playerKillCount", "totalKillCount", "health", "xp", "level", "food", "air", "armor")));
             case "minecraft:operation" ->
-                    WordArgument.oneOf(TokenKind.OPERATOR, List.of("=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"));
-            case "minecraft:entity_anchor" -> WordArgument.oneOf(TokenKind.LITERAL, List.of("eyes", "feet"));
+                    WordArgument.oneOf(TokenKind.OPERATOR, values(info, List.of("=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><")));
+            case "minecraft:entity_anchor" -> WordArgument.oneOf(TokenKind.LITERAL, values(info, List.of("eyes", "feet")));
             case "minecraft:gamemode" ->
-                    WordArgument.oneOf(TokenKind.LITERAL, List.of("adventure", "creative", "spectator", "survival"));
-            case "minecraft:heightmap" -> WordArgument.oneOf(TokenKind.LITERAL, List.of(
-                    "motion_blocking", "motion_blocking_no_leaves", "ocean_floor", "world_surface"));
-            case "minecraft:template_mirror" -> WordArgument.oneOf(TokenKind.LITERAL, List.of("none", "front_back", "left_right"));
-            case "minecraft:template_rotation" ->
-                    WordArgument.oneOf(TokenKind.LITERAL, List.of("none", "clockwise_90", "counterclockwise_90", "180"));
-            case "minecraft:color" -> WordArgument.oneOf(TokenKind.LITERAL, COLORS);
+                    WordArgument.oneOf(TokenKind.LITERAL, values(info, List.of("adventure", "creative", "spectator", "survival")));
+            case "minecraft:heightmap" -> WordArgument.oneOf(TokenKind.LITERAL, values(info, List.of(
+                    "motion_blocking", "motion_blocking_no_leaves", "ocean_floor", "world_surface")));
+            case "minecraft:template_mirror" ->
+                    WordArgument.oneOf(TokenKind.LITERAL, values(info, List.of("none", "front_back", "left_right")));
+            case "minecraft:template_rotation" -> WordArgument.oneOf(TokenKind.LITERAL,
+                    values(info, List.of("none", "clockwise_90", "counterclockwise_90", "180")));
+            case "minecraft:color", "minecraft:team_color" -> WordArgument.oneOf(TokenKind.LITERAL, values(info, COLORS));
             case "minecraft:swizzle" -> WordArgument.oneOf(TokenKind.LITERAL, SWIZZLE_ALL, List.of("x", "y", "z", "xy", "xz", "yz", "xyz"));
             case "minecraft:scoreboard_slot" -> WordArgument.any(TokenKind.LITERAL, "a display slot",
-                    List.of("list", "sidebar", "below_name"));
-            case "minecraft:item_slot", "minecraft:item_slots" -> WordArgument.any(TokenKind.IDENTIFIER, "a slot",
-                    List.of("weapon.mainhand", "weapon.offhand", "armor.head", "armor.chest", "armor.legs", "armor.feet", "container.0", "hotbar.0", "inventory.0"));
+                    values(info, List.of("list", "sidebar", "below_name")));
+            case "minecraft:item_slot", "minecraft:item_slots" -> WordArgument.any(TokenKind.IDENTIFIER, "a slot", values(info,
+                    List.of("weapon.mainhand", "weapon.offhand", "armor.head", "armor.chest", "armor.legs", "armor.feet", "container.0", "hotbar.0", "inventory.0")));
             case "minecraft:int_range" -> WordArgument.matching(TokenKind.NUMBER, "an integer range",
                     "(" + INT + ")?(\\.\\.(" + INT + ")?)?", List.of());
             case "minecraft:float_range" -> WordArgument.matching(TokenKind.NUMBER, "a range",
@@ -166,8 +186,42 @@ public final class ArgumentTypeFactory {
                     "[0-9a-fA-F]{1,8}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,12}", List.of());
             case "minecraft:hex_color" -> WordArgument.matching(TokenKind.NUMBER, "a hex color", "#?[0-9a-fA-F]{6}", List.of());
 
-            default -> new GreedyTokenArgument(parser);
+            default -> fromGame(parser, registry, info);
         };
+    }
+
+    /**
+     * A parser without a case here: a {@code registry} property or the game's description decides; with neither it is a
+     * {@link GreedyTokenArgument}. New Minecraft versions add parsers all the time ({@code slot_source},
+     * {@code swing_animation}, {@code context_int_provider} …); this is what keeps them highlighted and completed.
+     */
+    private ArgumentType<?> fromGame(String parser, String registry, GameArgumentInfo info) {
+        String kind = !registry.isEmpty() ? registryKind(registry) : info == null ? null : info.registry();
+        List<String> words = info == null ? List.of() : clean(info.values());
+        if (kind == null && words.isEmpty()) {
+            return new GreedyTokenArgument(parser);
+        }
+        return ResourceArgument.lenient(words, kind == null ? List.of() : registries.entries(kind), kind);
+    }
+
+    /** An id or inline value of the registry the game names for this parser, else of {@code fallbackKind}. */
+    private ResourceArgument idOrInline(GameArgumentInfo info, String fallbackKind) {
+        String kind = info != null && info.registry() != null ? info.registry() : fallbackKind;
+        return ResourceArgument.idOrInline(registries.entries(kind), kind);
+    }
+
+    /** The words the game suggests for a parser, or {@code fallback} when the jar could not tell. */
+    private static List<String> values(GameArgumentInfo info, List<String> fallback) {
+        List<String> words = info == null ? List.of() : clean(info.values());
+        return words.isEmpty() ? fallback : words;
+    }
+
+    /** Drops constant-style duplicates ({@code FEET} next to {@code feet}) that reading enum code can pick up. */
+    private static List<String> clean(List<String> values) {
+        Set<String> all = new LinkedHashSet<>(values);
+        all.removeIf(value -> !value.equals(value.toLowerCase(Locale.ROOT))
+                && value.equals(value.toUpperCase(Locale.ROOT)) && all.contains(value.toLowerCase(Locale.ROOT)));
+        return List.copyOf(all);
     }
 
     private static String registryKind(String registry) {

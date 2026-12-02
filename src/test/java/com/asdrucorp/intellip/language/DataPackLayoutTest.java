@@ -25,6 +25,12 @@ class DataPackLayoutTest {
             """).getAsJsonObject();
 
     @Test
+    void topFoldersAreWhatTheGameReadsBelowANamespace() {
+        assertThat(DataPackLayout.fromReport(REPORT).topFolders()).containsExactly(
+                "advancement", "brand_new_thing", "function", "structure", "tags", "worldgen");
+    }
+
+    @Test
     void reportGivesFoldersExtensionsAndTagFolders() {
         DataPackLayout layout = DataPackLayout.fromReport(REPORT);
 

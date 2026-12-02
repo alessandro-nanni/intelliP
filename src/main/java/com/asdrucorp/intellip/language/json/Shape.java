@@ -43,6 +43,12 @@ public final class Shape {
     Reference reference;
     /** Learned from default values (the item components report) while building: never strict. Not saved. */
     boolean defaults;
+    /**
+     * For objects that name their type ({@code "type": …}) where the game's codec dispatches: the key and the registry of
+     * the types, whose variants are in {@link JsonSchema#variant(String, String)}. Null otherwise.
+     */
+    String dispatchKey;
+    String dispatchRegistry;
 
     Shape() {
     }
@@ -100,6 +106,16 @@ public final class Shape {
         return any;
     }
 
+    /** The key objects here name their type with, when the game's codec dispatches on it ({@code type}); else null. */
+    public String dispatchKey() {
+        return dispatchKey;
+    }
+
+    /** The registry of the types objects here name ({@code minecraft:loot_function_type}); else null. */
+    public String dispatchRegistry() {
+        return dispatchRegistry;
+    }
+
     /** The registry or data pack resource the strings here name, or null. */
     public Reference reference() {
         return reference;
@@ -142,6 +158,10 @@ public final class Shape {
         }
         manyStrings |= other.manyStrings;
         defaults |= other.defaults;
+        if (dispatchRegistry == null) {
+            dispatchKey = other.dispatchKey;
+            dispatchRegistry = other.dispatchRegistry;
+        }
         if (other.fields != null) {
             other.fields.forEach((key, field) -> field(key).mergeFrom(field));
         }

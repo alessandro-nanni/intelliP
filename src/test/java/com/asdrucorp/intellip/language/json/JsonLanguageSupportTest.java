@@ -358,6 +358,23 @@ class JsonLanguageSupportTest {
     }
 
     @Test
+    void modelTexturesAndParentsLinkToTheResourcePack() {
+        String model = "/p/resourcepack/assets/poopy/models/item/wand.json";
+        JsonLanguageSupport support = VanillaSample.jsonWithAssets(model, "poopy/textures/item/wand.png",
+                "poopy/models/item/base.json", "poopy/models/item/wand.json");
+        String text = "{\"parent\": \"poopy:item/base\", \"textures\": {\"layer0\": \"poopy:item/wand\", \"particle\": \"#layer0\"}}";
+
+        assertThat(support.linkAt(text, text.indexOf("item/wand"))).contains(new DocumentLink(
+                text.indexOf("\"poopy:item/wand\""), text.indexOf("\"poopy:item/wand\"") + 17, "poopy:item/wand",
+                "poopy/textures/item/wand.png", DocumentLink.Root.ASSETS));
+        assertThat(support.linkAt(text, text.indexOf("item/base"))).map(DocumentLink::path)
+                .contains("poopy/models/item/base.json");
+        assertThat(support.linkAt(text, text.indexOf("#layer0") + 2)).isEmpty();
+        assertThat(complete(support, "{\"textures\": {\"layer0\": \"poopy:|\"}}").items())
+                .extracting(CompletionItem::label).containsExactly("poopy:item/wand");
+    }
+
+    @Test
     void positionsThatMustHoldARegistryEntryNameNoAssets() {
         // A loot entry's "name" is strictly an item, even if the resource pack has a "names" folder.
         JsonLanguageSupport support = VanillaSample.jsonWithAssets(LOOT_TABLE, "poopy/names/x.json");

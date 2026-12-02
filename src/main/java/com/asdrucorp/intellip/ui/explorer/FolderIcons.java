@@ -20,6 +20,7 @@ import java.awt.geom.RoundRectangle2D;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -173,9 +174,13 @@ final class FolderIcons {
         return FolderKind.of(name, ancestors) == FolderKind.NAMESPACE;
     }
 
-    /** Whether {@code name} is a likely misspelled resource folder below a namespace, which the tree shows in italic. */
-    static boolean isMisspelled(String name, List<String> ancestors) {
-        return FolderKind.isMisspelled(name, ancestors);
+    /**
+     * Whether {@code name} is a likely misspelled resource folder below a namespace, which the tree shows in italic.
+     *
+     * @param dataFolders what the active version reads below {@code data/<namespace>/}, or null when not known yet
+     */
+    static boolean isMisspelled(String name, List<String> ancestors, Set<String> dataFolders) {
+        return FolderKind.isMisspelled(name, ancestors, dataFolders);
     }
 
     private static void cylinder(Graphics2D g) {

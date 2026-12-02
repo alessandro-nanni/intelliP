@@ -6,12 +6,15 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 - [ ] **Basic git integration** `Opus`
 - [ ] Structure previewer
+- 
 ## Quality of life
 
 ### Editor
 
 - [ ] Something to help navigating big json files, hide some stuff? Not sure
 - [ ] Better interface for sounds.json
+- [ ] Interface similar to lang table but for scores
+
 ### Explorer
 
 
@@ -54,5 +57,5 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [ ] Why is it saying minecraft 26.3 when im on 26.4 pre-2. Where is this stored? Was it mistakenly specified when creating project? `Sonnet`
   - Not stored in the project: `intellip.minecraft.version` defaults to `latest-release`, resolved at startup (26.3); a pre-release is never the latest release. Decide where the version should come from: the project's creation version, or the running game (the console already reads "Minecraft 26.4 Pre-Release 2").
 - [ ] Fix any lag issues with big lists of UI elements, HTML components, non lazy lists...
-- [ ] Not all data driven features are up to date. make sure they are based on brigadier and not hallucinated. Least amount of registries hardcoding as possible
-- [ ] Not all data driven feature recognize links to other data driven features in json. ie. reward functions in advancements
+- [x] Not all data driven features are up to date. make sure they are based on brigadier and not hallucinated. Least amount of registries hardcoding as possible
+- [x] Not all data driven feature recognize links to other data driven features in json. ie. reward functions in advancements

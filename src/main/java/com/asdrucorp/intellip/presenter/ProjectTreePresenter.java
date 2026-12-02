@@ -1,6 +1,8 @@
 package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.IntelliPProperties;
+import com.asdrucorp.intellip.language.DataPackLayout;
+import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.project.FileEntry;
 import com.asdrucorp.intellip.project.FileManager;
 import com.asdrucorp.intellip.project.FileWatcher;
@@ -10,6 +12,7 @@ import com.asdrucorp.intellip.project.ProjectFiles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -73,6 +76,8 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
     /** Roots of the sections the view shows; empty until the project folder was listed. */
     private volatile List<Path> sections = List.of();
     private volatile Path activeSection;
+    /** What the active version reads below {@code data/<namespace>/}; null until grammar loaded. */
+    private volatile Set<String> dataFolders;
 
     @Autowired
     public ProjectTreePresenter(ProjectFiles files, FileWatcher.Factory watchers, FileManager fileManager, UiExecutor ui,
@@ -98,6 +103,28 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
         this.host = host;
         view.setListener(this);
         view.showEmpty();
+        Set<String> folders = dataFolders;
+        if (folders != null) {
+            view.setDataFolders(folders);
+        }
+    }
+
+    /** New grammar: the data folders the game reads may have changed. */
+    @EventListener
+    public void onMinecraftDataChanged(MinecraftDataChangedEvent event) {
+        setDataPackLayout(event.languageSupport().dataPackLayout());
+    }
+
+    /** Tells the view which folders the active version reads below {@code data/<namespace>/}. */
+    public void setDataPackLayout(DataPackLayout layout) {
+        Set<String> folders = layout.topFolders();
+        dataFolders = folders;
+        ui.execute(() -> {
+            ProjectTreeView current = view;
+            if (current != null) {
+                current.setDataFolders(folders);
+            }
+        });
     }
 
     public Optional<Path> root() {

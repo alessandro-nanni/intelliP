@@ -1,0 +1,159 @@
+package com.asdrucorp.intellip.language.json;
+
+import com.asdrucorp.intellip.language.CompletionItem;
+import com.asdrucorp.intellip.language.Diagnostic;
+import com.asdrucorp.intellip.language.DocumentLink;
+import com.asdrucorp.intellip.language.FallbackGrammar;
+import com.asdrucorp.intellip.language.McFunctionLanguageSupport;
+import com.google.gson.JsonParser;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** The game's codecs ({@link CodecType}) laid over the learned vanilla shapes. */
+class CodecSchemaTest {
+
+    private static final String ADVANCEMENT = "/p/data/demo/advancement/quest.json";
+
+    private static CodecType.Record record(String name, Map<String, CodecType> fields) {
+        CodecType.Record record = new CodecType.Record(name);
+        record.fields().putAll(fields);
+        return record;
+    }
+
+    private static final CodecType.Record REWARDS = record("rewards", Map.of(
+            "experience", new CodecType.Plain(Shape.NUMBER, false),
+            "recipes", new CodecType.ListOf(new CodecType.Ref("minecraft:recipe", false)),
+            "function", new CodecType.Ref("function", false)));
+
+    private static final CodecType.Record ADVANCEMENT_CODEC = record("advancement", Map.of(
+            "parent", new CodecType.Plain(Shape.STRING, true),
+            "display", CodecType.UNKNOWN,
+            "criteria", new CodecType.MapOf(CodecType.UNKNOWN),
+            "requirements", new CodecType.ListOf(new CodecType.ListOf(new CodecType.Plain(Shape.STRING, false))),
+            "rewards", REWARDS));
+
+    private static final CodecType.Record SHAPED = record("shaped", Map.of(
+            "category", new CodecType.Plain(Shape.STRING, false),
+            "group", new CodecType.Plain(Shape.STRING, false),
+            "key", new CodecType.MapOf(new CodecType.Ref("minecraft:item", true)),
+            "pattern", new CodecType.ListOf(new CodecType.Plain(Shape.STRING, false)),
+            "result", CodecType.UNKNOWN,
+            "show_notification", new CodecType.Plain(Shape.BOOLEAN, false)));
+
+    private static JsonSchema schema() {
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VanillaSample.FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        builder.addCodecs(List.of(REWARDS, ADVANCEMENT_CODEC, SHAPED), Map.of("minecraft:advancement", ADVANCEMENT_CODEC));
+        return builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
+    }
+
+    @Test
+    void fieldsVanillaNeverWritesComeFromTheCodec() {
+        Shape rewards = schema().root("minecraft:advancement").fields().get("rewards");
+
+        assertThat(rewards.fields()).containsOnlyKeys("experience", "recipes", "function");
+        assertThat(rewards.fields().get("function").reference()).isEqualTo(new Reference("function", false, false, false));
+        assertThat(rewards.fields().get("recipes").items().reference().id()).isEqualTo("minecraft:recipe");
+        assertThat(rewards.fields().get("experience").types()).isEqualTo(Shape.NUMBER);
+    }
+
+    @Test
+    void plainIdsNamedAfterAKindNameIt() {
+        // parent: Identifier.CODEC; vanilla's own parents already made it an advancement reference, which stays.
+        assertThat(schema().root("minecraft:advancement").fields().get("parent").reference().id())
+                .isEqualTo("minecraft:advancement");
+    }
+
+    @Test
+    void objectsFindTheirRecordByTheirKeys() {
+        Shape shaped = schema().root("minecraft:recipe").variants().get("type=minecraft:crafting_shaped");
+
+        assertThat(shaped.fields()).containsKey("group");
+        assertThat(shaped.fields().get("group").types()).isEqualTo(Shape.STRING);
+        // What vanilla wrote is kept as learned.
+        assertThat(shaped.fields().get("pattern").count()).isEqualTo(1);
+    }
+
+    @Test
+    void theCodecSchemaSurvivesTheCache() throws Exception {
+        java.io.StringWriter out = new java.io.StringWriter();
+        JsonSchemaCodec.write(schema(), out);
+        JsonSchema read = JsonSchemaCodec.read(new java.io.StringReader(out.toString())).orElseThrow();
+        assertThat(read.root("minecraft:advancement").fields().get("rewards").fields().get("function").reference().id())
+                .isEqualTo("function");
+    }
+
+    /** Item modifiers: no vanilla file in the sample, a dispatch over loot functions whose types the game registers. */
+    private static JsonLanguageSupport itemModifier() {
+        CodecType.Dispatch function = new CodecType.Dispatch("type", new CodecType.Ref("minecraft:loot_function_type", false));
+        CodecType.Record setCount = record("set_count", Map.of("count", new CodecType.Plain(Shape.NUMBER, false),
+                "add", new CodecType.Plain(Shape.BOOLEAN, false)));
+        CodecType.Record sequence = record("sequence", Map.of("functions", new CodecType.ListOf(function)));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VanillaSample.FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        builder.addCodecs(List.of(setCount, sequence), Map.of("minecraft:item_modifier", function),
+                Map.of("minecraft:loot_function_type", Map.of(
+                        "minecraft:set_count", setCount, "minecraft:enchant_randomly", sequence)));
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
+        return (JsonLanguageSupport) new McFunctionLanguageSupport(FallbackGrammar.grammar(), VanillaSample.RESOURCES,
+                new JsonResources(VanillaSample.REGISTRIES, schema)).forFile("/p/data/demo/item_modifier/m.json");
+    }
+
+    @Test
+    void typesResolveThroughTheGamesVariantTablesAtAnyDepth() {
+        JsonLanguageSupport support = itemModifier();
+        String text = "{\"type\": \"minecraft:enchant_randomly\", \"functions\": [{\"type\": \"minecraft:set_count\", \"|\"}]}";
+
+        assertThat(labels(support, text)).containsExactlyInAnyOrder("count", "add");
+        assertThat(labels(support, "{\"type\": \"minecraft:enchant_randomly\", \"functions\": [{\"type\": \"|\"}]}"))
+                .contains("minecraft:set_count", "minecraft:enchant_randomly");
+    }
+
+    @Test
+    void anUnknownTypeWhereTheGameDispatchesIsAWarning() {
+        String text = "{\"type\": \"minecraft:enchant_randomly\", \"functions\": [{\"type\": \"minecraft:set_cuont\"}]}";
+
+        assertThat(itemModifier().diagnose(text)).extracting(Diagnostic::message).containsExactly(
+                "Unknown loot_function_type 'minecraft:set_cuont', did you mean 'minecraft:set_count'?");
+        assertThat(itemModifier().diagnose(text.replace("set_cuont", "set_count"))).isEmpty();
+    }
+
+    @Test
+    void variantTablesSurviveTheCache() throws Exception {
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        CodecType.Record setCount = record("set_count", Map.of("count", new CodecType.Plain(Shape.NUMBER, false)));
+        builder.addCodecs(List.of(), Map.of(), Map.of("minecraft:loot_function_type", Map.of("minecraft:set_count", setCount)));
+        java.io.StringWriter out = new java.io.StringWriter();
+        JsonSchemaCodec.write(builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES), out);
+        JsonSchema read = JsonSchemaCodec.read(new java.io.StringReader(out.toString())).orElseThrow();
+        assertThat(read.variant("minecraft:loot_function_type", "minecraft:set_count").fields()).containsOnlyKeys("count");
+    }
+
+    private static List<String> labels(JsonLanguageSupport support, String text) {
+        int caret = text.indexOf('|');
+        return support.complete(text.replace("|", ""), caret).items().stream().map(CompletionItem::label).toList();
+    }
+
+    @Test
+    void rewardFunctionsLinkAndComplete() {
+        JsonLanguageSupport support = (JsonLanguageSupport) new McFunctionLanguageSupport(FallbackGrammar.grammar(),
+                VanillaSample.RESOURCES, new JsonResources(VanillaSample.REGISTRIES, schema()))
+                .withDataPackFiles(List.of("demo/function/reward.mcfunction")).forFile(ADVANCEMENT);
+        String text = "{\"criteria\": {}, \"rewards\": {\"function\": \"demo:reward\"}}";
+
+        assertThat(support.linkAt(text, text.indexOf("reward\""))).contains(new DocumentLink(
+                text.indexOf("\"demo:reward\""), text.indexOf("\"demo:reward\"") + "\"demo:reward\"".length(),
+                "demo:reward", "demo/function/reward.mcfunction"));
+
+        String keys = "{\"rewards\": {\"";
+        assertThat(support.complete(keys, keys.length()).items()).extracting(CompletionItem::label)
+                .contains("function", "experience", "recipes");
+        String value = "{\"rewards\": {\"function\": \"";
+        assertThat(support.complete(value, value.length()).items()).extracting(CompletionItem::label)
+                .contains("demo:reward");
+    }
+}

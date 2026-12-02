@@ -11,6 +11,10 @@ import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.language.McFunctionLanguageSupport;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.argument.ArgumentTypeFactory;
+import com.asdrucorp.intellip.language.argument.GameArgumentInfo;
+import com.asdrucorp.intellip.language.bytecode.ClassIndex;
+import com.asdrucorp.intellip.language.bytecode.GameArguments;
+import com.asdrucorp.intellip.language.bytecode.GameCodecs;
 import com.asdrucorp.intellip.language.json.JsonResources;
 import com.asdrucorp.intellip.language.json.JsonSchema;
 import com.asdrucorp.intellip.language.json.JsonSchemaBuilder;
@@ -36,6 +40,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -100,9 +105,11 @@ public class MinecraftDataService implements LanguageSupportProvider {
             String version = versionDir.getFileName().toString();
             RegistryData registries = RegistryData.fromReport(readJson(reports.resolve("registries.json")));
             DataResources resources = dataResources(versionDir, reports);
-            JsonSchema schema = jsonSchema(versionDir, registries, resources);
+            ClassIndex classes = gameClasses(versionDir);
+            Map<String, GameArgumentInfo> arguments = gameArguments(classes, version);
+            JsonSchema schema = jsonSchema(versionDir, registries, resources, classes);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
-                    schema, "Minecraft " + version);
+                    schema, arguments, "Minecraft " + version);
             current = generated;
             events.publishEvent(new MinecraftDataChangedEvent(generated, version));
             status("Loaded command grammar for Minecraft " + version, false);
@@ -181,15 +188,50 @@ public class MinecraftDataService implements LanguageSupportProvider {
 
     static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
                                 String description) {
-        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries)).load(commands, description);
+        return load(commands, registries, resources, schema, Map.of(), description);
+    }
+
+    static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
+                                Map<String, GameArgumentInfo> arguments, String description) {
+        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries, arguments))
+                .load(commands, description);
         return new McFunctionLanguageSupport(grammar, resources, new JsonResources(registries, schema));
+    }
+
+    /**
+     * The game's classes, to read what its argument parsers and codecs accept. Only bytes are read; nothing is loaded
+     * into this JVM. Empty (the IDE keeps its defaults) when the jar is missing or unreadable.
+     */
+    private static ClassIndex gameClasses(Path versionDir) {
+        try {
+            long started = System.nanoTime();
+            ClassIndex classes = new ClassIndex(VanillaDataPack.gameClasses(versionDir));
+            log.info("Read {} game classes of {} in {} ms", classes.names().size(), versionDir.getFileName(),
+                    (System.nanoTime() - started) / 1_000_000);
+            return classes;
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot read the game classes of {}: argument and JSON details fall back to defaults",
+                    versionDir.getFileName(), e);
+            return new ClassIndex(Map.of());
+        }
+    }
+
+    private static Map<String, GameArgumentInfo> gameArguments(ClassIndex classes, String version) {
+        try {
+            Map<String, GameArgumentInfo> arguments = GameArguments.read(classes);
+            log.info("Read {} argument parsers from the code of {}", arguments.size(), version);
+            return arguments;
+        } catch (RuntimeException e) {
+            log.warn("Cannot read the argument parsers of {}", version, e);
+            return Map.of();
+        }
     }
 
     /**
      * The shapes of the version's JSON files, learned from its vanilla data pack once and cached. Failing degrades to
      * JSON support without a schema (syntax, tags and links still work).
      */
-    private JsonSchema jsonSchema(Path versionDir, RegistryData registries, DataResources resources) {
+    private JsonSchema jsonSchema(Path versionDir, RegistryData registries, DataResources resources, ClassIndex classes) {
         Path cache = versionDir.resolve(SCHEMA_CACHE);
         if (Files.isRegularFile(cache)) {
             try (Reader reader = Files.newBufferedReader(cache, StandardCharsets.UTF_8)) {
@@ -213,6 +255,10 @@ public class MinecraftDataService implements LanguageSupportProvider {
                 }
             });
             addItemComponents(versionDir.resolve("generated/reports/minecraft/components/item"), builder);
+            GameCodecs.Result codecs = GameCodecs.read(classes);
+            builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants());
+            log.info("Read {} record codecs and {} data pack root codecs from the code of {}", codecs.records().size(),
+                    codecs.roots().size(), versionDir.getFileName());
             JsonSchema schema = builder.build(registries, resources);
             log.info("Learned {} shapes from {} vanilla JSON files of {} in {} ms", schema.size(), builder.files(),
                     versionDir.getFileName(), (System.nanoTime() - started) / 1_000_000);
