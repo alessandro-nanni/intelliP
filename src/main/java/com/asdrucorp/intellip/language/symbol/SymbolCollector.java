@@ -76,6 +76,7 @@ public final class SymbolCollector {
         String storage = null;
         boolean storageWritten = false;
         String path = null;
+        String entityPath = null;
         for (int i = 0; i < nodes.size(); i++) {
             Node node = nodes.get(i);
             if (node.literal() != null) {
@@ -106,7 +107,9 @@ public final class SymbolCollector {
                     }
                 }
                 case "minecraft:nbt_path" -> {
-                    if (storage != null && previous != null && previous.literal() == null
+                    if (storage == null) {
+                        entityPath = text;
+                    } else if (storage != null && previous != null && previous.literal() == null
                             && previous.end() <= node.start() && path == null) {
                         path = chain("", NbtCompletion.pathKeys(text));
                         if (!path.isEmpty()) {
@@ -129,6 +132,12 @@ public final class SymbolCollector {
                                 && VALUE_MODES.contains(n.literal()));
                         if (merge || value) {
                             storageValue(line, node, storage, merge ? "" : path, uses);
+                        }
+                    } else if (storage == null) {
+                        SnbtDocument document = SnbtDocument.parse(line, node.start(), node.end());
+                        if (document.root() != null) {
+                            boolean tagsValue = "Tags".equals(entityPath) && previous != null && previous.isLiteral("value");
+                            entityTags(document.root(), tagsValue, uses, 0);
                         }
                     }
                 }
@@ -210,6 +219,30 @@ public final class SymbolCollector {
                                 nameStart, nameEnd, false));
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Tags an entity gets from its NBT: the strings of every {@code Tags} list ({@code summon … {Tags:["a"]}}, also of
+     * passengers), or the value itself when it is set at the path {@code Tags}. They define the tags.
+     */
+    private static void entityTags(SnbtNode value, boolean isTags, List<SymbolUse> uses, int depth) {
+        if (depth > MAX_DEPTH) {
+            return;
+        }
+        switch (value) {
+            case SnbtNode.Text text when isTags -> {
+                int start = text.quoted() ? text.start() + 1 : text.start();
+                int end = text.quoted() ? text.end() - 1 : text.end();
+                if (!text.value().isEmpty() && start < end) {
+                    uses.add(new SymbolUse(SymbolKey.of(SymbolKind.TAG, text.value()), start, end, true));
+                }
+            }
+            case SnbtNode.ListNode list -> list.elements().forEach(element -> entityTags(element, isTags, uses, depth + 1));
+            case SnbtNode.Compound compound -> compound.entries().forEach(entry ->
+                    entityTags(entry.value(), entry.key().equals("Tags"), uses, depth + 1));
+            default -> {
             }
         }
     }

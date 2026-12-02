@@ -98,7 +98,7 @@ parameters.
 - Done when completion and Ctrl+click work for all four, with presenter tests using fake views.
 - Done, see CLAUDE.md (Tracking across files). Not covered yet: symbols inside macro lines other than `$(name)`
   (macro lines are not parsed), `function … with storage` paths as macro arguments, warnings for tags or storages read
-  but never written, rename.
+  but never written, rename. Checked on a real pack (Burgeon, 281 functions): indexed in ~0.1 s, no weak warnings.
 
 ## 7. Edge cases and regression safety `Sonnet`
 

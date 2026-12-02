@@ -73,6 +73,16 @@ class ProjectSymbolsTest {
     }
 
     @Test
+    void tagsInSummonedNbtAreDefinitions() {
+        String text = "summon zombie ~ ~ ~ {Tags:[\"guard\", elite], Passengers:[{id:\"bat\", Tags:[\"rider\"]}]}";
+        List<SymbolUse> uses = base.symbols(text);
+        assertThat(uses).filteredOn(use -> use.key().kind() == SymbolKind.TAG)
+                .allMatch(SymbolUse::definition)
+                .extracting(use -> text.substring(use.start(), use.end()))
+                .containsExactly("guard", "elite", "rider");
+    }
+
+    @Test
     void storagesAndTheirPaths() {
         ProjectSymbols symbols = project();
         assertThat(symbols.storages()).containsExactly("my_pack:state");
