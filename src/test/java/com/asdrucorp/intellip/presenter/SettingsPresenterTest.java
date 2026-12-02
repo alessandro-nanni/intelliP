@@ -77,10 +77,16 @@ class SettingsPresenterTest {
         }
 
         Keymap keymap;
+        com.asdrucorp.intellip.settings.SidebarWidths sidebars;
 
         @Override
         public void applyKeymap(Keymap keymap) {
             this.keymap = keymap;
+        }
+
+        @Override
+        public void setSidebars(com.asdrucorp.intellip.settings.SidebarWidths widths) {
+            this.sidebars = widths;
         }
     }
 
@@ -121,6 +127,21 @@ class SettingsPresenterTest {
         FakeView otherView = new FakeView();
         restarted.attach(otherView, new FakeHost());
         assertThat(otherView.values).isEqualTo(new SettingsView.Values(Theme.INTELLIJ, 30, true));
+    }
+
+    @Test
+    void imageEditorSidebarWidthsSurviveARestart() {
+        attached();
+        assertThat(host.sidebars).isEqualTo(com.asdrucorp.intellip.settings.SidebarWidths.DEFAULT);
+        SettingsPresenter presenter = new SettingsPresenter(new SettingsStore(dir.resolve("settings.json")), defaults);
+        presenter.attach(new FakeView(), new FakeHost());
+        presenter.sidebarsResized(new com.asdrucorp.intellip.settings.SidebarWidths(120, 9999));
+
+        FakeHost restartedHost = new FakeHost();
+        new SettingsPresenter(new SettingsStore(dir.resolve("settings.json")), defaults).attach(new FakeView(),
+                restartedHost);
+        assertThat(restartedHost.sidebars).isEqualTo(new com.asdrucorp.intellip.settings.SidebarWidths(120,
+                com.asdrucorp.intellip.settings.SidebarWidths.MAX_SIDE));
     }
 
     @Test

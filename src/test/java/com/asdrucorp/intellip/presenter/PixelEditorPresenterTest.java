@@ -49,6 +49,7 @@ class PixelEditorPresenterTest {
         Pixels clipboard;
         String title;
         SheetState sheet;
+        int[] sidebars;
         List<String> paletteMenu;
         final List<String> confirmations = new ArrayList<>();
         boolean confirmAnswer = true;
@@ -106,6 +107,11 @@ class PixelEditorPresenterTest {
         @Override
         public void showSheet(SheetState sheet) {
             this.sheet = sheet;
+        }
+
+        @Override
+        public void setSidebarWidths(int paletteWidth, int sideWidth) {
+            this.sidebars = new int[]{paletteWidth, sideWidth};
         }
 
         @Override
@@ -593,5 +599,29 @@ class PixelEditorPresenterTest {
         view.listener.onToolSelected(Tool.PENCIL);
         assertThat(view.sheet.shown()).isFalse();
         assertThat(view.sheet.slices()).hasSize(2);
+    }
+
+    @Test
+    void sidebarDragsGoToTheHostAndWidthsToTheView() {
+        List<int[]> resized = new ArrayList<>();
+        PixelEditorPresenter other = new PixelEditorPresenter(view, files, new PixelEditorPresenter.Host() {
+            @Override
+            public Optional<Path> root() {
+                return Optional.of(root);
+            }
+
+            @Override
+            public void showMessage(String message) {
+            }
+
+            @Override
+            public void sidebarsResized(int paletteWidth, int sideWidth) {
+                resized.add(new int[]{paletteWidth, sideWidth});
+            }
+        });
+        view.listener.onSidebarsResized(90, 350);
+        assertThat(resized).singleElement().satisfies(widths -> assertThat(widths).containsExactly(90, 350));
+        other.setSidebarWidths(0, 280);
+        assertThat(view.sidebars).containsExactly(0, 280);
     }
 }

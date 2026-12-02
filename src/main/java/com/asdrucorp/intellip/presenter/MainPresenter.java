@@ -10,6 +10,7 @@ import com.asdrucorp.intellip.minecraft.MinecraftDataStatusEvent;
 import com.asdrucorp.intellip.project.CreatedProject;
 import com.asdrucorp.intellip.project.RecentFolders;
 import com.asdrucorp.intellip.settings.Keymap;
+import com.asdrucorp.intellip.settings.SidebarWidths;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import java.io.IOException;
@@ -101,7 +102,13 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             public void applyKeymap(Keymap keymap) {
                 view.applyKeymap(keymap);
             }
+
+            @Override
+            public void setSidebars(SidebarWidths widths) {
+                editorPresenter.setSidebars(widths);
+            }
         });
+        editorPresenter.setSidebarsObserver(settingsPresenter::sidebarsResized);
         projectSettingsPresenter.attach(view.projectSettings(), new ProjectSettingsPresenter.Documents() {
             @Override
             public Optional<String> text(Path file) {

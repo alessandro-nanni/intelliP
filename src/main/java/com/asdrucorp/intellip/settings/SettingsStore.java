@@ -21,7 +21,8 @@ import java.util.Map;
 
 /**
  * Keeps the {@link UserSettings} in a small JSON file ({@code {"theme": "darcula", "treeIndent": 18, "wordWrap": false,
- * "keymap": {"SAVE": ["ctrl S", "ctrl shift S"], "EXIT": []}}}; the keymap holds only the actions the user changed).
+ * "keymap": {"SAVE": ["ctrl S", "ctrl shift S"], "EXIT": []}, "imageEditor": {"paletteWidth": 0, "sideWidth": 300}}};
+ * the keymap holds only the actions the user changed).
  * Values missing from the file, or of the wrong type, take the defaults given to {@link #load} (the {@code intellip.ui.*}
  * configuration). Failing to read or write the file is never an error: the defaults are then used, or the change is not
  * kept.
@@ -45,7 +46,8 @@ public final class SettingsStore {
                 string(json, "theme", defaults.theme()),
                 integer(json, "treeIndent", defaults.treeIndent()),
                 bool(json, "wordWrap", defaults.wordWrap()),
-                keymap(json.get("keymap")));
+                keymap(json.get("keymap")),
+                sidebars(json.get("imageEditor"), defaults.sidebars()));
     }
 
     public synchronized void save(UserSettings settings) {
@@ -60,6 +62,10 @@ public final class SettingsStore {
             keymap.add(action.name(), keys);
         });
         json.add("keymap", keymap);
+        JsonObject imageEditor = new JsonObject();
+        imageEditor.addProperty("paletteWidth", settings.sidebars().palette());
+        imageEditor.addProperty("sideWidth", settings.sidebars().side());
+        json.add("imageEditor", imageEditor);
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
             Files.writeString(file, GSON.toJson(json), StandardCharsets.UTF_8);
@@ -100,6 +106,15 @@ public final class SettingsStore {
             }
         }
         return Keymap.of(overrides);
+    }
+
+    private static SidebarWidths sidebars(JsonElement element, SidebarWidths fallback) {
+        if (element == null || !element.isJsonObject()) {
+            return fallback;
+        }
+        JsonObject json = element.getAsJsonObject();
+        return new SidebarWidths(integer(json, "paletteWidth", fallback.palette()),
+                integer(json, "sideWidth", fallback.side()));
     }
 
     private static String string(JsonObject json, String key, String fallback) {

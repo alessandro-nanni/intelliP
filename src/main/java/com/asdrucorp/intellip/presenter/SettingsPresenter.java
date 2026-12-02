@@ -5,6 +5,7 @@ import com.asdrucorp.intellip.settings.KeyAction;
 import com.asdrucorp.intellip.settings.Keymap;
 import com.asdrucorp.intellip.settings.SettingsStore;
 import com.asdrucorp.intellip.settings.Shortcut;
+import com.asdrucorp.intellip.settings.SidebarWidths;
 import com.asdrucorp.intellip.settings.UserSettings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,10 @@ public class SettingsPresenter implements SettingsView.Listener {
         void setWordWrap(boolean wordWrap);
 
         void applyKeymap(Keymap keymap);
+
+        /** Sizes the image editor's side columns. */
+        default void setSidebars(SidebarWidths widths) {
+        }
     }
 
     private final SettingsStore store;
@@ -72,6 +77,14 @@ public class SettingsPresenter implements SettingsView.Listener {
         host.setTreeIndent(settings.treeIndent());
         host.setWordWrap(settings.wordWrap());
         host.applyKeymap(settings.keymap());
+        host.setSidebars(settings.sidebars());
+    }
+
+    /** The user dragged the image editor's side columns: their widths are kept for the next start. */
+    public void sidebarsResized(SidebarWidths widths) {
+        if (!widths.equals(settings.sidebars())) {
+            update(settings.withSidebars(widths));
+        }
     }
 
     /** Opens the Settings tab on its first page. */

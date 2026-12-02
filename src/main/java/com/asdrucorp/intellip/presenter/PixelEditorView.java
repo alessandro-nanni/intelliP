@@ -145,6 +145,9 @@ public interface PixelEditorView extends TabView {
         /** Writes every slice into its file. */
         void onSlicesCutOut();
 
+        /** The user finished dragging a side column's edge: the widths both columns now have (palette 0: narrowest). */
+        void onSidebarsResized(int paletteWidth, int sideWidth);
+
         void onLayerSelected(int index);
 
         void onLayerAdded();
@@ -214,6 +217,9 @@ public interface PixelEditorView extends TabView {
     void showUndoRedo(boolean canUndo, boolean canRedo);
 
     void showSheet(SheetState sheet);
+
+    /** Sizes the side columns: the palette ({@code 0}: as narrow as its swatches allow) and the right-hand one. */
+    void setSidebarWidths(int paletteWidth, int sideWidth);
 
     /** Opens the menu of saved palettes, sorted. */
     void showPaletteMenu(List<String> names);

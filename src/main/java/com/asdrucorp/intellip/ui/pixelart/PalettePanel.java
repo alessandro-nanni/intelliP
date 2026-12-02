@@ -101,10 +101,11 @@ final class PalettePanel extends JPanel {
         add(buttons, BorderLayout.NORTH);
         add(swatches, BorderLayout.CENTER);
         // The number of columns follows the height: a taller or shorter window may need the column wider or narrower.
-        swatches.addComponentListener(new java.awt.event.ComponentAdapter() {
+        // Only the height counts, so widening the column never feeds back into how wide it has to be.
+        addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override
             public void componentResized(java.awt.event.ComponentEvent e) {
-                int columns = swatches.neededColumns();
+                int columns = neededColumns();
                 if (columns != laidOutColumns) {
                     laidOutColumns = columns;
                     revalidate();
@@ -116,18 +117,41 @@ final class PalettePanel extends JPanel {
     /** As wide as the swatches need, or as the user dragged it when wider. */
     @Override
     public Dimension getPreferredSize() {
-        return new Dimension(Math.max(chosenWidth, neededWidth()), super.getPreferredSize().height);
+        int width = chosenWidth > 0 ? Math.max(chosenWidth, minimumWidth()) : neededWidth();
+        return new Dimension(width, super.getPreferredSize().height);
     }
 
-    /** The narrowest the column can be: two buttons, and every swatch fitting the height. */
+    /** The narrowest a dragged column gets: two buttons to a row; the swatches shrink to fit. */
+    int minimumWidth() {
+        java.awt.Insets insets = getInsets();
+        return 2 * buttons.getComponent(0).getPreferredSize().width + insets.left + insets.right;
+    }
+
+    /** The column's width until the user drags it: two buttons, and every full-size swatch fitting the height. */
     int neededWidth() {
         java.awt.Insets insets = getInsets();
         int buttonWidth = 2 * buttons.getComponent(0).getPreferredSize().width;
-        int swatchesWidth = swatches.neededColumns() * (Swatches.CELL + Swatches.GAP);
+        int swatchesWidth = neededColumns() * (Swatches.CELL + Swatches.GAP);
         return Math.max(buttonWidth, swatchesWidth) + insets.left + insets.right;
     }
 
-    /** The width the user dragged the column to; 0 for as narrow as it can be. */
+    /**
+     * The swatch columns the height needs: the swatches fit below the buttons laid out two to a row, the tallest they
+     * get, whatever the column's width. Never fewer than two.
+     */
+    int neededColumns() {
+        if (getHeight() <= 0) {
+            return Swatches.COLUMNS;
+        }
+        java.awt.Insets insets = getInsets();
+        int buttonRows = (buttons.getComponentCount() + 1) / 2;
+        int height = getHeight() - insets.top - insets.bottom - ((BorderLayout) getLayout()).getVgap()
+                - buttonRows * buttons.getComponent(0).getPreferredSize().height;
+        int rows = Math.max(1, (height + Swatches.GAP) / (Swatches.CELL + Swatches.GAP));
+        return Math.max(Swatches.COLUMNS, (swatches.colors.size() + rows - 1) / rows);
+    }
+
+    /** The width the user dragged the column to; 0 for {@link #neededWidth()}. */
     void setChosenWidth(int width) {
         chosenWidth = width;
         revalidate();
@@ -221,6 +245,8 @@ final class PalettePanel extends JPanel {
     private final class Swatches extends JComponent {
         static final int CELL = 20;
         static final int GAP = 2;
+        /** The smallest a swatch gets in a narrow column. */
+        static final int MIN_CELL = 8;
         static final int COLUMNS = 2;
         List<Integer> colors = List.of();
         Set<Integer> used = Set.of();
@@ -308,23 +334,37 @@ final class PalettePanel extends JPanel {
             menu.show(this, e.getX(), e.getY());
         }
 
-        /** Two, or as many as the swatches need to fit the height. */
-        int neededColumns() {
-            if (getHeight() <= 0) {
-                return COLUMNS;
+        /**
+         * The side of a swatch: {@link #CELL}, or smaller (down to {@link #MIN_CELL}) when the column is too narrow for
+         * every swatch to fit its height at full size.
+         */
+        int swatchSize() {
+            int width = getWidth();
+            int height = getHeight();
+            if (width <= 0 || height <= 0 || colors.isEmpty()) {
+                return CELL;
             }
-            int rows = Math.max(1, (getHeight() + GAP) / (CELL + GAP));
-            return Math.max(COLUMNS, (colors.size() + rows - 1) / rows);
+            for (int size = CELL; size > MIN_CELL; size--) {
+                long columns = Math.max(1, (width + GAP) / (size + GAP));
+                long rows = Math.max(1, (height + GAP) / (size + GAP));
+                if (columns * rows >= colors.size()) {
+                    return size;
+                }
+            }
+            return MIN_CELL;
         }
 
-        /** As many as fit the width, and at least as many as the height needs. */
+        /** As many as fit the width. */
         int columns() {
-            return Math.max(neededColumns(), (getWidth() + GAP) / (CELL + GAP));
+            return getWidth() <= 0 ? COLUMNS : Math.max(1, (getWidth() + GAP) / (swatchSize() + GAP));
         }
 
         private Rectangle cell(int index) {
-            int columns = columns();
-            return new Rectangle(index % columns * (CELL + GAP), index / columns * (CELL + GAP), CELL, CELL);
+            return cell(index, swatchSize(), columns());
+        }
+
+        private static Rectangle cell(int index, int size, int columns) {
+            return new Rectangle(index % columns * (size + GAP), index / columns * (size + GAP), size, size);
         }
 
         private int indexAt(int x, int y) {
@@ -338,12 +378,13 @@ final class PalettePanel extends JPanel {
 
         /** Where a dragged swatch would go: before the swatch under the mouse, or after the last one. */
         private int insertionAt(int x, int y) {
+            int size = swatchSize();
             for (int i = 0; i < colors.size(); i++) {
                 Rectangle r = cell(i);
-                if (y >= r.y && y < r.y + CELL + GAP && x < r.x + CELL / 2) {
+                if (y >= r.y && y < r.y + size + GAP && x < r.x + size / 2) {
                     return i;
                 }
-                if (y >= r.y && y < r.y + CELL + GAP && x < r.x + CELL + GAP
+                if (y >= r.y && y < r.y + size + GAP && x < r.x + size + GAP
                         && (i + 1 >= colors.size() || cell(i + 1).y != r.y)) {
                     return i + 1;
                 }
@@ -354,8 +395,9 @@ final class PalettePanel extends JPanel {
         @Override
         public Dimension getPreferredSize() {
             int columns = columns();
+            int size = swatchSize();
             int rows = Math.max(1, (colors.size() + columns - 1) / columns);
-            return new Dimension(columns * (CELL + GAP), rows * (CELL + GAP));
+            return new Dimension(columns * (size + GAP), rows * (size + GAP));
         }
 
         @Override
@@ -379,15 +421,18 @@ final class PalettePanel extends JPanel {
             try {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 Color accent = UIManager.getColor("Component.focusColor");
+                int size = swatchSize();
+                int columns = columns();
                 for (int i = 0; i < colors.size(); i++) {
-                    Rectangle r = cell(i);
+                    Rectangle r = cell(i, size, columns);
                     int color = colors.get(i);
                     ColorPanel.paintChecker(g, r.x, r.y, r.width, r.height, 4);
                     g.setColor(new Color(color, true));
                     g.fillRect(r.x, r.y, r.width, r.height);
                     if (used.contains(color)) {
                         g.setColor(Colors.luma(color) > 0.55 && Colors.alpha(color) > 100 ? Color.BLACK : Color.WHITE);
-                        g.fillOval(r.x + r.width - 6, r.y + r.height - 6, 4, 4);
+                        int dot = size >= 14 ? 4 : 3;
+                        g.fillOval(r.x + r.width - dot - 2, r.y + r.height - dot - 2, dot, dot);
                     }
                     boolean editing = i == state.editingSwatch();
                     if (editing || i == selected) {
@@ -398,9 +443,9 @@ final class PalettePanel extends JPanel {
                 }
                 if (dropAt >= 0) {
                     Rectangle r = dropAt < colors.size() ? cell(dropAt)
-                            : new Rectangle(cell(colors.size() - 1).x + CELL + GAP, cell(colors.size() - 1).y, 0, CELL);
+                            : new Rectangle(cell(colors.size() - 1).x + size + GAP, cell(colors.size() - 1).y, 0, size);
                     g.setColor(accent != null ? accent : Color.CYAN);
-                    g.fillRect(r.x - GAP, r.y, 2, CELL);
+                    g.fillRect(r.x - GAP, r.y, 2, size);
                 }
             } finally {
                 g.dispose();

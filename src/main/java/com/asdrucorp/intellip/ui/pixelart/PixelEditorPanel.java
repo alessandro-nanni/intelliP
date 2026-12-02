@@ -6,6 +6,7 @@ import com.asdrucorp.intellip.pixelart.Selection;
 import com.asdrucorp.intellip.presenter.PixelEditorView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.settings.KeyAction;
+import com.asdrucorp.intellip.settings.SidebarWidths;
 import com.asdrucorp.intellip.ui.KeyBindings;
 import com.asdrucorp.intellip.ui.editor.EditorTheme;
 import com.formdev.flatlaf.FlatClientProperties;
@@ -73,12 +74,6 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
             Option.PIXEL_PERFECT, "Pixel-perfect strokes", Option.MIRROR_X, "Mirror left to right",
             Option.MIRROR_Y, "Mirror top to bottom", Option.CONTIGUOUS, "Fill and wand take only connected pixels");
 
-    /** Side column widths the user dragged to, shared by every image tab opened after. 0: as narrow as it can be. */
-    private static int paletteWidth;
-    private static int sideWidth = 300;
-    private static final int MIN_SIDE = 240;
-    private static final int MAX_SIDE = 640;
-    private static final int MAX_PALETTE = 480;
 
     private Listener listener = new NoListener();
     private final PixelCanvas canvas;
@@ -96,6 +91,10 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
     private final JLabel info = new JLabel(" ");
     private ToolState tool = new ToolState(Tool.PENCIL, 1, Set.of());
     private boolean updating;
+    /** The side columns' widths: the palette's (0: as narrow as its swatches allow) and the right-hand one's. */
+    private int paletteWidth = SidebarWidths.DEFAULT.palette();
+    private int sideWidth = SidebarWidths.DEFAULT.side();
+    private JComponent side;
 
     public PixelEditorPanel() {
         super(new BorderLayout());
@@ -290,14 +289,13 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         center.add(canvas, BorderLayout.CENTER);
         palette.setBorder(BorderFactory.createEmptyBorder(6, 4, 6, 4));
         palette.setOpaque(true);
-        palette.setChosenWidth(paletteWidth);
         JPanel paletteColumn = new JPanel(new BorderLayout());
         paletteColumn.add(palette, BorderLayout.CENTER);
         paletteColumn.add(new SidebarHandle(true, palette::getWidth, width -> {
-            // Narrower than the swatches need is as narrow as it gets.
-            paletteWidth = width <= palette.neededWidth() ? 0 : Math.min(width, MAX_PALETTE);
+            // As narrow as two buttons; the swatches shrink to fit.
+            paletteWidth = Math.clamp(width, palette.minimumWidth(), SidebarWidths.MAX_PALETTE);
             palette.setChosenWidth(paletteWidth);
-        }), BorderLayout.EAST);
+        }, this::resized), BorderLayout.EAST);
         center.add(paletteColumn, BorderLayout.WEST);
         JPanel status = new JPanel(new BorderLayout());
         status.setBorder(BorderFactory.createCompoundBorder(
@@ -307,14 +305,15 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         status.add(info, BorderLayout.EAST);
         center.add(status, BorderLayout.SOUTH);
         add(center, BorderLayout.CENTER);
-        JComponent side = sidePanel();
+        side = sidePanel();
         JPanel sideColumn = new JPanel(new BorderLayout());
         sideColumn.add(new SidebarHandle(false, side::getWidth, width -> {
-            sideWidth = Math.clamp(width, MIN_SIDE, MAX_SIDE);
-            sizeSide(side);
-        }), BorderLayout.WEST);
+            sideWidth = Math.clamp(width, SidebarWidths.MIN_SIDE, SidebarWidths.MAX_SIDE);
+            sizeSide();
+        }, this::resized), BorderLayout.WEST);
         sideColumn.add(side, BorderLayout.CENTER);
         add(sideColumn, BorderLayout.EAST);
+        sizeSide();
         installShortcuts();
     }
 
@@ -437,14 +436,26 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         side.add(new Stacked(layers, 10));
         side.add(new Stacked(slices, 10));
         side.add(javax.swing.Box.createVerticalGlue());
-        sizeSide(side);
         return side;
     }
 
-    private static void sizeSide(JComponent side) {
+    private void sizeSide() {
         side.setPreferredSize(new Dimension(sideWidth, 200));
         side.setMinimumSize(new Dimension(sideWidth, 0));
         side.revalidate();
+    }
+
+    /** A drag of a column's edge ended: the widths are kept. */
+    private void resized() {
+        listener.onSidebarsResized(paletteWidth, sideWidth);
+    }
+
+    @Override
+    public void setSidebarWidths(int newPaletteWidth, int newSideWidth) {
+        paletteWidth = newPaletteWidth;
+        sideWidth = newSideWidth;
+        palette.setChosenWidth(paletteWidth);
+        sizeSide();
     }
 
     /**
@@ -789,6 +800,7 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         @Override public void onSliceFolderChanged(String folder) { }
         @Override public void onSlicesFromGrid() { }
         @Override public void onSlicesCutOut() { }
+        @Override public void onSidebarsResized(int paletteWidth, int sideWidth) { }
         @Override public void onLayerSelected(int index) { }
         @Override public void onLayerAdded() { }
         @Override public void onLayerDeleted() { }

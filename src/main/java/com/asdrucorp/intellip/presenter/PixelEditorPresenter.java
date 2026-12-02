@@ -53,6 +53,10 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
 
         /** Shows a short message in the status bar. */
         void showMessage(String message);
+
+        /** The user dragged the side columns to these widths: kept for every image tab. */
+        default void sidebarsResized(int paletteWidth, int sideWidth) {
+        }
     }
 
     /** The largest brush. */
@@ -822,6 +826,16 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
         } catch (IOException e) {
             host.showMessage("Could not cut out the slices: " + e.getMessage());
         }
+    }
+
+    @Override
+    public void onSidebarsResized(int paletteWidth, int sideWidth) {
+        host.sidebarsResized(paletteWidth, sideWidth);
+    }
+
+    /** Sizes this editor's side columns, as dragged in any image tab. */
+    public void setSidebarWidths(int paletteWidth, int sideWidth) {
+        view.setSidebarWidths(paletteWidth, sideWidth);
     }
 
     private void editSheet(SpriteSheet sheet) {

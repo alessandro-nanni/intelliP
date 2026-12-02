@@ -23,8 +23,9 @@ final class SidebarHandle extends JComponent {
      * @param sidebarOnLeft whether the sidebar is left of the handle (dragging right widens it) or right of it
      * @param width         the sidebar's width now
      * @param resize        sets the sidebar's width; it keeps it within its own limits
+     * @param done          called when the drag ends
      */
-    SidebarHandle(boolean sidebarOnLeft, IntSupplier width, IntConsumer resize) {
+    SidebarHandle(boolean sidebarOnLeft, IntSupplier width, IntConsumer resize, Runnable done) {
         setCursor(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR));
         setToolTipText("Drag to resize");
         MouseAdapter mouse = new MouseAdapter() {
@@ -41,6 +42,11 @@ final class SidebarHandle extends JComponent {
             public void mouseDragged(MouseEvent e) {
                 int delta = e.getXOnScreen() - startX;
                 resize.accept(startWidth + (sidebarOnLeft ? delta : -delta));
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                done.run();
             }
         };
         addMouseListener(mouse);

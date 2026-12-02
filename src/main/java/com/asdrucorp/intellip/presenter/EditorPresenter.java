@@ -9,6 +9,7 @@ import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.misode.JsonSync;
 import com.asdrucorp.intellip.pixelart.PixelArtFiles;
+import com.asdrucorp.intellip.settings.SidebarWidths;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -250,6 +251,8 @@ public class EditorPresenter implements EditorTabsView.Listener {
     private volatile Document active;
     private long activations;
     private boolean wordWrap;
+    private SidebarWidths sidebars = SidebarWidths.DEFAULT;
+    private Consumer<SidebarWidths> sidebarsObserver = widths -> { };
     private CaretObserver caretObserver = (line, column) -> { };
     private IntConsumer problemObserver = count -> { };
     private Consumer<DocumentLink> linkObserver = link -> { };
@@ -493,6 +496,18 @@ public class EditorPresenter implements EditorTabsView.Listener {
         this.messageObserver = observer;
     }
 
+    /** Called when the user dragged the image editor's side columns to new widths. */
+    public void setSidebarsObserver(Consumer<SidebarWidths> observer) {
+        this.sidebarsObserver = observer;
+    }
+
+    /** Sizes the side columns of every image tab, and of those opened later. */
+    public void setSidebars(SidebarWidths widths) {
+        sidebars = widths;
+        documents.stream().filter(document -> document.image != null)
+                .forEach(document -> document.image.setSidebarWidths(widths.palette(), widths.side()));
+    }
+
     /** Called when the open files ({@link #openFiles}) or the active one changed. */
     public void setTabsObserver(Runnable observer) {
         this.tabsObserver = observer;
@@ -679,7 +694,14 @@ public class EditorPresenter implements EditorTabsView.Listener {
             public void showMessage(String message) {
                 messageObserver.accept(message);
             }
+
+            @Override
+            public void sidebarsResized(int paletteWidth, int sideWidth) {
+                setSidebars(new SidebarWidths(paletteWidth, sideWidth));
+                sidebarsObserver.accept(sidebars);
+            }
         });
+        image.setSidebarWidths(sidebars.palette(), sidebars.side());
         try {
             image.open(file);
         } catch (IOException | RuntimeException e) {
