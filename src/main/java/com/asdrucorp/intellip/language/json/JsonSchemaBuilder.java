@@ -38,6 +38,10 @@ public final class JsonSchemaBuilder {
     /** An object position with more keys than this, most of them rare, is a map of free names. */
     static final int MAP_KEYS = 48;
 
+    /** The names a map of components has: a field of a record, or a key of an object keyed by entity sub predicates. */
+    private static final List<String> COMPONENT_KEYS = List.of("components", "minecraft:components");
+    private static final List<String> PREDICATE_KEYS = List.of("predicates", "minecraft:predicates");
+
     private final DataPackLayout layout;
     private final Map<String, Shape> roots = new HashMap<>();
     /** The shape of an item's data components, from the data generator's item components report. */
@@ -146,11 +150,13 @@ public final class JsonSchemaBuilder {
         Resolver resolver = new Resolver(registries, vanilla, DataPackContents.EMPTY);
         Resolver assetResolver = assets.isEmpty() ? resolver : new Resolver(registries, vanilla, assets);
         Set<Shape> done = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Shape> componentTargets = Collections.newSetFromMap(new IdentityHashMap<>());
         if (itemComponents.count > 0) {
             markDefaults(itemComponents);
             List<Shape> targets = new ArrayList<>();
             roots.values().forEach(root -> componentMaps(root, targets));
             targets.forEach(target -> target.mergeFrom(itemComponents));
+            componentTargets.addAll(targets);
         }
         for (Map.Entry<String, Shape> root : roots.entrySet()) {
             collapseMaps(root.getValue());
@@ -170,8 +176,72 @@ public final class JsonSchemaBuilder {
             aligner.align(roots);
             aligner.addMissingRoots(roots);
             tables = aligner.tables();
+            completeComponents(roots.values(), tables, componentTargets, resolver, done);
         }
         return new JsonSchema(roots, tables);
+    }
+
+    /**
+     * The game's codecs add {@code components} fields vanilla never wrote (a recipe result, an item predicate, a loot
+     * function nobody uses), but read the map of components only as "something keyed by component ids". Those positions
+     * get every component and its value shape too, and item predicates get one entry per component predicate type
+     * ({@code predicates}), so no position that holds components is left without them. Runs after the codecs, because
+     * only they know the positions vanilla files never reach.
+     */
+    private void completeComponents(Collection<Shape> rootShapes, Map<String, Map<String, Shape>> tables,
+                                    Set<Shape> merged, Resolver resolver, Set<Shape> done) {
+        List<Shape> owners = new ArrayList<>();
+        Set<Shape> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        rootShapes.forEach(root -> componentOwners(root, owners, seen));
+        tables.values().forEach(types -> types.values().forEach(shape -> componentOwners(shape, owners, seen)));
+        Map<String, Shape> predicateTypes = tables.getOrDefault("minecraft:data_component_predicate_type", Map.of());
+        for (Shape owner : owners) {
+            for (String key : COMPONENT_KEYS) {
+                Shape components = owner.fields.get(key);
+                if (components != null && itemComponents.count > 0 && !merged.contains(components)) {
+                    components.types = (components.types & ~Shape.STRING) | Shape.OBJECT;
+                    components.mergeFrom(itemComponents);
+                    merged.add(components);
+                    resolve(components, key, "", resolver, done);
+                }
+            }
+            for (String key : PREDICATE_KEYS) {
+                Shape predicates = owner.fields.get(key);
+                if (predicates != null && !predicateTypes.isEmpty()) {
+                    predicates.types = (predicates.types & ~Shape.STRING) | Shape.OBJECT;
+                    predicateTypes.forEach((id, shape) -> {
+                        if (predicates.fields == null || !predicates.fields.containsKey(id)) {
+                            predicates.field(id).mergeFrom(shape);
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    /** Collects the objects that hold a {@code components} field, without looking inside the components. */
+    private static void componentOwners(Shape shape, List<Shape> found, Set<Shape> seen) {
+        if (!seen.add(shape)) {
+            return;
+        }
+        boolean owner = false;
+        if (shape.fields != null) {
+            for (String key : COMPONENT_KEYS) {
+                owner |= shape.fields.containsKey(key);
+            }
+            for (String key : PREDICATE_KEYS) {
+                owner |= shape.fields.containsKey(key);
+            }
+        }
+        if (owner) {
+            found.add(shape);
+        }
+        Set<Shape> held = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (shape.fields != null) {
+            COMPONENT_KEYS.forEach(key -> held.add(shape.fields.get(key)));
+        }
+        children(shape).stream().filter(child -> !held.contains(child))
+                .forEach(child -> componentOwners(child, found, seen));
     }
 
     private static void markDefaults(Shape shape) {

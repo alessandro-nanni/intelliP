@@ -51,6 +51,56 @@ class CodecSchemaTest {
         return builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
     }
 
+    private static final CodecType.Record STACK = record("stack", Map.of(
+            "id", new CodecType.Ref("minecraft:item", true),
+            "count", new CodecType.Plain(Shape.NUMBER, false),
+            "components", new CodecType.MapOf(new CodecType.Ref("minecraft:data_component_type", true))));
+
+    private static final CodecType.Record SHAPED_WITH_STACK = record("shaped", Map.of(
+            "category", new CodecType.Plain(Shape.STRING, false),
+            "key", new CodecType.MapOf(new CodecType.Ref("minecraft:item", true)),
+            "pattern", new CodecType.ListOf(new CodecType.Plain(Shape.STRING, false)),
+            "result", STACK,
+            "show_notification", new CodecType.Plain(Shape.BOOLEAN, false)));
+
+    /**
+     * Regression: components were merged only into {@code components} objects vanilla itself wrote, so a recipe result
+     * (which no vanilla recipe gives components) had none. Every position the codecs know holds components must have them.
+     */
+    @Test
+    void componentsOfAPositionOnlyTheCodecKnowsAreCompleted() {
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VanillaSample.FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        VanillaSample.ITEM_COMPONENTS.forEach(components -> builder.addItemComponents(JsonParser.parseString(components)));
+        builder.addCodecs(List.of(STACK, SHAPED_WITH_STACK), Map.of());
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
+
+        Shape components = schema.root("minecraft:recipe").variants().get("type=minecraft:crafting_shaped").fields()
+                .get("result").fields().get("components");
+
+        assertThat(components).isNotNull();
+        assertThat(components.has(Shape.OBJECT)).isTrue();
+        assertThat(components.fields()).containsKeys("minecraft:item_model", "minecraft:max_stack_size");
+    }
+
+    /** Regression: an entity predicate is {@code Codec.dispatchedMap(subPredicateTypes, …)}, read as one id. */
+    @Test
+    void objectsKeyedByARegistryOfferTheEntriesOfThatRegistry() {
+        CodecType.Record parent = record("damage", Map.of(
+                "source_entity", new CodecType.KeyedMap(new CodecType.Ref("minecraft:entity_sub_predicate_type", false))));
+        CodecType.Record flags = record("flags", Map.of("is_baby", new CodecType.Plain(Shape.BOOLEAN, false)));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VanillaSample.FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        builder.addCodecs(List.of(parent), Map.of("minecraft:advancement", parent),
+                Map.of("minecraft:entity_sub_predicate_type", Map.of("minecraft:flags", flags)));
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
+
+        Shape source = schema.root("minecraft:advancement").fields().get("source_entity");
+
+        assertThat(source.has(Shape.OBJECT)).isTrue();
+        assertThat(source.fields().get("minecraft:flags").fields()).containsKey("is_baby");
+    }
+
     @Test
     void fieldsVanillaNeverWritesComeFromTheCodec() {
         Shape rewards = schema().root("minecraft:advancement").fields().get("rewards");

@@ -61,3 +61,4 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [x] Not all data driven features are up to date. make sure they are based on brigadier and not hallucinated. Least amount of registries hardcoding as possible
 - [x] Not all data driven feature recognize links to other data driven features in json. ie. reward functions in advancements
 - [ ] Hyperlinks are still missing in some files, i.e recipe -> item model definition (assets/ns/items)
+- [ ] Item components in loot tables, recipes, predicates ...

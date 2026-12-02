@@ -66,6 +66,7 @@ public final class ArgumentTypeFactory {
     private final Map<String, GameArgumentInfo> game;
     private final BlockStates blocks;
     private final ComponentChecker components;
+    private final ComponentInfo componentInfo;
 
     public ArgumentTypeFactory(RegistryData registries) {
         this(registries, Map.of());
@@ -96,6 +97,7 @@ public final class ArgumentTypeFactory {
         this.game = Map.copyOf(game);
         this.blocks = blocks;
         this.components = new ComponentChecker(components);
+        this.componentInfo = components;
     }
 
     public boolean isKnown(ArgumentType<?> type) {
@@ -162,10 +164,10 @@ public final class ArgumentTypeFactory {
             case "minecraft:dimension" -> ResourceArgument.id(false, DIMENSIONS, "minecraft:dimension");
             case "minecraft:entity_summon" -> ResourceArgument.id(false, registries.entries("minecraft:entity_type"));
             case "minecraft:mob_effect" -> ResourceArgument.id(false, registries.entries("minecraft:mob_effect"));
-            case "minecraft:item_stack" ->
-                    ResourceArgument.withData(false, false, true, true, registries.entries("minecraft:item"));
-            case "minecraft:item_predicate" ->
-                    ResourceArgument.withData(true, true, true, true, registries.entries("minecraft:item"), "minecraft:item");
+            case "minecraft:item_stack" -> ResourceArgument.item(false, registries.entries("minecraft:item"), null,
+                    componentNames(false), componentInfo.items(), components);
+            case "minecraft:item_predicate" -> ResourceArgument.item(true, registries.entries("minecraft:item"),
+                    "minecraft:item", componentNames(true), componentInfo.items(), components);
             case "minecraft:block_state" ->
                     ResourceArgument.withData(false, false, true, true, registries.entries("minecraft:block"), null, blocks);
             case "minecraft:block_predicate" ->
@@ -248,6 +250,23 @@ public final class ArgumentTypeFactory {
         all.removeIf(value -> !value.equals(value.toLowerCase(Locale.ROOT))
                 && value.equals(value.toUpperCase(Locale.ROOT)) && all.contains(value.toLowerCase(Locale.ROOT)));
         return List.copyOf(all);
+    }
+
+    /**
+     * The item component names of the game's registries, without namespace. Predicates also take the names of the
+     * component predicate types ({@code damage}, {@code enchantments}).
+     */
+    private List<String> componentNames(boolean predicate) {
+        Set<String> names = new LinkedHashSet<>();
+        registries.entries("minecraft:data_component_type").forEach(name -> names.add(strip(name)));
+        if (predicate && !names.isEmpty()) {
+            registries.entries("minecraft:data_component_predicate_type").forEach(name -> names.add(strip(name)));
+        }
+        return List.copyOf(names);
+    }
+
+    private static String strip(String id) {
+        return id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id;
     }
 
     private static String registryKind(String registry) {

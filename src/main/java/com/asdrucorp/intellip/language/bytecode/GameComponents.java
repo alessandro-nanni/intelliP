@@ -24,6 +24,8 @@ public final class GameComponents {
 
     private static final String SERIALIZATION = GameCodecs.COMPONENT_SERIALIZATION;
 
+    private static final String DATA_COMPONENTS = "net/minecraft/core/component/DataComponents";
+
     private GameComponents() {
     }
 
@@ -33,10 +35,40 @@ public final class GameComponents {
         }
         try {
             ComponentInfo info = readInfo(classes);
-            return info == null ? ComponentInfo.EMPTY : info;
+            return info == null ? ComponentInfo.EMPTY : info.withItems(itemComponents(classes));
         } catch (RuntimeException | StackOverflowError e) {
             return ComponentInfo.EMPTY;
         }
+    }
+
+    /**
+     * What each item data component reads: {@code DataComponents} registers them as
+     * {@code register("custom_name", builder -> builder.persistent(ComponentSerialization.CODEC))}. A component with no
+     * {@code persistent} codec (not stored) or one that cannot be described is left out.
+     */
+    static Map<String, CodecType> itemComponents(ClassIndex classes) {
+        Map<String, CodecType> found = new LinkedHashMap<>();
+        if (!classes.model(DATA_COMPONENTS).isPresent()) {
+            return found;
+        }
+        for (Value value : classes.staticInit(DATA_COMPONENTS).calls()) {
+            if (!(value instanceof Value.Call call) || !call.name().equals("register") || call.args().size() != 2
+                    || Value.string(call.args().getFirst()) == null
+                    || !(call.args().get(1) instanceof Value.Lambda lambda)) {
+                continue;
+            }
+            for (Value inner : classes.facts(lambda.owner(), lambda.name(), lambda.descriptor()).calls()) {
+                if (inner instanceof Value.Call persistent && persistent.name().equals("persistent")
+                        && persistent.args().size() == 1) {
+                    CodecType type = GameCodecs.describeValue(classes, persistent.args().getFirst());
+                    if (!(type instanceof CodecType.Unknown)) {
+                        found.put(Value.string(call.args().getFirst()), type);
+                    }
+                    break;
+                }
+            }
+        }
+        return found;
     }
 
     private static ComponentInfo readInfo(ClassIndex classes) {

@@ -58,4 +58,12 @@ class GameComponentsTest {
     void withoutTheGameNothingIsRead() {
         assertThat(GameComponents.read(new ClassIndex(java.util.Map.of()))).isSameAs(ComponentInfo.EMPTY);
     }
+
+    @Test
+    void itemComponentsAreReadFromTheirRegistrations() {
+        assertThat(info.items()).containsOnlyKeys("custom_name", "item_name", "lore", "damage");
+        assertThat(info.items().get("custom_name")).isEqualTo(CodecType.TEXT);
+        assertThat(info.items().get("lore")).isEqualTo(new CodecType.ListOf(CodecType.TEXT));
+        assertThat(info.items().get("damage")).isEqualTo(new CodecType.Plain(Shape.NUMBER, false));
+    }
 }

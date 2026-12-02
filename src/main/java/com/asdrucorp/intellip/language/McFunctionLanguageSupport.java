@@ -277,6 +277,10 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                         snbt.warnings(line, start, end).forEach(warning -> warnings.add(
                                 new Problem(warning.start(), warning.end(), warning.message())));
                     }
+                    if (argument.getType() instanceof ResourceArgument item) {
+                        item.warnings(line, start, end).forEach(warning -> warnings.add(
+                                new Problem(warning.start(), warning.end(), warning.message())));
+                    }
                     if (argument.getType() instanceof ResourceArgument resource && resource.resourceKind() != null) {
                         int idEnd = start;
                         while (idEnd < end && line.charAt(idEnd) != '[' && line.charAt(idEnd) != '{') {

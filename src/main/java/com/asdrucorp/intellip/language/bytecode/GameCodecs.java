@@ -450,6 +450,13 @@ public final class GameCodecs {
             case "listOf", "sizeLimitedListOf" -> {
                 return new CodecType.ListOf(describe(receiver, env, depth + 1));
             }
+            case "dispatchedMap" -> {
+                // Codec.dispatchedMap(keyCodec, valueCodecOf): an object keyed by the key codec's registry
+                Value keyCodec = receiver != null ? receiver : args.isEmpty() ? null : args.getFirst();
+                if (keyCodec != null && describe(keyCodec, env, depth + 1) instanceof CodecType.Ref keys) {
+                    return new CodecType.KeyedMap(keys);
+                }
+            }
             case "dispatch", "dispatchMap", "partialDispatch", "dispatchStable" -> {
                 String key = args.isEmpty() ? null : resolveString(args.getFirst(), env);
                 return new CodecType.Dispatch(key == null ? "type" : key, describe(receiver, env, depth + 1));

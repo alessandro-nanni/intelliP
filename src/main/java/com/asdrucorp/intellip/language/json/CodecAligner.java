@@ -110,6 +110,9 @@ final class CodecAligner {
                 }
             }
         }
+        if (codec instanceof CodecType.KeyedMap keyed && (shape.has(Shape.OBJECT) || shape.types == 0)) {
+            addKeys(shape, keyed, NEW_DEPTH);
+        }
         if (shape.variants != null) {
             for (Map.Entry<String, Shape> variant : shape.variants.entrySet()) {
                 String typeKey = Discriminators.keyOf(variant.getKey());
@@ -368,6 +371,10 @@ final class CodecAligner {
                     });
                 }
             }
+            case CodecType.KeyedMap keyed -> {
+                shape.types = Shape.OBJECT;
+                addKeys(shape, keyed, depth);
+            }
             case CodecType.Dispatch(String key, CodecType typeCodec) -> {
                 shape.types = Shape.OBJECT;
                 CodecType.Ref ref = ref(typeCodec);
@@ -398,6 +405,46 @@ final class CodecAligner {
             }
         }
         return shape;
+    }
+
+    /**
+     * The keys of an object keyed by a registry ({@link CodecType.KeyedMap}): one field per entry the game registered a
+     * codec for, with what that codec reads. Keys the shape already has are left as learned.
+     */
+    private void addKeys(Shape object, CodecType.KeyedMap keyed, int depth) {
+        Map<String, CodecType> entries = variants.get(keyed.keys().kind());
+        // entries of entries fan out (an entity predicate holds item predicates holding entity predicates): one level only
+        if (entries == null || depth <= 1) {
+            return;
+        }
+        entries.forEach((id, codec) -> {
+            if (object.fields == null || !object.fields.containsKey(id)) {
+                Shape child = shapeOf(codec, "", depth - 2);
+                if (child != null) {
+                    // built from the codec: matching it again by its keys would expand it again, without end
+                    markVisited(child);
+                    put(object, id, child);
+                }
+            }
+        });
+    }
+
+    private void markVisited(Shape shape) {
+        if (!visited.add(shape)) {
+            return;
+        }
+        if (shape.fields != null) {
+            shape.fields.values().forEach(this::markVisited);
+        }
+        if (shape.variants != null) {
+            shape.variants.values().forEach(this::markVisited);
+        }
+        if (shape.items != null) {
+            markVisited(shape.items);
+        }
+        if (shape.any != null) {
+            markVisited(shape.any);
+        }
     }
 
     private static void put(Shape object, String key, Shape value) {

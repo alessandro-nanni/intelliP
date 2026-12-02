@@ -53,6 +53,14 @@ public sealed interface CodecType {
     record MapOf(CodecType value) implements CodecType {
     }
 
+    /**
+     * An object keyed by the entries of a registry ({@code Codec.dispatchedMap(registry.byNameCodec(), …)}: an entity
+     * predicate is keyed by entity sub predicate types, a data component patch by component types), each entry's value
+     * read by that entry's own codec.
+     */
+    record KeyedMap(Ref keys) implements CodecType {
+    }
+
     /** Any of several forms ({@code Codec.either}, a registry entry or its inline value …). */
     record Union(List<CodecType> members) implements CodecType {
     }

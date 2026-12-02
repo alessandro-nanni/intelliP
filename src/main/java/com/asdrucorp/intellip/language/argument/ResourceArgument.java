@@ -45,10 +45,13 @@ public final class ResourceArgument extends TextArgument {
     private final Set<String> words;
     /** The properties of the blocks whose {@code [states]} are completed and checked; null for items and others. */
     private final BlockStates blocks;
+    /** The {@code [components]} of an item; null for everything else and when the game's components are unknown. */
+    private final ItemComponents items;
 
     private ResourceArgument(boolean allowTag, boolean allowWildcard, boolean allowStates, boolean allowNbt,
                              Collection<String> candidates, String resourceKind, boolean inline, Set<String> words,
-                             BlockStates blocks) {
+                             BlockStates blocks, ItemComponents items) {
+        this.items = items == null || items.names().isEmpty() ? null : items;
         this.blocks = blocks == null || blocks.isEmpty() ? null : blocks;
         this.allowTag = allowTag;
         this.allowWildcard = allowWildcard;
@@ -70,7 +73,7 @@ public final class ResourceArgument extends TextArgument {
      * {@code minecraft:advancement} …; null for none).
      */
     public static ResourceArgument id(boolean allowTag, Collection<String> candidates, String resourceKind) {
-        return new ResourceArgument(allowTag, false, false, false, candidates, resourceKind, false, null, null);
+        return new ResourceArgument(allowTag, false, false, false, candidates, resourceKind, false, null, null, null);
     }
 
     /**
@@ -79,7 +82,7 @@ public final class ResourceArgument extends TextArgument {
      * {@code {pools: […]}}.
      */
     public static ResourceArgument idOrInline(Collection<String> candidates, String resourceKind) {
-        return new ResourceArgument(false, false, false, false, candidates, resourceKind, true, null, null);
+        return new ResourceArgument(false, false, false, false, candidates, resourceKind, true, null, null, null);
     }
 
     /**
@@ -90,7 +93,7 @@ public final class ResourceArgument extends TextArgument {
         Set<String> all = new LinkedHashSet<>(words);
         all.addAll(candidates);
         return new ResourceArgument(resourceKind != null, false, false, false, List.copyOf(all), resourceKind, true,
-                Set.copyOf(words), null);
+                Set.copyOf(words), null, null);
     }
 
     /** An id with optional {@code [...]} and {@code {...}}, e.g. {@code item_stack}, {@code block_state}. */
@@ -113,7 +116,41 @@ public final class ResourceArgument extends TextArgument {
                                             boolean allowNbt, Collection<String> candidates, String resourceKind,
                                             BlockStates blocks) {
         return new ResourceArgument(allowTag, allowWildcard, allowStates, allowNbt, candidates, resourceKind, false,
-                null, blocks);
+                null, blocks, null);
+    }
+
+    /**
+     * An item ({@code item_stack}, {@code item_predicate}) whose {@code [components]} are completed and checked.
+     *
+     * @param components the names of the data component registry, without namespace
+     * @param types      what each component reads, by name without namespace
+     * @param checker    checks text-valued components; null for none
+     * @param predicate  whether this is an {@code item_predicate}
+     */
+    public static ResourceArgument item(boolean predicate, Collection<String> candidates, String resourceKind,
+                                        Collection<String> components, java.util.Map<String, com.asdrucorp.intellip.language.json.CodecType> types,
+                                        com.asdrucorp.intellip.language.component.ComponentChecker checker) {
+        return new ResourceArgument(predicate, predicate, true, true, candidates, resourceKind, false, null, null,
+                new ItemComponents(List.copyOf(components), types, checker, predicate));
+    }
+
+    /**
+     * What is only worth a warning in {@code line[start, end)}, the text this argument parsed: unknown item components and
+     * mistakes in their text values. Offsets are those of {@code line}.
+     */
+    public List<com.asdrucorp.intellip.language.component.ComponentChecker.Problem> warnings(String line, int start, int end) {
+        if (items == null) {
+            return List.of();
+        }
+        int open = start;
+        while (open < end && line.charAt(open) != '[' && line.charAt(open) != '{') {
+            open++;
+        }
+        if (open >= end || line.charAt(open) != '[') {
+            return List.of();
+        }
+        int groupEnd = Readers.findGroupEnd(line, open, end);
+        return groupEnd < 0 ? List.of() : items.check(line, open, groupEnd - 1);
     }
 
     /** The data pack resource kind this argument refers to, or null. */
@@ -290,6 +327,16 @@ public final class ResourceArgument extends TextArgument {
             int bracket = typed.indexOf('[');
             if (bracket > 0 && typed.indexOf('{') < 0 && typed.indexOf(']') < 0) {
                 return suggestStates(typed, bracket, builder);
+            }
+        }
+        if (items != null && allowStates) {
+            int bracket = typed.indexOf('[');
+            if (bracket > 0 && typed.indexOf('{') != 0) {
+                int firstBrace = typed.indexOf('{');
+                if (firstBrace < 0 || firstBrace > bracket) {
+                    return Readers.suggest(items.suggestNames(typed, bracket),
+                            builder.createOffset(builder.getStart() + ItemComponents.nameStart(typed, bracket)));
+                }
             }
         }
         if (typed.indexOf('[') >= 0 || typed.indexOf('{') >= 0) {

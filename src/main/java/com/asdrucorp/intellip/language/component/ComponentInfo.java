@@ -18,16 +18,30 @@ import java.util.Map;
  * @param shared   the fields of every component whatever its content ({@code extra})
  * @param style    the style fields, which also make up a {@code style} argument
  * @param tagged   for style fields whose object names its type ({@code click_event}): that key and each type's fields
+ * @param items    what each item data component reads ({@code custom_name}, {@code lore} …), by name without namespace, as far
+ *                 as the game's {@code DataComponents} could be read; components whose codec is unknown are left out
  */
 public record ComponentInfo(String typeKey, Map<String, CodecType.Record> contents, CodecType.Record shared,
-                            CodecType.Record style, Map<String, Tagged> tagged) {
+                            CodecType.Record style, Map<String, Tagged> tagged,
+                            Map<String, CodecType> items) {
 
     public static final ComponentInfo EMPTY = new ComponentInfo("type", Map.of(), new CodecType.Record("shared"),
-            new CodecType.Record("style"), Map.of());
+            new CodecType.Record("style"), Map.of(), Map.of());
+
+    public ComponentInfo(String typeKey, Map<String, CodecType.Record> contents, CodecType.Record shared,
+                         CodecType.Record style, Map<String, Tagged> tagged) {
+        this(typeKey, contents, shared, style, tagged, Map.of());
+    }
 
     public ComponentInfo {
         contents = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(contents));
         tagged = Map.copyOf(tagged);
+        items = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(items));
+    }
+
+    /** The same with the item components {@code items}. */
+    public ComponentInfo withItems(Map<String, CodecType> items) {
+        return new ComponentInfo(typeKey, contents, shared, style, tagged, items);
     }
 
     /**

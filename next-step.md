@@ -44,6 +44,7 @@ is unknown.
 - The same mechanism checks item components in `give` / `item_stack` / `item_predicate`
   (`diamond[custom_name=…]`) against the data component codecs and the components report.
 - Done when the example above warns, and valid vanilla-style components from `tellraw` docs give nothing.
+- Item components (`diamond[custom_name=…]`): done, see CLAUDE.md (names, did-you-mean, text values as warnings).
 
 ## 4. Entity and block entity NBT `Opus`
 

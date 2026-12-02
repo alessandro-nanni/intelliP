@@ -350,7 +350,17 @@ Rules. These are hard constraints; check every change against them:
   **warning** (the game ignores it; an error instead when no content fits, as it is then the likely cause), with a "did you
   mean". Nested objects whose codec was read incompletely (`player` of an object component, `components` of a shown item) and
   scalar kinds other than booleans are never checked: a false error is worse than a missed one. Empty `ComponentInfo` (bundled
-  grammar, unreadable jar) checks nothing. Item components (`give … [custom_name=…]`) are not checked yet.
+  grammar, unreadable jar) checks nothing.
+- **Item components** (`give … diamond[custom_name=…]`, `item_stack`, `item_predicate`): `GameComponents.itemComponents` reads
+  `DataComponents`' static init (`register("custom_name", builder -> builder.persistent(ComponentSerialization.CODEC))`) and describes
+  each `persistent` codec with `GameCodecs.describeValue`: `ComponentInfo.items` (name → `CodecType`; components with no persistent
+  or unreadable codec are left out). `argument/ItemComponents` splits the `[ ]` section (top-level `,`, and `|` in predicates;
+  nesting and quotes respected; `!name` removes), completes names from registry `minecraft:data_component_type` (predicates add
+  `minecraft:data_component_predicate_type`; no names in the bundled grammar → nothing is completed or checked), warns about an unknown
+  `minecraft:`/bare name with a "did you mean" (other namespaces and predicate `count` are never flagged) and runs
+  `ComponentChecker.component` on values whose type is text or a list of text (`custom_name`, `item_name`, `lore`). **All item
+  component problems are warnings**, even those that are errors in `tellraw`, via `ResourceArgument.warnings` →
+  `McFunctionLanguageSupport.LineAnalysis.warnings`. Other component values are not checked.
 - **Warnings in commands**: `McFunctionLanguageSupport.LineAnalysis` carries `warnings` next to its single error. An argument type
   that can tell "accepted but suspicious" (`SnbtArgument.warnings`) is asked for them after a successful parse, and `diagnose`
   reports them as `Diagnostic.Severity.WARNING`. A line whose argument fails to parse has only its error.
@@ -427,6 +437,14 @@ Rules. These are hard constraints; check every change against them:
   read; vanilla files still teach them.
 - **Every vanilla file must pass**: diagnosing all JSON files of the vanilla data pack gives no warnings (8,266 files for
   26.3). Check this after changing learning, codec reading or diagnostics.
+- **Completing a position never depends on vanilla writing it**: `JsonSchemaBuilder.completeComponents` runs after the codecs and
+  gives every `components` field (recipe results, item predicates, loot functions nobody uses) all components, and every
+  item predicate's `predicates` one entry per component predicate type. Objects keyed by a registry (`Codec.dispatchedMap(registry.byNameCodec(), …)`: entity predicates, component maps) are
+  `CodecType.KeyedMap`: one field per entry the game registered a codec for (one level deep, built subtrees are marked visited or
+  matching by keys would expand them without end). `LearnedSchemaAuditTest` audits the schema the IDE
+  learned from the real game (components objects without keys, registry-keyed positions read as one id; skipped when none is
+  cached; the IDE rewrites it on start). When a "registry-defined option is
+  not picked up" bug is fixed, fix the rule (every position the codecs know), and add the check to that audit.
 - **Data components** come from the data generator's `reports/minecraft/components/item/*.json` (default components of
   every item), merged into every `components` object the vanilla files have. Defaults never make a position strict (a
   custom `item_model` is not an unknown item). Keys in such maps are read like the game: `item_model` and
