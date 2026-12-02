@@ -31,6 +31,10 @@ public interface Codec<A> {
         return new Codec<>() { };
     }
 
+    default Object parse(Object ops, Object input) {
+        return null;
+    }
+
     default Codec<List<A>> listOf() {
         return new Codec<>() { };
     }

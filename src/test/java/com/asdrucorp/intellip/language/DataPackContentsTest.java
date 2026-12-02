@@ -21,6 +21,20 @@ class DataPackContentsTest {
             "pack.png"));
 
     @Test
+    void assetFoldersHoldIdsOfAnyExtension() {
+        DataPackContents assets = DataPackContents.of(java.util.List.of("demo/textures/item/wand.png",
+                "demo/textures/item/wand.png.mcmeta", "demo/models/item/wand.json", "minecraft/models/block/stone.json"));
+
+        org.assertj.core.api.Assertions.assertThat(assets.folders()).containsExactly("models", "textures");
+        org.assertj.core.api.Assertions.assertThat(assets.ids("textures")).containsExactly("demo:item/wand");
+        org.assertj.core.api.Assertions.assertThat(assets.file("textures", "demo:item/wand"))
+                .contains("demo/textures/item/wand.png");
+        org.assertj.core.api.Assertions.assertThat(assets.file("models", "block/stone"))
+                .contains("minecraft/models/block/stone.json");
+        org.assertj.core.api.Assertions.assertThat(assets.file("models", "demo:item/missing")).isEmpty();
+    }
+
+    @Test
     void idsOfAFolderAcrossNamespaces() {
         assertThat(contents.ids("advancement", ".json"))
                 .containsExactly("minecraft:story/mine_stone", "minecraft:story/root", "my_pack:first");

@@ -55,6 +55,24 @@ class GameCodecsTest {
     }
 
     @Test
+    void typesKeptInAnIdMapperAreAVariantTableOfTheirOwn() {
+        Map<String, CodecType> types = codecs.variants().get("mapper:item_models");
+
+        assertThat(types).containsOnlyKeys("minecraft:model", "minecraft:empty");
+        assertThat(((CodecType.Record) types.get("minecraft:model")).fields()).containsOnlyKeys("model");
+        // a type whose codec says nothing is still a type
+        assertThat(((CodecType.Record) types.get("minecraft:empty")).fields()).isEmpty();
+        assertThat(record("net/minecraft/client/renderer/item/ClientItem").fields().get("model"))
+                .isEqualTo(new CodecType.Dispatch("type", new CodecType.Ref("mapper:item_models", false)));
+    }
+
+    @Test
+    void theCodecAFolderIsReadWithIsItsRoot() {
+        assertThat(codecs.folders()).containsOnlyKeys("items");
+        assertThat(codecs.folders().get("items")).isSameAs(record("net/minecraft/client/renderer/item/ClientItem"));
+    }
+
+    @Test
     void anEmptyJarHasNoCodecs() {
         assertThat(GameCodecs.read(new ClassIndex(Map.of()))).isEqualTo(GameCodecs.Result.EMPTY);
     }

@@ -26,7 +26,8 @@ public record IntelliPProperties(@DefaultValue Minecraft minecraft, @DefaultValu
             @DefaultValue("true") boolean autoGenerate,
             @DefaultValue("") String cacheDir,
             @DefaultValue("") String javaExecutable,
-            @DefaultValue("5m") Duration generatorTimeout) {
+            @DefaultValue("5m") Duration generatorTimeout,
+            @DefaultValue("true") boolean clientJar) {
 
         public Path resolvedCacheDir() {
             return cacheDir.isBlank()

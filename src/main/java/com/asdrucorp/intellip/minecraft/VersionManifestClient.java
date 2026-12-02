@@ -32,7 +32,17 @@ public class VersionManifestClient {
     static final URI MANIFEST = URI.create("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
 
     /** What the IDE needs to know about one game version. */
-    public record VersionInfo(String id, URI serverJar, String serverSha1, long serverSize, int javaMajorVersion) {
+    /**
+     * @param clientJar the official client jar, or null when the version has none; its assets and client code describe
+     *                  resource packs
+     */
+    public record VersionInfo(String id, URI serverJar, String serverSha1, long serverSize, int javaMajorVersion,
+                              URI clientJar, String clientSha1, long clientSize) {
+
+        public VersionInfo(String id, URI serverJar, String serverSha1, long serverSize, int javaMajorVersion) {
+            this(id, serverJar, serverSha1, serverSize, javaMajorVersion, null, null, 0);
+        }
+
     }
 
     /** One entry of the version manifest. {@code type} is {@code release}, {@code snapshot}, {@code old_beta} … */
@@ -124,25 +134,41 @@ public class VersionManifestClient {
         }
         JsonObject server = downloads.getAsJsonObject("server");
         int java = json.has("javaVersion") ? json.getAsJsonObject("javaVersion").get("majorVersion").getAsInt() : 8;
+        JsonObject client = downloads.has("client") ? downloads.getAsJsonObject("client") : null;
         return new VersionInfo(id, URI.create(server.get("url").getAsString()), server.get("sha1").getAsString(),
-                server.get("size").getAsLong(), java);
+                server.get("size").getAsLong(), java,
+                client == null ? null : URI.create(client.get("url").getAsString()),
+                client == null ? null : client.get("sha1").getAsString(),
+                client == null ? 0 : client.get("size").getAsLong());
     }
 
     /** Downloads the server jar to {@code target}, verifying its sha1. */
     public void downloadServerJar(VersionInfo version, Path target) throws IOException, InterruptedException {
+        download(version.serverJar(), version.serverSha1(), target, "Server jar");
+    }
+
+    /** Downloads the client jar to {@code target}, verifying its sha1. */
+    public void downloadClientJar(VersionInfo version, Path target) throws IOException, InterruptedException {
+        if (version.clientJar() == null) {
+            throw new IOException("Version " + version.id() + " has no client jar download");
+        }
+        download(version.clientJar(), version.clientSha1(), target, "Client jar");
+    }
+
+    private void download(URI uri, String sha1, Path target, String label) throws IOException, InterruptedException {
         Files.createDirectories(target.getParent());
         Path partial = target.resolveSibling(target.getFileName() + ".part");
-        HttpResponse<InputStream> response = http.send(request(version.serverJar()), HttpResponse.BodyHandlers.ofInputStream());
+        HttpResponse<InputStream> response = http.send(request(uri), HttpResponse.BodyHandlers.ofInputStream());
         if (response.statusCode() != 200) {
-            throw new IOException("Server jar download failed: HTTP " + response.statusCode());
+            throw new IOException(label + " download failed: HTTP " + response.statusCode());
         }
         try (InputStream body = response.body()) {
             Files.copy(body, partial, StandardCopyOption.REPLACE_EXISTING);
         }
         String actual = sha1(partial);
-        if (!actual.equalsIgnoreCase(version.serverSha1())) {
+        if (!actual.equalsIgnoreCase(sha1)) {
             Files.deleteIfExists(partial);
-            throw new IOException("Server jar checksum mismatch (expected " + version.serverSha1() + ", got " + actual + ")");
+            throw new IOException(label + " checksum mismatch (expected " + sha1 + ", got " + actual + ")");
         }
         Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING);
     }

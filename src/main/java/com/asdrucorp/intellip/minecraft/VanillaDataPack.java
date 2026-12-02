@@ -118,6 +118,87 @@ final class VanillaDataPack {
      * extracted or the one nested in {@code server.jar}. Only bytes: nothing is loaded or run. Empty when there is no jar.
      */
     static Map<String, byte[]> gameClasses(Path versionDir) throws IOException {
+        Map<String, byte[]> classes = serverClasses(versionDir);
+        Path client = versionDir.resolve(CLIENT_JAR);
+        if (Files.isRegularFile(client)) {
+            // The client jar holds the common classes too, plus net/minecraft/client/**: item models, atlases …
+            try (ZipFile jar = new ZipFile(client.toFile())) {
+                Enumeration<? extends ZipEntry> entries = jar.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (isGameClass(entry) && !classes.containsKey(className(entry))) {
+                        try (InputStream in = jar.getInputStream(entry)) {
+                            classes.put(className(entry), in.readAllBytes());
+                        }
+                    }
+                }
+            }
+        }
+        return classes;
+    }
+
+    static final String CLIENT_JAR = "client.jar";
+    static final String ASSETS_CACHE_FILE = "vanilla-assets.txt";
+    private static final String ASSETS = "assets/";
+
+    /**
+     * Paths relative to {@code assets/} of every vanilla resource pack file in the version's {@code client.jar}
+     * ({@code minecraft/textures/block/stone.png}), cached as {@code <version dir>/vanilla-assets.txt}. Empty without a
+     * client jar.
+     */
+    static List<String> assetFiles(Path versionDir) throws IOException {
+        Path cache = versionDir.resolve(ASSETS_CACHE_FILE);
+        if (Files.isRegularFile(cache)) {
+            return Files.readAllLines(cache, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank()).toList();
+        }
+        Path client = versionDir.resolve(CLIENT_JAR);
+        if (!Files.isRegularFile(client)) {
+            return List.of();
+        }
+        List<String> files = new ArrayList<>();
+        try (ZipFile jar = new ZipFile(client.toFile())) {
+            Enumeration<? extends ZipEntry> entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                String path = assetPath(entries.nextElement());
+                if (path != null) {
+                    files.add(path);
+                }
+            }
+        }
+        Files.write(cache, files, StandardCharsets.UTF_8);
+        return files;
+    }
+
+    /** Hands every vanilla JSON asset of the client jar to {@code visitor}, with its path relative to {@code assets/}. */
+    static void readAssetJsonFiles(Path versionDir, JsonFileVisitor visitor) throws IOException {
+        Path client = versionDir.resolve(CLIENT_JAR);
+        if (!Files.isRegularFile(client)) {
+            return;
+        }
+        try (ZipFile jar = new ZipFile(client.toFile())) {
+            Enumeration<? extends ZipEntry> entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String path = assetPath(entry);
+                if (path != null && path.endsWith(".json")) {
+                    try (InputStream in = jar.getInputStream(entry)) {
+                        visitor.visit(path, in);
+                    }
+                }
+            }
+        }
+    }
+
+    /** The path below {@code assets/} of a resource in a namespace folder, or null. */
+    private static String assetPath(ZipEntry entry) {
+        String name = entry.getName();
+        if (entry.isDirectory() || !name.startsWith(ASSETS) || name.indexOf('/', ASSETS.length()) < 0) {
+            return null;
+        }
+        return name.substring(ASSETS.length());
+    }
+
+    private static Map<String, byte[]> serverClasses(Path versionDir) throws IOException {
         Optional<Path> extracted = extractedGameJar(versionDir.resolve("work").resolve("versions"));
         Path jarPath = extracted.orElse(versionDir.resolve("server.jar"));
         Map<String, byte[]> classes = new HashMap<>();

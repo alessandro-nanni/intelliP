@@ -12,8 +12,16 @@ package com.asdrucorp.intellip.language.json;
  */
 public record Reference(String id, boolean registry, boolean tags, boolean strict) {
 
-    /** {@code minecraft:item -> item}, {@code minecraft:worldgen/biome -> worldgen/biome}, others unchanged. */
+    /**
+     * {@code minecraft:item -> item}, {@code minecraft:worldgen/biome -> worldgen/biome}, {@code mapper:item_models ->
+     * item_models}, {@code assets/textures -> textures}, others unchanged.
+     */
     public String shortName() {
-        return id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id;
+        for (String prefix : new String[] {"minecraft:", "mapper:", AssetKinds.PREFIX}) {
+            if (id.startsWith(prefix)) {
+                return id.substring(prefix.length());
+            }
+        }
+        return id;
     }
 }

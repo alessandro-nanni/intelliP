@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.language.json;
 
+import com.asdrucorp.intellip.language.DataPackContents;
 import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.DataResources;
 import com.asdrucorp.intellip.language.RegistryData;
@@ -44,6 +45,7 @@ public final class JsonSchemaBuilder {
     private List<CodecType.Record> codecRecords = List.of();
     private Map<String, CodecType> codecRoots = Map.of();
     private Map<String, Map<String, CodecType>> codecVariants = Map.of();
+    private Map<String, CodecType> codecFolders = Map.of();
     private int files;
 
     public JsonSchemaBuilder(DataPackLayout layout) {
@@ -61,6 +63,21 @@ public final class JsonSchemaBuilder {
         }
         layout.locate(dataPath).filter(file -> !file.tag()).ifPresent(file -> {
             merge(roots.computeIfAbsent(file.kind().id(), k -> new Shape()), json, 0);
+            files++;
+        });
+    }
+
+    /**
+     * Learns one vanilla resource pack file of the client jar, into the kind of its folder ({@link AssetKinds}).
+     *
+     * @param assetPath the file's path relative to {@code assets/}, e.g. {@code minecraft/models/block/stone.json}
+     */
+    public void addAsset(String assetPath, JsonElement json) {
+        if (!assetPath.endsWith(".json")) {
+            return;
+        }
+        AssetKinds.ofAssetPath(assetPath).ifPresent(kind -> {
+            merge(roots.computeIfAbsent(kind, k -> new Shape()), json, 0);
             files++;
         });
     }
@@ -92,9 +109,19 @@ public final class JsonSchemaBuilder {
      */
     public void addCodecs(List<CodecType.Record> records, Map<String, CodecType> roots,
                           Map<String, Map<String, CodecType>> variants) {
+        addCodecs(records, roots, variants, Map.of());
+    }
+
+    /**
+     * Like {@link #addCodecs(List, Map, Map)}, with the codec the files of each folder are read with ({@code items} →
+     * the client's item definition codec): the root of that folder's kind, for data packs and resource packs alike.
+     */
+    public void addCodecs(List<CodecType.Record> records, Map<String, CodecType> roots,
+                          Map<String, Map<String, CodecType>> variants, Map<String, CodecType> folders) {
         this.codecRecords = List.copyOf(records);
         this.codecRoots = Map.copyOf(roots);
         this.codecVariants = Map.copyOf(variants);
+        this.codecFolders = Map.copyOf(folders);
     }
 
     /** Number of files learned so far. */
@@ -107,7 +134,17 @@ public final class JsonSchemaBuilder {
      * vanilla resources in {@code vanilla}.
      */
     public JsonSchema build(RegistryData registries, DataResources vanilla) {
-        Resolver resolver = new Resolver(registries, vanilla);
+        return build(registries, vanilla, DataPackContents.EMPTY);
+    }
+
+    /**
+     * Like {@link #build(RegistryData, DataResources)}; resource pack files are also matched against the vanilla assets
+     * of the client jar ({@code assets}, paths relative to {@code assets/}): a model's texture names a texture, its
+     * parent a model.
+     */
+    public JsonSchema build(RegistryData registries, DataResources vanilla, DataPackContents assets) {
+        Resolver resolver = new Resolver(registries, vanilla, DataPackContents.EMPTY);
+        Resolver assetResolver = assets.isEmpty() ? resolver : new Resolver(registries, vanilla, assets);
         Set<Shape> done = Collections.newSetFromMap(new IdentityHashMap<>());
         if (itemComponents.count > 0) {
             markDefaults(itemComponents);
@@ -117,11 +154,19 @@ public final class JsonSchemaBuilder {
         }
         for (Map.Entry<String, Shape> root : roots.entrySet()) {
             collapseMaps(root.getValue());
-            resolve(root.getValue(), "", resolver, done);
+            resolve(root.getValue(), "", "", root.getKey().startsWith(AssetKinds.PREFIX) ? assetResolver : resolver, done);
         }
         Map<String, Map<String, Shape>> tables = Map.of();
-        if (!codecRecords.isEmpty() || !codecRoots.isEmpty() || !codecVariants.isEmpty()) {
-            CodecAligner aligner = new CodecAligner(codecRecords, codecRoots, codecVariants, registries, layout);
+        if (!codecRecords.isEmpty() || !codecRoots.isEmpty() || !codecVariants.isEmpty() || !codecFolders.isEmpty()) {
+            Map<String, CodecType> kindRoots = new HashMap<>(codecRoots);
+            codecFolders.forEach((folder, codec) -> kindRoots.putIfAbsent(AssetKinds.PREFIX + folder, codec));
+            for (DataPackLayout.Kind kind : layout.kinds()) {
+                CodecType codec = kind.folder() == null ? null : codecFolders.get(kind.folder());
+                if (codec != null) {
+                    kindRoots.putIfAbsent(kind.id(), codec);
+                }
+            }
+            CodecAligner aligner = new CodecAligner(codecRecords, kindRoots, codecVariants, registries, layout);
             aligner.align(roots);
             aligner.addMissingRoots(roots);
             tables = aligner.tables();
@@ -226,7 +271,7 @@ public final class JsonSchemaBuilder {
     }
 
     /** Sets the references of {@code shape} and below; {@code key} is the key the shape is the value of. */
-    private static void resolve(Shape shape, String key, Resolver resolver, Set<Shape> done) {
+    private static void resolve(Shape shape, String key, String parentKey, Resolver resolver, Set<Shape> done) {
         if (shape.variants != null) {
             // A type key is matched on the types of all variants together, not on each variant's single value.
             Map<String, List<String>> values = new LinkedHashMap<>();
@@ -235,7 +280,7 @@ public final class JsonSchemaBuilder {
                         .add(Discriminators.valueOf(variant));
             }
             for (Map.Entry<String, List<String>> entry : values.entrySet()) {
-                Reference reference = resolver.reference(entry.getKey(), entry.getValue());
+                Reference reference = resolver.reference(entry.getKey(), key, entry.getValue());
                 for (Map.Entry<String, Shape> variant : shape.variants.entrySet()) {
                     Shape typeField = variant.getValue().fields == null ? null
                             : variant.getValue().fields.get(entry.getKey());
@@ -247,20 +292,20 @@ public final class JsonSchemaBuilder {
             }
         }
         if (shape.strings != null && !done.contains(shape)) {
-            Reference reference = resolver.reference(key, shape.strings);
+            Reference reference = resolver.reference(key, parentKey, shape.strings);
             shape.reference = shape.defaults ? lenient(reference) : reference;
         }
         if (shape.fields != null) {
-            shape.fields.forEach((name, field) -> resolve(field, name, resolver, done));
+            shape.fields.forEach((name, field) -> resolve(field, name, key, resolver, done));
         }
         if (shape.variants != null) {
-            shape.variants.values().forEach(variant -> resolve(variant, key, resolver, done));
+            shape.variants.values().forEach(variant -> resolve(variant, key, parentKey, resolver, done));
         }
         if (shape.items != null) {
-            resolve(shape.items, key, resolver, done);
+            resolve(shape.items, key, parentKey, resolver, done);
         }
         if (shape.any != null) {
-            resolve(shape.any, key, resolver, done);
+            resolve(shape.any, key, parentKey, resolver, done);
         }
     }
 
@@ -280,7 +325,12 @@ public final class JsonSchemaBuilder {
         private final Map<String, List<Source>> elements = new HashMap<>();
         private final Map<String, List<Source>> tags = new HashMap<>();
 
-        Resolver(RegistryData registries, DataResources vanilla) {
+        /** @param assets vanilla resource pack files (relative to {@code assets/}); each folder is a source of ids */
+        Resolver(RegistryData registries, DataResources vanilla, DataPackContents assets) {
+            for (String folder : assets.folders()) {
+                List<String> ids = assets.ids(folder);
+                index(elements, ids, source(AssetKinds.PREFIX + folder, false, ids.size()));
+            }
             for (Map.Entry<String, List<String>> registry : registries.registries().entrySet()) {
                 Source source = source(registry.getKey(), true, registry.getValue().size());
                 index(elements, registry.getValue(), source);
@@ -317,6 +367,11 @@ public final class JsonSchemaBuilder {
          * @param key  the key the values are written under, which breaks ties ({@code "item"} prefers items to blocks)
          */
         Reference reference(String key, Collection<String> values) {
+            return reference(key, "", values);
+        }
+
+        /** Like {@link #reference(String, Collection)}; the key of the enclosing object also breaks ties ({@code textures}). */
+        Reference reference(String key, String parentKey, Collection<String> values) {
             Map<Source, Integer> scores = new HashMap<>();
             int idLike = 0;
             boolean sawTag = false;
@@ -343,6 +398,7 @@ public final class JsonSchemaBuilder {
                     .<Source>comparingInt(scores::get)
                     .thenComparing(source -> source.name().equals(key) || source.name().equals(singular)
                             || source.name().equals(singular + "_type"))
+                    .thenComparing(source -> !parentKey.isEmpty() && source.name().equals(parentKey))
                     .thenComparing(Source::registry)
                     .thenComparingInt(Source::size)).orElseThrow();
             int score = scores.get(best);

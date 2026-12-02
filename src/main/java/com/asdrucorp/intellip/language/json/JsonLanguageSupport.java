@@ -84,7 +84,8 @@ public final class JsonLanguageSupport implements LanguageSupport {
         this.project = project;
         this.assets = assets;
         this.file = file;
-        this.root = file == null ? null : file.tag() ? tagShape(file.kind().id()) : json.schema().root(file.kind().id());
+        this.root = file != null ? (file.tag() ? tagShape(file.kind().id()) : json.schema().root(file.kind().id()))
+                : AssetKinds.ofFile(path).map(kind -> json.schema().root(kind)).orElse(null);
     }
 
     /** What the file is in its data pack, if it is in one. */
@@ -212,7 +213,7 @@ public final class JsonLanguageSupport implements LanguageSupport {
         }
         StringBuilder message = new StringBuilder("Unknown ").append(reference.shortName()).append(" '")
                 .append(string.value()).append("'");
-        closest(id, json.registries().entries(reference.id()))
+        closest(id, json.entries(reference.id()))
                 .ifPresent(best -> message.append(", did you mean '").append(best).append("'?"));
         diagnostics.add(diagnostic(lineStarts, string.start(), string.end(), message.toString(),
                 Diagnostic.Severity.WARNING));
@@ -374,7 +375,18 @@ public final class JsonLanguageSupport implements LanguageSupport {
         }
         Map<String, CompletionItem> items = new LinkedHashMap<>();
         for (Reference reference : references) {
-            List<String> entries = reference.registry() ? json.registries().entries(reference.id())
+            String assetFolder = AssetKinds.folder(reference.id());
+            if (assetFolder != null) {
+                // a resource pack file: the project's first, then the client jar's
+                for (String id : assets.ids(assetFolder)) {
+                    addValue(items, id, assetFolder + " · resource pack", typed, quoted, closed);
+                }
+                for (String id : json.vanillaAssets().ids(assetFolder)) {
+                    addValue(items, id, assetFolder + " · vanilla", typed, quoted, closed);
+                }
+                continue;
+            }
+            List<String> entries = reference.registry() ? json.entries(reference.id())
                     : resources.elements(reference.id());
             for (String entry : entries) {
                 addValue(items, entry, reference.shortName(), typed, quoted, closed);
@@ -532,6 +544,15 @@ public final class JsonLanguageSupport implements LanguageSupport {
         for (Shape shape : shapes) {
             Reference reference = shape.reference;
             if (reference == null) {
+                continue;
+            }
+            String assetFolder = AssetKinds.folder(reference.id());
+            if (assetFolder != null && !string.value().startsWith("#")) {
+                Optional<String> asset = assets.file(assetFolder, RegistryData.normalize(string.value()));
+                if (asset.isPresent()) {
+                    return Optional.of(new DocumentLink(string.start(), string.end(), string.value(), asset.get(),
+                            DocumentLink.Root.ASSETS));
+                }
                 continue;
             }
             Optional<String> target = resources.layout().path(string.value(), reference.id()).filter(project::contains);

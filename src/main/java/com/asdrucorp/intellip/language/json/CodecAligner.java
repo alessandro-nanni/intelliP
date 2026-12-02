@@ -97,6 +97,18 @@ final class CodecAligner {
                 && (shape.has(Shape.OBJECT) || shape.types == 0)) {
             shape.dispatchKey = dispatch.key();
             shape.dispatchRegistry = ref(dispatch.type()).kind();
+            // The learned type fields name the type registry: complete from it, warn about unknown types.
+            Reference types = typeReference(ref(dispatch.type()));
+            if (shape.variants != null) {
+                for (Map.Entry<String, Shape> variant : shape.variants.entrySet()) {
+                    Shape typeField = variant.getValue().fields == null ? null
+                            : variant.getValue().fields.get(shape.dispatchKey);
+                    if (typeField != null && Discriminators.keyOf(variant.getKey()).equals(shape.dispatchKey)
+                            && (typeField.reference == null || !typeField.reference.registry())) {
+                        typeField.reference = types;
+                    }
+                }
+            }
         }
         if (shape.variants != null) {
             for (Map.Entry<String, Shape> variant : shape.variants.entrySet()) {
@@ -305,6 +317,9 @@ final class CodecAligner {
     }
 
     private Reference reference(CodecType.Ref ref) {
+        if (ref.kind().startsWith("mapper:")) {
+            return typeReference(ref);
+        }
         return new Reference(ref.kind(), registries.registries().containsKey(ref.kind()), ref.tags(), false);
     }
 
@@ -313,7 +328,8 @@ final class CodecAligner {
      * every type the game knows (data packs cannot add types), so a misspelled type is worth a warning.
      */
     private Reference typeReference(CodecType.Ref ref) {
-        boolean complete = !registries.entries(ref.kind()).isEmpty();
+        boolean complete = !registries.entries(ref.kind()).isEmpty()
+                || (ref.kind().startsWith("mapper:") && variants.containsKey(ref.kind()));
         return new Reference(ref.kind(), complete, false, complete);
     }
 

@@ -15,6 +15,7 @@ import com.asdrucorp.intellip.language.argument.GameArgumentInfo;
 import com.asdrucorp.intellip.language.bytecode.ClassIndex;
 import com.asdrucorp.intellip.language.bytecode.GameArguments;
 import com.asdrucorp.intellip.language.bytecode.GameCodecs;
+import com.asdrucorp.intellip.language.json.AssetKinds;
 import com.asdrucorp.intellip.language.json.JsonResources;
 import com.asdrucorp.intellip.language.json.JsonSchema;
 import com.asdrucorp.intellip.language.json.JsonSchemaBuilder;
@@ -73,6 +74,8 @@ public class MinecraftDataService implements LanguageSupportProvider {
             .name("minecraft-data").daemon(true).factory());
 
     private volatile LanguageSupport current;
+    /** The version resolved online at startup; null when offline. */
+    private volatile VersionManifestClient.VersionInfo resolved;
 
     public MinecraftDataService(IntelliPProperties properties, VersionManifestClient manifest,
                                 DataGeneratorRunner generator, ApplicationEventPublisher events) {
@@ -105,11 +108,13 @@ public class MinecraftDataService implements LanguageSupportProvider {
             String version = versionDir.getFileName().toString();
             RegistryData registries = RegistryData.fromReport(readJson(reports.resolve("registries.json")));
             DataResources resources = dataResources(versionDir, reports);
+            clientJar(versionDir);
+            DataPackContents vanillaAssets = vanillaAssets(versionDir);
             ClassIndex classes = gameClasses(versionDir);
             Map<String, GameArgumentInfo> arguments = gameArguments(classes, version);
-            JsonSchema schema = jsonSchema(versionDir, registries, resources, classes);
+            JsonSchema schema = jsonSchema(versionDir, registries, resources, classes, vanillaAssets);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
-                    schema, arguments, "Minecraft " + version);
+                    schema, arguments, vanillaAssets, "Minecraft " + version);
             current = generated;
             events.publishEvent(new MinecraftDataChangedEvent(generated, version));
             status("Loaded command grammar for Minecraft " + version, false);
@@ -121,6 +126,36 @@ public class MinecraftDataService implements LanguageSupportProvider {
         }
     }
 
+    /**
+     * The version's official client jar, downloaded once and cached as {@code <version dir>/client.jar}: its assets and
+     * client code describe resource packs. Empty when turned off ({@code intellip.minecraft.client-jar}), offline before
+     * the first download, or the download fails; resource pack support then guesses from folder names alone.
+     */
+    private Optional<Path> clientJar(Path versionDir) {
+        Path jar = versionDir.resolve("client.jar");
+        if (Files.isRegularFile(jar)) {
+            return Optional.of(jar);
+        }
+        VersionManifestClient.VersionInfo version = resolved;
+        if (!config.clientJar() || version == null || version.clientJar() == null
+                || !version.id().equals(versionDir.getFileName().toString())) {
+            return Optional.empty();
+        }
+        try {
+            status("Downloading Minecraft " + version.id() + " client.jar (" + version.clientSize() / (1024 * 1024)
+                    + " MB) for resource pack support…", true);
+            manifest.downloadClientJar(version, jar);
+            return Optional.of(jar);
+        } catch (IOException e) {
+            log.warn("Cannot download the client jar of {}: resource packs are read from folder names only",
+                    version.id(), e);
+            return Optional.empty();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        }
+    }
+
     /** Returns the {@code reports} directory for the configured version, generating it if needed. */
     private Path obtainReports() throws IOException, InterruptedException {
         Path cacheDir = config.resolvedCacheDir();
@@ -128,6 +163,7 @@ public class MinecraftDataService implements LanguageSupportProvider {
         try {
             status("Resolving Minecraft version '" + config.version() + "'…", true);
             version = manifest.resolve(config.version());
+            resolved = version;
         } catch (IOException e) {
             Optional<Path> cached = newestCachedReports(cacheDir);
             if (cached.isPresent()) {
@@ -193,9 +229,29 @@ public class MinecraftDataService implements LanguageSupportProvider {
 
     static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
                                 Map<String, GameArgumentInfo> arguments, String description) {
+        return load(commands, registries, resources, schema, arguments, DataPackContents.EMPTY, description);
+    }
+
+    static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
+                                Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
+                                String description) {
         CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries, arguments))
                 .load(commands, description);
-        return new McFunctionLanguageSupport(grammar, resources, new JsonResources(registries, schema));
+        return new McFunctionLanguageSupport(grammar, resources, new JsonResources(registries, schema, vanillaAssets));
+    }
+
+    /** The client jar's resource pack files (relative to {@code assets/}), or nothing without a client jar. */
+    private static DataPackContents vanillaAssets(Path versionDir) {
+        try {
+            List<String> files = VanillaDataPack.assetFiles(versionDir);
+            if (!files.isEmpty()) {
+                log.info("Indexed {} vanilla resource pack files of {}", files.size(), versionDir.getFileName());
+            }
+            return DataPackContents.of(files);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot list the vanilla assets of {}", versionDir.getFileName(), e);
+            return DataPackContents.EMPTY;
+        }
     }
 
     /**
@@ -231,12 +287,16 @@ public class MinecraftDataService implements LanguageSupportProvider {
      * The shapes of the version's JSON files, learned from its vanilla data pack once and cached. Failing degrades to
      * JSON support without a schema (syntax, tags and links still work).
      */
-    private JsonSchema jsonSchema(Path versionDir, RegistryData registries, DataResources resources, ClassIndex classes) {
+    private JsonSchema jsonSchema(Path versionDir, RegistryData registries, DataResources resources, ClassIndex classes,
+                                  DataPackContents vanillaAssets) {
         Path cache = versionDir.resolve(SCHEMA_CACHE);
         if (Files.isRegularFile(cache)) {
             try (Reader reader = Files.newBufferedReader(cache, StandardCharsets.UTF_8)) {
                 Optional<JsonSchema> cached = JsonSchemaCodec.read(reader);
-                if (cached.isPresent()) {
+                // learned before the client jar was there: learn again, with the resource pack files
+                boolean missingAssets = !vanillaAssets.isEmpty() && cached.isPresent()
+                        && cached.get().roots().keySet().stream().noneMatch(kind -> kind.startsWith(AssetKinds.PREFIX));
+                if (cached.isPresent() && !missingAssets) {
                     return cached.get();
                 }
             } catch (IOException | RuntimeException e) {
@@ -255,11 +315,18 @@ public class MinecraftDataService implements LanguageSupportProvider {
                 }
             });
             addItemComponents(versionDir.resolve("generated/reports/minecraft/components/item"), builder);
+            VanillaDataPack.readAssetJsonFiles(versionDir, (path, content) -> {
+                try {
+                    builder.addAsset(path, JsonParser.parseReader(new InputStreamReader(content, StandardCharsets.UTF_8)));
+                } catch (RuntimeException e) {
+                    log.debug("Skipping unreadable vanilla asset {}", path, e);
+                }
+            });
             GameCodecs.Result codecs = GameCodecs.read(classes);
-            builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants());
+            builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants(), codecs.folders());
             log.info("Read {} record codecs and {} data pack root codecs from the code of {}", codecs.records().size(),
                     codecs.roots().size(), versionDir.getFileName());
-            JsonSchema schema = builder.build(registries, resources);
+            JsonSchema schema = builder.build(registries, resources, vanillaAssets);
             log.info("Learned {} shapes from {} vanilla JSON files of {} in {} ms", schema.size(), builder.files(),
                     versionDir.getFileName(), (System.nanoTime() - started) / 1_000_000);
             try (Writer writer = Files.newBufferedWriter(cache, StandardCharsets.UTF_8)) {

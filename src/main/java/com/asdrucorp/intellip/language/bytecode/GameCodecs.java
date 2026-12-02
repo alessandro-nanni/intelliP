@@ -37,12 +37,31 @@ public final class GameCodecs {
      * @param roots    the codec of whole files of a data pack kind, by kind id, where the code pairs them
      * @param variants what each type of a dispatching codec reads, by type registry then type id:
      *                 {@code minecraft:context_float_provider_type} → {@code minecraft:abs} → its record, from
-     *                 {@code Registry.register(registry, "abs", Absolute.MAP_CODEC)}
+     *                 {@code Registry.register(registry, "abs", Absolute.MAP_CODEC)}; types kept in an id mapper instead
+     *                 of a registry ({@code ItemModels.ID_MAPPER.put(…)}) are under {@code mapper:item_models}
+     * @param folders  the codec files of a folder are read with, by folder name ({@code items} → {@code ClientItem.CODEC}),
+     *                 where the code pairs a {@code FileToIdConverter.json("items")} with a codec
      */
     public record Result(List<CodecType.Record> records, Map<String, CodecType> roots,
-                         Map<String, Map<String, CodecType>> variants) {
+                         Map<String, Map<String, CodecType>> variants, Map<String, CodecType> folders) {
 
-        public static final Result EMPTY = new Result(List.of(), Map.of(), Map.of());
+        public static final Result EMPTY = new Result(List.of(), Map.of(), Map.of(), Map.of());
+
+        public Result(List<CodecType.Record> records, Map<String, CodecType> roots,
+                      Map<String, Map<String, CodecType>> variants) {
+            this(records, roots, variants, Map.of());
+        }
+    }
+
+    /** The registry-like id of types kept in an id mapper: {@code ItemModels.ID_MAPPER} → {@code mapper:item_models}. */
+    static String mapperKind(String owner) {
+        String simple = owner.substring(owner.lastIndexOf('/') + 1);
+        simple = simple.substring(simple.lastIndexOf('$') + 1);
+        return "mapper:" + simple.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isIdMapper(Value value) {
+        return value instanceof Value.Static(String _, String _, String descriptor) && descriptor.contains("IdMapper");
     }
 
     /** A {@code Registry.register(registry, name, value)} call inside {@code owner.method}. */
@@ -54,6 +73,7 @@ public final class GameCodecs {
     private static final String CODEC = "com/mojang/serialization/Codec";
     private static final String CACHEABLE_FUNCTION = "net/minecraft/commands/CacheableFunction";
     private static final String REGISTRY = "net/minecraft/core/Registry";
+    private static final String FILE_TO_ID = "net/minecraft/resources/FileToIdConverter";
     private static final int MAX_DEPTH = 24;
 
     private final GameCode code;
@@ -75,13 +95,22 @@ public final class GameCodecs {
         }
         GameCodecs reader = new GameCodecs(classes);
         Map<String, CodecType> roots = new LinkedHashMap<>();
+        Map<String, CodecType> folders = new LinkedHashMap<>();
         /* Bootstrap methods by "owner.name descriptor": registerSimple(Registries.X, Types::bootstrap) */
         Map<String, String> bootstraps = new HashMap<>();
         List<Registration> registrations = new ArrayList<>();
         for (String className : List.copyOf(classes.names())) {
             boolean builds = classes.mentions(className, "RecordCodecBuilder");
             boolean pairs = classes.mentions(className, "ResourceKey") && classes.mentions(className, "Codec");
-            boolean registers = classes.mentions(className, REGISTRY);
+            boolean registers = classes.mentions(className, REGISTRY) || classes.mentions(className, "IdMapper");
+            boolean lists = classes.mentions(className, FILE_TO_ID);
+            if (lists) {
+                try {
+                    reader.folder(className, folders);
+                } catch (RuntimeException | StackOverflowError e) {
+                    // skip it
+                }
+            }
             if (!builds && !pairs && !registers) {
                 continue;
             }
@@ -116,7 +145,62 @@ public final class GameCodecs {
         }
         Map<String, Map<String, CodecType>> frozen = new LinkedHashMap<>();
         variants.forEach((registry, types) -> frozen.put(registry, Map.copyOf(types)));
-        return new Result(List.copyOf(reader.records.values()), Map.copyOf(roots), Map.copyOf(frozen));
+        return new Result(List.copyOf(reader.records.values()), Map.copyOf(roots), Map.copyOf(frozen),
+                Map.copyOf(folders));
+    }
+
+    /**
+     * A class that lists the files of a folder ({@code static final FileToIdConverter LISTER = FileToIdConverter.json("items")})
+     * and reads them with a codec: one it parses with ({@code ClientItem.CODEC.parse(…)}) or hands over together with
+     * the lister ({@code super(EquipmentClientInfo.CODEC, ASSET_LISTER)}).
+     */
+    private void folder(String className, Map<String, CodecType> found) {
+        Map<String, String> listers = new HashMap<>();
+        classes.staticInit(className).statics().forEach((field, value) -> {
+            if (value instanceof Value.Call call && call.owner().equals(FILE_TO_ID) && call.name().equals("json")
+                    && !call.args().isEmpty() && Value.string(call.args().getFirst()) != null) {
+                listers.put(field.substring(field.lastIndexOf('.') + 1), Value.string(call.args().getFirst()));
+            }
+        });
+        if (listers.isEmpty()) {
+            return;
+        }
+        for (MethodModel method : classes.methods(className)) {
+            for (Value value : classes.facts(className, method).calls()) {
+                List<Value> args = switch (value) {
+                    case Value.Call call when call.name().equals("parse") || call.name().equals("decode") -> {
+                        List<Value> receiver = new ArrayList<>();
+                        receiver.add(call.receiver());
+                        yield receiver;
+                    }
+                    case Value.Call call -> call.args();
+                    case Value.New created -> created.args();
+                    default -> List.of();
+                };
+                String folder = null;
+                Value codec = null;
+                boolean parse = value instanceof Value.Call call && (call.name().equals("parse") || call.name().equals("decode"));
+                for (Value arg : args) {
+                    if (arg instanceof Value.Static(String owner, String name, String descriptor)) {
+                        if (owner.equals(className) && listers.containsKey(name)) {
+                            folder = listers.get(name);
+                        } else if (codec == null && descriptor.endsWith("Codec;")) {
+                            codec = arg;
+                        }
+                    }
+                }
+                if (parse && listers.size() == 1) {
+                    folder = listers.values().iterator().next();
+                }
+                if (folder != null && codec != null && !found.containsKey(folder)) {
+                    CodecType type = describe(codec, null, 0);
+                    if (type instanceof CodecType.Record || type instanceof CodecType.Union
+                            || type instanceof CodecType.Dispatch) {
+                        found.put(folder, type);
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -128,6 +212,10 @@ public final class GameCodecs {
                               List<Registration> found) {
         if (call.owner().equals(REGISTRY) && call.name().startsWith("register") && call.args().size() == 3) {
             found.add(new Registration(owner, method, call.args().get(0), call.args().get(1), call.args().get(2)));
+            return;
+        }
+        if (call.name().equals("put") && call.args().size() == 2 && isIdMapper(call.receiver())) {
+            found.add(new Registration(owner, method, call.receiver(), call.args().get(0), call.args().get(1)));
             return;
         }
         String registry = null;
@@ -157,6 +245,7 @@ public final class GameCodecs {
         String methodKey = registration.owner() + "." + registration.method().methodName().stringValue()
                 + registration.method().methodType().stringValue();
         String registry = registration.registry() instanceof Value.Param ? bootstraps.get(methodKey)
+                : isIdMapper(registration.registry()) ? mapperKind(((Value.Static) registration.registry()).owner())
                 : registryKey(registration.registry());
         boolean helper = registration.name() instanceof Value.Param || registration.value() instanceof Value.Param
                 || (registration.registry() instanceof Value.Param && registry == null);
@@ -184,10 +273,11 @@ public final class GameCodecs {
             return;
         }
         CodecType codec = registeredCodec(registration.value());
-        if (codec instanceof CodecType.Record || codec instanceof CodecType.Union || codec instanceof CodecType.Dispatch) {
-            variants.computeIfAbsent(registry, r -> new LinkedHashMap<>())
-                    .putIfAbsent(RegistryData.normalize(id), codec);
+        if (!(codec instanceof CodecType.Record || codec instanceof CodecType.Union || codec instanceof CodecType.Dispatch)) {
+            // A type without fields (MapCodec.unit) or one this cannot read: still a valid type.
+            codec = new CodecType.Record(registry + " " + id);
         }
+        variants.computeIfAbsent(registry, r -> new LinkedHashMap<>()).putIfAbsent(RegistryData.normalize(id), codec);
     }
 
     /** {@code value} with the parameters of a static helper replaced by the arguments of a call to it. */
@@ -350,6 +440,10 @@ public final class GameCodecs {
             }
         }
 
+        if (isIdMapper(receiver) && returnsCodec(call)) {
+            // ID_MAPPER.codec(Identifier.CODEC): the ids put into the mapper
+            return new CodecType.Ref(mapperKind(((Value.Static) receiver).owner()), false);
+        }
         String registry = registryKey(receiver);
         for (int i = 0; registry == null && i < args.size(); i++) {
             registry = registryKey(resolve(args.get(i), env));
@@ -484,9 +578,13 @@ public final class GameCodecs {
                 continue;
             }
             if (call.name().equals("forGetter") && call.receiver() != null) {
-                if (describe(call.receiver(), env, depth + 1) instanceof CodecType.Record fields && fields != record) {
+                CodecType part = describe(call.receiver(), env, depth + 1);
+                if (part instanceof CodecType.Record fields && fields != record) {
                     fields.fields().forEach((name, type) -> record.fields().merge(name, type,
                             (a, b) -> CodecType.union(List.of(a, b))));
+                } else if (part instanceof CodecType.Dispatch(String key, CodecType type)) {
+                    // an inlined dispatch map codec ("property": …): its key is a field naming the type
+                    record.fields().putIfAbsent(key, type);
                 }
             } else if (helpers < 3 && call.receiver() == null && call.descriptor().contains("RecordCodecBuilder$Instance")
                     && classes.model(call.owner()).isPresent()) {

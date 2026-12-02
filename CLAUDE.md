@@ -57,7 +57,7 @@ Pipeline (`com.asdrucorp.intellip.minecraft`):
    as a **separate process** (we never load Minecraft classes into the IDE's JVM). Check the version
    JSON's `javaVersion.majorVersion` against the runtime first.
 4. Cache everything under `~/.intellip/minecraft/<version>/`. Never commit or redistribute
-   `server.jar` or the generated reports.
+   `server.jar`, `client.jar` or the generated reports.
 5. Load `commands.json` into a real Brigadier `CommandDispatcher` (`CommandTreeLoader`). Brigadier then
    does the parsing, error positions and suggestion contexts exactly the way the game does.
 6. **Read the game's code** for what the reports leave out (`language/bytecode`). The class files of the game jar are
@@ -66,6 +66,11 @@ Pipeline (`com.asdrucorp.intellip.minecraft`):
    what each parser accepts, `GameCodecs` reads every `RecordCodecBuilder` and the codec each data pack registry loads
    with. Needs readable class names (26.1+ ships unobfuscated); older or missing jars give nothing and the IDE keeps its
    defaults. The classes are read once per start (~0.5 s, on the worker thread) and dropped after loading.
+7. **The client jar** (`intellip.minecraft.client-jar`, on by default) is the official `client.jar` of the version JSON
+   (sha1-checked, ~40 MB, once per version, cached as `<version>/client.jar`). It is the only source for resource packs:
+   its `assets/` (`VanillaDataPack.assetFiles`, cached as `vanilla-assets.txt`) and its client classes, merged into the
+   same `ClassIndex`. Offline before the first download, turned off or failed, resource packs fall back to guessing from
+   folder names. `sounds.json`, sounds and most `lang` files are not in the jar (they live in the launcher's asset index).
 
 Until generation finishes, or when it is disabled or fails, the IDE uses a **bundled fallback grammar**
 (`src/main/resources/minecraft/fallback/commands.json` + `registries.json`). It is hand-written in
@@ -405,7 +410,20 @@ Rules. These are hard constraints; check every change against them:
   syntax errors (`JsonDocument`, a tolerant parser that keeps offsets), duplicate keys, and unknown entries where every vanilla
   value is a registry entry (`Reference.strict`), with a "did you mean". Data pack references are never warned about.
 - Links: strings whose position names a data pack kind link to the project's file, like command arguments.
-- **Resource pack assets**: the server jar knows nothing about assets, so a value whose key's name (or first word) is a
+- **Resource pack files from the client jar**: `assets/<ns>/<folder>/…json` is a kind of its own, `assets/<folder>`
+  (`AssetKinds`; the folders are whatever the client jar has: `models`, `items`, `blockstates`, `atlases`, `equipment`,
+  `font`, `particles`, `post_effect` …). Its shape is learned from the vanilla assets like data files
+  (`JsonSchemaBuilder.addAsset`), and its strings are matched against the vanilla asset folders too, so a model's textures
+  name `assets/textures` and its `parent` `assets/models` (ties broken by the enclosing key). Such references complete
+  from the project's resource packs and the client jar, and link to project files (`DataPackContents.file`).
+- **Client codecs**: the game keeps client types in id mappers, not registries
+  (`ItemModels.ID_MAPPER.put(Identifier.withDefaultNamespace("model"), …)`): their tables are `mapper:<owner>`
+  (`mapper:item_models`, `mapper:select_item_model_properties`, `mapper:special_model_renderers` …), complete like a
+  registry (`JsonResources.entries`), so unknown types warn. A folder's root codec comes from the code that lists it:
+  `FileToIdConverter.json("items")` next to `ClientItem.CODEC.parse(…)`, or both handed to a reload listener
+  (`GameCodecs.Result.folders`; also used for data kinds without a root). Block models are read without a codec (Gson):
+  vanilla files alone teach them. A schema learned before the client jar existed is learned again.
+- **Resource pack assets by name**: where nothing above knows a position, a value whose key's name (or first word) is a
   folder of the project's resource packs, in plural (`item_model` → `items/`, `model` → `models/`, `texture` → `textures/`),
   else the nearest enclosing key that is (`"textures": {"layer0": …}` → `textures/`), suggests and links that folder's
   files; a model's `parent` names a file of the open file's own folder, and `#layer0` references are not links (`DocumentLink.Root.ASSETS`, resolved by `DataPackIndexer.resolveAsset`). Not at
@@ -480,7 +498,8 @@ Rules. These are hard constraints; check every change against them:
 - `bridge.js` waits for `Blockbench.setup_successful`, then opens models with Blockbench's own codec: closes every open project,
   `Codecs.java_block.load(model, {path, name})`, then `texture.fromDataURL` for each texture whose `javaTextureLink()` (normalized to
   `ns:path`) the IDE found. The web app has no file system: `ModelTextures.load` reads `assets/<ns>/textures/<path>.png` from the
-  model's own pack first, then the project's other resource packs. Vanilla textures (client jar, never downloaded) stay missing.
+  model's own pack first, then the project's other resource packs. Vanilla textures (in the client jar) are not loaded into
+  Blockbench yet and stay missing there.
 - Sync: right after a load the page reports the model compiled by `Codecs.java_block.compile` (`loaded`). It is a baseline and
   never written to the file (Blockbench adds a credit, `format_version`, drops defaults). Later compiles that differ (`changed`,
   polled each second and on `finished_edit`/`undo`/`redo`) reach the editor as the smallest edit. Keys Blockbench adds

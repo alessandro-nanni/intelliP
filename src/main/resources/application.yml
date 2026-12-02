@@ -13,6 +13,9 @@ intellip:
     cache-dir: ""
     # Blank = the JVM running the IDE
     java-executable: ""
+    # Also download the official client.jar (~30 MB) once per version: its assets and client code describe resource packs
+    # (models, item definitions, atlases, textures). Never committed or redistributed.
+    client-jar: true
   ui:
     # Defaults for the Settings tab (gear icon, top right); values picked there are kept in settings-file and win.
     # darcula, intellij-dark or intellij

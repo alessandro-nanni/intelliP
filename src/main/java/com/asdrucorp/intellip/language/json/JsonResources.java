@@ -1,8 +1,11 @@
 package com.asdrucorp.intellip.language.json;
 
+import com.asdrucorp.intellip.language.DataPackContents;
 import com.asdrucorp.intellip.language.RegistryData;
 
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -18,11 +21,36 @@ public final class JsonResources {
 
     private final RegistryData registries;
     private final JsonSchema schema;
+    private final DataPackContents vanillaAssets;
     private final ConcurrentMap<String, Set<String>> entrySets = new ConcurrentHashMap<>();
 
     public JsonResources(RegistryData registries, JsonSchema schema) {
+        this(registries, schema, DataPackContents.EMPTY);
+    }
+
+    /** @param vanillaAssets the client jar's resource pack files, relative to {@code assets/}; empty without it */
+    public JsonResources(RegistryData registries, JsonSchema schema, DataPackContents vanillaAssets) {
         this.registries = registries;
         this.schema = schema;
+        this.vanillaAssets = vanillaAssets;
+    }
+
+    /** The vanilla resource pack files of the client jar, relative to {@code assets/}. */
+    public DataPackContents vanillaAssets() {
+        return vanillaAssets;
+    }
+
+    /**
+     * Every entry of {@code registry}: from {@code registries.json}, else the types of the schema's variant table of that
+     * id (types the game keeps in an id mapper, {@code mapper:item_models}).
+     */
+    public List<String> entries(String registry) {
+        List<String> entries = registries.entries(registry);
+        if (!entries.isEmpty()) {
+            return entries;
+        }
+        Map<String, Shape> table = schema.tables().get(registry);
+        return table == null ? List.of() : table.keySet().stream().sorted().toList();
     }
 
     public RegistryData registries() {
@@ -35,6 +63,6 @@ public final class JsonResources {
 
     /** Whether {@code id} (with namespace) is an entry of {@code registry}. */
     boolean isEntry(String registry, String id) {
-        return entrySets.computeIfAbsent(registry, r -> new HashSet<>(registries.entries(r))).contains(id);
+        return entrySets.computeIfAbsent(registry, r -> new HashSet<>(entries(r))).contains(id);
     }
 }
