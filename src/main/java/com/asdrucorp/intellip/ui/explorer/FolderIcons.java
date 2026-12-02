@@ -173,6 +173,11 @@ final class FolderIcons {
         return FolderKind.of(name, ancestors) == FolderKind.NAMESPACE;
     }
 
+    /** Whether {@code name} is a likely misspelled resource folder below a namespace, which the tree shows in italic. */
+    static boolean isMisspelled(String name, List<String> ancestors) {
+        return FolderKind.isMisspelled(name, ancestors);
+    }
+
     private static void cylinder(Graphics2D g) {
         g.draw(new Ellipse2D.Float(-3, -3, 6, 2.4f));
         g.draw(new Line2D.Float(-3, -1.8f, -3, 1.8f));

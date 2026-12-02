@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.ui.explorer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * What a folder of a pack holds, read from its name and where it sits: {@code data/<ns>/loot_table} is the loot tables,
@@ -67,6 +68,32 @@ enum FolderKind {
             }
         }
         return root + 1 < ancestors.size() ? BY_NAME.get(lower(name)) : NAMESPACE;
+    }
+
+    /** Valid folders right below a namespace that have no icon of their own (newer registries, resource pack extras). */
+    private static final Set<String> OTHER_KNOWN = Set.of(
+            "dialog", "timeline", "world_clock", "instrument", "trial_spawner", "test_environment", "test_instance",
+            "wolf_variant", "wolf_sound_variant", "cat_variant", "frog_variant", "pig_variant", "cow_variant",
+            "chicken_variant", "zombie_nautilus_variant", "texts", "waypoint_style");
+
+    /**
+     * Whether {@code name} sits right below a namespace ({@code data/<ns>/<name>}) but is no folder the game reads, or is
+     * spelled with the wrong case (the game's folders are lower case): a likely typo such as {@code lot_tables} or
+     * {@code advencementS}. Only the level below the namespace is judged; deeper folders are free names.
+     *
+     * @param ancestors the names of the folders above it, outermost first
+     */
+    static boolean isMisspelled(String name, List<String> ancestors) {
+        int root = -1;
+        for (int i = 0; i < ancestors.size() && root < 0; i++) {
+            if (isRoot(ancestors.get(i))) {
+                root = i;
+            }
+        }
+        if (root < 0 || ancestors.size() != root + 2) {
+            return false;
+        }
+        return !BY_NAME.containsKey(name) && !OTHER_KNOWN.contains(name);
     }
 
     private static boolean isRoot(String name) {

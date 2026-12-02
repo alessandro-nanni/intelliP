@@ -804,6 +804,8 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                         setIcon(FolderIcons.forFolder(node.name, ancestors, expanded));
                         if (FolderIcons.isNamespace(node.name, ancestors)) {
                             setFont(tree.getFont().deriveFont(java.awt.Font.BOLD));
+                        } else if (FolderIcons.isMisspelled(node.name, ancestors)) {
+                            setFont(tree.getFont().deriveFont(java.awt.Font.ITALIC));
                         }
                     } else {
                         setIcon(FileTypeIcons.forName(node.name));

@@ -213,7 +213,9 @@ Rules. These are hard constraints; check every change against them:
   for loot tables, star for advancements, grid for recipes …). `FolderKind.of(name, ancestors)` is pure: only folders below
   `data/<ns>/` or `assets/<ns>/` are recognized (plus `data`/`assets` themselves), sub folders keep the outermost kind
   (`worldgen/structure` is worldgen, `tags/item` is tags). The folder right below `data/` or `assets/` is a namespace: creeper
-  face icon and a bold name. Unknown folders keep FlatLaf's plain folder.
+  face icon and a bold name. Unknown folders keep FlatLaf's plain folder. A folder right below a namespace that the game
+  does not read (not in `FolderKind.BY_NAME` / `OTHER_KNOWN`, or with the wrong case: `lot_tables`, `advencementS`) is
+  shown in *italic* (`FolderKind.isMisspelled`); deeper folders are free names.
 - Two-way sync: tree actions (create, rename, delete to trash, drag-and-drop move, external drops copy) change the
   disk, and `DirectoryWatcher` pushes outside changes back. Only folders the user expanded are listed and reported.
   On Windows the watcher uses one recursive `FILE_TREE` registration, because a handle per folder would stop Windows

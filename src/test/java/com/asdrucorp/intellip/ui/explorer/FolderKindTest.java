@@ -42,6 +42,24 @@ class FolderKindTest {
     }
 
     @Test
+    void unknownFoldersRightBelowANamespaceAreMisspelled() {
+        assertThat(FolderKind.isMisspelled("lot_tables", List.of("data", "ns"))).isTrue();
+        assertThat(FolderKind.isMisspelled("advencementS", List.of("datapack", "data", "ns"))).isTrue();
+        assertThat(FolderKind.isMisspelled("Function", List.of("data", "ns"))).isTrue();
+        assertThat(FolderKind.isMisspelled("texure", List.of("assets", "ns"))).isTrue();
+    }
+
+    @Test
+    void realFoldersAndOtherLevelsAreNotMisspelled() {
+        assertThat(FolderKind.isMisspelled("loot_table", List.of("data", "ns"))).isFalse();
+        assertThat(FolderKind.isMisspelled("advancements", List.of("data", "ns"))).isFalse();
+        assertThat(FolderKind.isMisspelled("dialog", List.of("data", "ns"))).isFalse();
+        assertThat(FolderKind.isMisspelled("anything", List.of("data", "ns", "function"))).isFalse();
+        assertThat(FolderKind.isMisspelled("mypack", List.of("data"))).isFalse();
+        assertThat(FolderKind.isMisspelled("src", List.of())).isFalse();
+    }
+
+    @Test
     void namesIgnoreCase() {
         assertThat(FolderKind.of("Function", List.of("Data", "ns"))).isEqualTo(FolderKind.FUNCTION);
     }

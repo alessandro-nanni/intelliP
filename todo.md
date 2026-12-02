@@ -27,7 +27,7 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ### Explorer
  
-- [ ] Show resource folder names that do not match real data pack or resource pack folders in *italic* (for example `lot_tables`, `advencementS`), to help prevent misspellings. `Sonnet`
+- [x] Show resource folder names that do not match real data pack or resource pack folders in *italic* (for example `lot_tables`, `advencementS`), to help prevent misspellings. `Sonnet`
 - [x] Use different folder icons per resource type (chest for loot tables, ...). `Haiku`
 
 ### Minecraft integration
@@ -39,6 +39,7 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [x] Settings for the default theme and the sidebar indentation amount. `Sonnet`
 - [ ] Project settings (change version, link world, ...), editable and settable after project creation. `Opus`
 - [x] Word Wrapping 
+- [ ] Settings for keyboard shortcuts/custom mapping
 
 ### Window and UI
 
