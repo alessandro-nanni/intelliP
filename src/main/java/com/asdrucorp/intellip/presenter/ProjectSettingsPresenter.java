@@ -129,10 +129,14 @@ public class ProjectSettingsPresenter implements ProjectSettingsView.Listener {
         busy = false;
         versions.select(settings.minecraftVersion());
         show();
+        if (folder != null) {
+            // However the page gets opened (gear, File menu, page list), its version list is ready.
+            loadVersions();
+        }
         scan();
     }
 
-    /** Opens the Settings tab on the Project page; the version list loads the first time. */
+    /** Opens the Settings tab on the Project page. */
     public void open() {
         view.open();
         loadVersions();

@@ -158,8 +158,10 @@ class ProjectSettingsPresenterTest {
     }
 
     @Test
-    void openingListsTheVersionsWithoutSnapshotsUntilAsked() {
+    void openingAProjectListsTheVersionsWithoutSnapshotsUntilAsked() {
         presenter.projectOpened(root);
+        // Listed without open(): the page can be reached from the Settings tab's page list too.
+        assertThat(view.versions).containsExactly("26.3", "1.20.4", "1.19");
         presenter.open();
         assertThat(view.opened).isEqualTo(1);
         assertThat(view.versions).containsExactly("26.3", "1.20.4", "1.19");
