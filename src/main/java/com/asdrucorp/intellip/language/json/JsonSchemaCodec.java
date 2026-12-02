@@ -220,27 +220,29 @@ public final class JsonSchemaCodec {
         reader.beginObject();
         while (reader.hasNext()) {
             String name = reader.nextName();
-            if (name.equals("format")) {
-                format = reader.nextInt();
-                if (format != FORMAT) {
-                    return Optional.empty();
+            switch (name) {
+                case "format" -> {
+                    format = reader.nextInt();
+                    if (format != FORMAT) {
+                        return Optional.empty();
+                    }
                 }
-            } else if (name.equals("shared")) {
-                reader.beginArray();
-                while (reader.hasNext()) {
-                    shared.add(readShape(reader, shared));
+                case "shared" -> {
+                    reader.beginArray();
+                    while (reader.hasNext()) {
+                        shared.add(readShape(reader, shared));
+                    }
+                    reader.endArray();
                 }
-                reader.endArray();
-            } else if (name.equals("roots")) {
-                roots = readMap(reader, shared);
-            } else if (name.equals("tables")) {
-                reader.beginObject();
-                while (reader.hasNext()) {
-                    tables.put(reader.nextName(), readMap(reader, shared));
+                case "roots" -> roots = readMap(reader, shared);
+                case "tables" -> {
+                    reader.beginObject();
+                    while (reader.hasNext()) {
+                        tables.put(reader.nextName(), readMap(reader, shared));
+                    }
+                    reader.endObject();
                 }
-                reader.endObject();
-            } else {
-                reader.skipValue();
+                default -> reader.skipValue();
             }
         }
         reader.endObject();

@@ -89,7 +89,13 @@ public class EditorPanel extends JPanel implements EditorView {
         area.addParser(diagnostics);
 
         area.setTabsEmulated(true);
-        autoCompletion = new AutoCompletion(completions);
+        autoCompletion = new AutoCompletion(completions) {
+            {
+                // A space after a completed word (empty prefix) must refresh the popup, not close it: the library
+                // would otherwise hide it and show nothing until the first letter of the next word.
+                setHideOnNoText(false);
+            }
+        };
         autoCompletion.setAutoActivationEnabled(true);
         autoCompletion.setAutoActivationDelay(120);
         autoCompletion.setAutoCompleteSingleChoices(false);
@@ -108,12 +114,14 @@ public class EditorPanel extends JPanel implements EditorView {
         area.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
+                diagnostics.edited(e.getOffset(), e.getLength());
                 listener.onTextChanged(area.getText());
                 completeAfterPair(e);
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
+                diagnostics.edited(e.getOffset(), -e.getLength());
                 listener.onTextChanged(area.getText());
             }
 

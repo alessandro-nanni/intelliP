@@ -116,8 +116,8 @@ public final class NbtChecker {
                 }
             }
             case NbtType.Ref(String registry) -> {
-                if (node instanceof SnbtNode.Text text && text.quoted() && !text.value().isBlank()) {
-                    refs.add(new Found(text.start(), text.end(), text.value(), registry));
+                if (node instanceof SnbtNode.Text(int start, int end, String value, boolean quoted) && quoted && !value.isBlank()) {
+                    refs.add(new Found(start, end, value, registry));
                 }
             }
             case NbtType.Any _ -> {

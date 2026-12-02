@@ -185,7 +185,7 @@ class ProjectSymbolsTest {
             assertThat(occurrence.lineText().substring(occurrence.start(), occurrence.end())).isEqualTo("kills");
         });
         assertThat(index.usages(kills)).hasSize(3).extracting(SymbolIndex.Occurrence::line).containsExactly(0, 0, 0);
-        assertThat(index.summary()).isEqualTo(ProjectSymbols.of(List.copyOf(new ArrayList<SymbolUse>() {{
+        assertThat(index.summary()).isEqualTo(ProjectSymbols.of(List.copyOf(new ArrayList<>() {{
             addAll(function("load").symbols(LOAD));
             addAll(function("tick").symbols(TICK));
         }})));

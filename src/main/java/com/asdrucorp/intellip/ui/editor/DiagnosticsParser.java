@@ -25,6 +25,35 @@ final class DiagnosticsParser extends AbstractParser {
         this.diagnostics = List.copyOf(diagnostics);
     }
 
+    /**
+     * Keeps the squiggles on their text between an edit and the presenter's next analysis: RSyntaxTextArea reparses
+     * on its own timer, and stale offsets would paint problems on the wrong place (or past the end) for a moment.
+     * A negative {@code delta} is a removal of {@code -delta} characters at {@code offset}.
+     */
+    void edited(int offset, int delta) {
+        List<Diagnostic> shifted = new java.util.ArrayList<>(diagnostics.size());
+        for (Diagnostic d : diagnostics) {
+            int removedEnd = offset - delta;
+            int start = d.start();
+            int end = d.end();
+            if (delta >= 0) {
+                if (start >= offset) {
+                    start += delta;
+                }
+                if (end > offset) {
+                    end += delta;
+                }
+            } else {
+                start = start >= removedEnd ? start + delta : Math.min(start, offset);
+                end = end >= removedEnd ? end + delta : Math.min(end, offset);
+            }
+            if (end > start) {
+                shifted.add(new Diagnostic(d.line(), start, end, d.message(), d.severity()));
+            }
+        }
+        diagnostics = List.copyOf(shifted);
+    }
+
     void setColor(Color color) {
         this.color = color;
     }
@@ -39,12 +68,16 @@ final class DiagnosticsParser extends AbstractParser {
         DefaultParseResult result = new DefaultParseResult(this);
         int length = document.getLength();
         for (Diagnostic diagnostic : diagnostics) {
-            if (diagnostic.start() > length) {
-                continue;
+            if (length == 0) {
+                break;
             }
-            int end = Math.min(diagnostic.end(), length);
-            DefaultParserNotice notice = new DefaultParserNotice(this, diagnostic.message(), diagnostic.line(),
-                    diagnostic.start(), Math.max(1, end - diagnostic.start()));
+            // A problem at the very end of the text (unexpected end of command) squiggles the last character,
+            // never a phantom one past the end of the document.
+            int start = Math.min(diagnostic.start(), length - 1);
+            int end = Math.clamp(diagnostic.end(), start + 1, length);
+            int line = document.getDefaultRootElement().getElementIndex(start);
+            DefaultParserNotice notice = new DefaultParserNotice(this, diagnostic.message(), line,
+                    start, end - start);
             notice.setLevel(switch (diagnostic.severity()) {
                 case ERROR -> ParserNotice.Level.ERROR;
                 case WARNING -> ParserNotice.Level.WARNING;

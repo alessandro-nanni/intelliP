@@ -41,7 +41,7 @@ class SearchPresenterTest {
         Files.writeString(root.resolve("f.mcfunction"), "say a\n    say needle\n");
         presenter.onQueryChanged(SearchView.Mode.TEXT, plain("needle"));
         assertThat(view.results).hasSize(1);
-        SearchView.Result result = view.results.get(0);
+        SearchView.Result result = view.results.getFirst();
         assertThat(result.line()).isEqualTo(2);
         assertThat(result.text()).isEqualTo("say needle");
         assertThat(result.text().substring(result.start(), result.end())).isEqualTo("needle");
@@ -75,7 +75,7 @@ class SearchPresenterTest {
             assertThat(result.file()).isEqualTo(file);
             assertThat(result.location()).isEqualTo("d");
         });
-        presenter.onResultActivated(SearchView.Mode.FILES, view.results.get(0));
+        presenter.onResultActivated(SearchView.Mode.FILES, view.results.getFirst());
         assertThat(view.closed).isTrue();
         assertThat(host.opened).containsExactly(file + ":0");
     }
