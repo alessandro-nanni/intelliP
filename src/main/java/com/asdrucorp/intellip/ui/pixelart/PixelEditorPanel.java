@@ -46,6 +46,7 @@ import java.io.IOException;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 
@@ -59,23 +60,33 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
     private static final Map<Tool, String> TOOL_NAMES = Map.of(
             Tool.PENCIL, "Pencil", Tool.ERASER, "Eraser", Tool.FILL, "Fill bucket",
             Tool.EYEDROPPER, "Eyedropper", Tool.LINE, "Line", Tool.SELECT, "Rectangle select",
-            Tool.WAND, "Magic wand", Tool.MOVE, "Move selection or layer");
+            Tool.WAND, "Magic wand", Tool.MOVE, "Move selection or layer", Tool.SLICE, "Slice sprite sheet");
     private static final Map<Tool, KeyAction> TOOL_KEYS = Map.of(
             Tool.PENCIL, KeyAction.PENCIL, Tool.ERASER, KeyAction.ERASER, Tool.FILL, KeyAction.FILL,
             Tool.EYEDROPPER, KeyAction.EYEDROPPER, Tool.LINE, KeyAction.LINE, Tool.SELECT, KeyAction.RECTANGLE_SELECT,
-            Tool.WAND, KeyAction.MAGIC_WAND, Tool.MOVE, KeyAction.MOVE);
+            Tool.WAND, KeyAction.MAGIC_WAND, Tool.MOVE, KeyAction.MOVE, Tool.SLICE, KeyAction.SLICE);
     private static final Map<Tool, String> TOOL_HINTS = Map.of(
             Tool.EYEDROPPER, ", or hold Alt", Tool.SELECT, ": Shift adds, Ctrl subtracts, click deselects",
-            Tool.WAND, ": Shift adds, Ctrl subtracts");
+            Tool.WAND, ": Shift adds, Ctrl subtracts",
+            Tool.SLICE, ": drag over grid cells to add a slice, drag a slice to move it, Delete removes it");
     private static final Map<Option, String> OPTION_NAMES = Map.of(
             Option.PIXEL_PERFECT, "Pixel-perfect strokes", Option.MIRROR_X, "Mirror left to right",
             Option.MIRROR_Y, "Mirror top to bottom", Option.CONTIGUOUS, "Fill and wand take only connected pixels");
+
+    /** Side column widths the user dragged to, shared by every image tab opened after. 0: as narrow as it can be. */
+    private static int paletteWidth;
+    private static int sideWidth = 300;
+    private static final int MIN_SIDE = 240;
+    private static final int MAX_SIDE = 640;
+    private static final int MAX_PALETTE = 480;
 
     private Listener listener = new NoListener();
     private final PixelCanvas canvas;
     private final ColorPanel colors;
     private final PalettePanel palette;
     private final LayersPanel layers;
+    private final PreviewPanel preview = new PreviewPanel();
+    private final SlicesPanel slices;
     private final Map<Tool, JToggleButton> toolButtons = new EnumMap<>(Tool.class);
     private final Map<Option, JToggleButton> optionButtons = new EnumMap<>(Option.class);
     private final SpinnerNumberModel brush = new SpinnerNumberModel(1, 1, 8, 1);
@@ -170,6 +181,62 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
             public void copied(java.nio.file.Path png) {
                 listener.onPaletteCopied(png);
             }
+
+            @Override
+            public void saveRequested() {
+                listener.onPaletteSaveRequested();
+            }
+
+            @Override
+            public void menuRequested() {
+                listener.onPaletteMenuRequested();
+            }
+
+            @Override
+            public void loaded(String name) {
+                listener.onPaletteLoaded(name);
+            }
+
+            @Override
+            public void deleted(String name) {
+                listener.onPaletteDeleted(name);
+            }
+        });
+        slices = new SlicesPanel(new SlicesPanel.Listener() {
+            @Override
+            public void selected(int index) {
+                listener.onSliceSelected(index);
+            }
+
+            @Override
+            public void renamed(int index, String name) {
+                listener.onSliceRenamed(index, name);
+            }
+
+            @Override
+            public void removed(int index) {
+                listener.onSliceRemoved(index);
+            }
+
+            @Override
+            public void gridChanged(int size) {
+                listener.onSliceGridChanged(size);
+            }
+
+            @Override
+            public void folderChanged(String folder) {
+                listener.onSliceFolderChanged(folder);
+            }
+
+            @Override
+            public void fromGrid() {
+                listener.onSlicesFromGrid();
+            }
+
+            @Override
+            public void cutOut() {
+                listener.onSlicesCutOut();
+            }
         });
         layers = new LayersPanel(new LayersPanel.Listener() {
             @Override
@@ -221,11 +288,17 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         add(toolBar(), BorderLayout.NORTH);
         JPanel center = new JPanel(new BorderLayout());
         center.add(canvas, BorderLayout.CENTER);
-        palette.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 0, 1, UIManager.getColor("Component.borderColor")),
-                BorderFactory.createEmptyBorder(6, 4, 6, 4)));
+        palette.setBorder(BorderFactory.createEmptyBorder(6, 4, 6, 4));
         palette.setOpaque(true);
-        center.add(palette, BorderLayout.WEST);
+        palette.setChosenWidth(paletteWidth);
+        JPanel paletteColumn = new JPanel(new BorderLayout());
+        paletteColumn.add(palette, BorderLayout.CENTER);
+        paletteColumn.add(new SidebarHandle(true, palette::getWidth, width -> {
+            // Narrower than the swatches need is as narrow as it gets.
+            paletteWidth = width <= palette.neededWidth() ? 0 : Math.min(width, MAX_PALETTE);
+            palette.setChosenWidth(paletteWidth);
+        }), BorderLayout.EAST);
+        center.add(paletteColumn, BorderLayout.WEST);
         JPanel status = new JPanel(new BorderLayout());
         status.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(1, 0, 0, 0, UIManager.getColor("Component.borderColor")),
@@ -234,7 +307,14 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         status.add(info, BorderLayout.EAST);
         center.add(status, BorderLayout.SOUTH);
         add(center, BorderLayout.CENTER);
-        add(sidePanel(), BorderLayout.EAST);
+        JComponent side = sidePanel();
+        JPanel sideColumn = new JPanel(new BorderLayout());
+        sideColumn.add(new SidebarHandle(false, side::getWidth, width -> {
+            sideWidth = Math.clamp(width, MIN_SIDE, MAX_SIDE);
+            sizeSide(side);
+        }), BorderLayout.WEST);
+        sideColumn.add(side, BorderLayout.CENTER);
+        add(sideColumn, BorderLayout.EAST);
         installShortcuts();
     }
 
@@ -295,15 +375,20 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         grid.setFocusable(false);
         grid.addActionListener(_ -> canvas.setGrid(grid.isSelected()));
         JToggleButton tiles = new JToggleButton(tileIcon(), false);
-        tiles.setToolTipText("16×16 grid");
+        tiles.setToolTipText("Tile grid (the slice grid, 16×16 unless changed)");
         tiles.setFocusable(false);
         tiles.addActionListener(_ -> canvas.setTileGrid(tiles.isSelected()));
+        JToggleButton sliceOverlay = new JToggleButton(PixelArtIcons.sliceOutlines(), true);
+        sliceOverlay.setToolTipText("Slice outlines and names");
+        sliceOverlay.setFocusable(false);
+        sliceOverlay.addActionListener(_ -> canvas.setSlicesShown(sliceOverlay.isSelected()));
         JButton fit = toolbarButton(PixelArtIcons.zoomFit(), "Fit to window");
         fit.addActionListener(_ -> canvas.fit());
         JButton actual = toolbarButton(PixelArtIcons.zoomActual(), "Actual size (100%)");
         actual.addActionListener(_ -> canvas.actualSize());
         bar.add(grid);
         bar.add(tiles);
+        bar.add(sliceOverlay);
         bar.add(fit);
         bar.add(actual);
         return bar;
@@ -339,55 +424,59 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         return button;
     }
 
+    /**
+     * The right-hand column: preview, colors, layers and slices stacked at their preferred heights, without scrolling;
+     * what is left stays empty below them.
+     */
     private JComponent sidePanel() {
-        JPanel side = new SidePanel();
+        JPanel side = new JPanel();
+        side.setLayout(new javax.swing.BoxLayout(side, javax.swing.BoxLayout.Y_AXIS));
         side.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        GridBagConstraints c = new GridBagConstraints();
-        c.gridx = 0;
-        c.fill = GridBagConstraints.BOTH;
-        c.weightx = 1;
-        c.insets = new Insets(0, 0, 10, 0);
-        side.add(colors, c);
-        c.insets = new Insets(0, 0, 0, 0);
-        c.weighty = 1;
-        side.add(layers, c);
-        JScrollPane scroll = new JScrollPane(side);
-        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, UIManager.getColor("Component.borderColor")));
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
-        scroll.setPreferredSize(new Dimension(300, 200));
-        return scroll;
+        side.add(new Stacked(preview, 0));
+        side.add(new Stacked(colors, 10));
+        side.add(new Stacked(layers, 10));
+        side.add(new Stacked(slices, 10));
+        side.add(javax.swing.Box.createVerticalGlue());
+        sizeSide(side);
+        return side;
     }
 
-    /** The right-hand column: as wide as its scroll pane, scrolling only vertically. */
-    private static final class SidePanel extends JPanel implements javax.swing.Scrollable {
-        SidePanel() {
-            super(new GridBagLayout());
+    private static void sizeSide(JComponent side) {
+        side.setPreferredSize(new Dimension(sideWidth, 200));
+        side.setMinimumSize(new Dimension(sideWidth, 0));
+        side.revalidate();
+    }
+
+    /**
+     * One part of the right-hand column, {@code gap} below the part above it: as wide as the column, never taller than
+     * it wants, and gone with its gap while the part is hidden.
+     */
+    private static final class Stacked extends JPanel {
+        private final JComponent part;
+
+        Stacked(JComponent part, int gap) {
+            super(new BorderLayout());
+            this.part = part;
+            setOpaque(false);
+            setBorder(BorderFactory.createEmptyBorder(gap, 0, 0, 0));
+            setAlignmentX(LEFT_ALIGNMENT);
+            add(part, BorderLayout.CENTER);
         }
 
         @Override
-        public Dimension getPreferredScrollableViewportSize() {
-            return getPreferredSize();
+        public Dimension getPreferredSize() {
+            return part.isVisible() ? super.getPreferredSize() : new Dimension(0, 0);
         }
 
         @Override
-        public int getScrollableUnitIncrement(java.awt.Rectangle visible, int orientation, int direction) {
-            return 16;
+        public Dimension getMinimumSize() {
+            return part.isVisible() ? new Dimension(0, part.getMinimumSize().height + getInsets().top)
+                    : new Dimension(0, 0);
         }
 
         @Override
-        public int getScrollableBlockIncrement(java.awt.Rectangle visible, int orientation, int direction) {
-            return visible.height;
-        }
-
-        @Override
-        public boolean getScrollableTracksViewportWidth() {
-            return true;
-        }
-
-        @Override
-        public boolean getScrollableTracksViewportHeight() {
-            return getParent() != null && getParent().getHeight() > getPreferredSize().height;
+        public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
         }
     }
 
@@ -421,6 +510,7 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         bind(KeyAction.RECTANGLE_SELECT, () -> listener.onToolSelected(Tool.SELECT));
         bind(KeyAction.MAGIC_WAND, () -> listener.onToolSelected(Tool.WAND));
         bind(KeyAction.MOVE, () -> listener.onToolSelected(Tool.MOVE));
+        bind(KeyAction.SLICE, () -> listener.onToolSelected(Tool.SLICE));
         bind(KeyAction.SWAP_COLORS, () -> listener.onColorsSwapped());
         bind(KeyAction.BRUSH_SMALLER, () -> listener.onBrushSizeChanged(tool.brushSize() - 1));
         bind(KeyAction.BRUSH_LARGER, () -> listener.onBrushSizeChanged(tool.brushSize() + 1));
@@ -577,6 +667,7 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
     @Override
     public void showImage(Pixels image) {
         canvas.showImage(image);
+        preview.showImage(image);
         showInfo();
         if (hoverInside) {
             showPosition(hoverX, hoverY, true);
@@ -620,6 +711,33 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
     }
 
     @Override
+    public void showSheet(SheetState sheet) {
+        slices.showSheet(sheet);
+        // Slicing paints nothing: the slices take the color panel's room, so the column fits without scrolling.
+        colors.setVisible(!sheet.shown());
+        canvas.showSlices(sheet.slices(), sheet.selected(), sheet.grid(), tool.tool() == Tool.SLICE);
+    }
+
+    @Override
+    public void showPaletteMenu(List<String> names) {
+        palette.showMenu(names);
+    }
+
+    @Override
+    public boolean confirm(String title, String message, String confirmLabel) {
+        Object[] options = {confirmLabel, "Cancel"};
+        return JOptionPane.showOptionDialog(SwingUtilities.getWindowAncestor(this), message, title,
+                JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]) == 0;
+    }
+
+    @Override
+    public Optional<String> ask(String title, String message, String initial) {
+        Object answer = JOptionPane.showInputDialog(SwingUtilities.getWindowAncestor(this), message, title,
+                JOptionPane.QUESTION_MESSAGE, null, null, initial);
+        return Optional.ofNullable(answer).map(Object::toString);
+    }
+
+    @Override
     public void showUndoRedo(boolean canUndo, boolean canRedo) {
         undo.setEnabled(canUndo);
         redo.setEnabled(canRedo);
@@ -628,6 +746,7 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
     @Override
     public void applyTheme(Theme theme) {
         canvas.setColors(EditorTheme.background(theme), theme != Theme.INTELLIJ);
+        preview.setColors(EditorTheme.background(theme), theme != Theme.INTELLIJ);
     }
 
     @Override
@@ -659,6 +778,17 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         @Override public void onPaletteSorted() { }
         @Override public void onPaletteFromImage() { }
         @Override public void onPaletteCopied(java.nio.file.Path png) { }
+        @Override public void onPaletteSaveRequested() { }
+        @Override public void onPaletteMenuRequested() { }
+        @Override public void onPaletteLoaded(String name) { }
+        @Override public void onPaletteDeleted(String name) { }
+        @Override public void onSliceSelected(int index) { }
+        @Override public void onSliceRenamed(int index, String name) { }
+        @Override public void onSliceRemoved(int index) { }
+        @Override public void onSliceGridChanged(int size) { }
+        @Override public void onSliceFolderChanged(String folder) { }
+        @Override public void onSlicesFromGrid() { }
+        @Override public void onSlicesCutOut() { }
         @Override public void onLayerSelected(int index) { }
         @Override public void onLayerAdded() { }
         @Override public void onLayerDeleted() { }

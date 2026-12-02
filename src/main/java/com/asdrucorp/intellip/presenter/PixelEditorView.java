@@ -5,6 +5,7 @@ import com.asdrucorp.intellip.pixelart.Selection;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -14,7 +15,9 @@ import java.util.Set;
 public interface PixelEditorView extends TabView {
 
     enum Tool {
-        PENCIL, ERASER, FILL, EYEDROPPER, LINE, SELECT, WAND, MOVE
+        PENCIL, ERASER, FILL, EYEDROPPER, LINE, SELECT, WAND, MOVE,
+        /** Draws, picks and moves the slices of a sprite sheet, snapped to its grid. */
+        SLICE
     }
 
     enum Option {
@@ -51,6 +54,21 @@ public interface PixelEditorView extends TabView {
      * or -1.
      */
     record ColorState(int primary, int secondary, Button target, int editingSwatch) {
+    }
+
+    /**
+     * One slice of a sprite sheet as listed: its rectangle, its name, and the file it becomes (relative to the project
+     * when inside it) or, when {@code problem}, why it cannot be cut out.
+     */
+    record SliceRow(int x, int y, int width, int height, String name, String destination, boolean problem) {
+    }
+
+    /**
+     * The sprite sheet: its slices, the selected one (or -1), the grid new slices snap to, the destination folder as
+     * written and as a path (the project when not chosen, for the folder chooser), and whether the slices panel shows
+     * (while the slice tool is active, in place of the color panel).
+     */
+    record SheetState(List<SliceRow> slices, int selected, int grid, String folder, Path folderPath, boolean shown) {
     }
 
     interface Listener {
@@ -98,6 +116,34 @@ public interface PixelEditorView extends TabView {
 
         /** Replaces the palette with the palette of another PNG. */
         void onPaletteCopied(Path png);
+
+        /** Asks for a name and saves the palette with the project. */
+        void onPaletteSaveRequested();
+
+        /** The saved palettes menu is about to open: answer with {@link #showPaletteMenu}. */
+        void onPaletteMenuRequested();
+
+        /** Replaces the palette with the saved palette {@code name}. */
+        void onPaletteLoaded(String name);
+
+        void onPaletteDeleted(String name);
+
+        void onSliceSelected(int index);
+
+        void onSliceRenamed(int index, String name);
+
+        void onSliceRemoved(int index);
+
+        void onSliceGridChanged(int size);
+
+        /** The destination folder was typed or chosen (absolute paths inside the project become relative). */
+        void onSliceFolderChanged(String folder);
+
+        /** Adds a slice for every grid cell with visible pixels that has none. */
+        void onSlicesFromGrid();
+
+        /** Writes every slice into its file. */
+        void onSlicesCutOut();
 
         void onLayerSelected(int index);
 
@@ -166,6 +212,17 @@ public interface PixelEditorView extends TabView {
     void showTool(ToolState tool);
 
     void showUndoRedo(boolean canUndo, boolean canRedo);
+
+    void showSheet(SheetState sheet);
+
+    /** Opens the menu of saved palettes, sorted. */
+    void showPaletteMenu(List<String> names);
+
+    /** Asks before something that cannot be undone; true when the user agreed. */
+    boolean confirm(String title, String message, String confirmLabel);
+
+    /** Asks for a line of text; empty when cancelled. */
+    Optional<String> ask(String title, String message, String initial);
 
     /** Puts {@code image} on the system clipboard. */
     void copyToClipboard(Pixels image);

@@ -47,7 +47,14 @@ public final class PixelArtFiles {
 
     /** The sidecar's JSON. */
     private record SidecarJson(int format, String png, int width, int height, int active, List<String> palette,
-                               List<LayerJson> layers) {
+                               List<LayerJson> layers, SheetJson sheet) {
+    }
+
+    /** A sprite sheet's slices; kept even when the PNG changed elsewhere, like the palette. */
+    private record SheetJson(String folder, int grid, List<SliceJson> slices) {
+    }
+
+    private record SliceJson(int x, int y, int width, int height, String name) {
     }
 
     private record LayerJson(String name, boolean visible, int opacity, String png) {
@@ -55,11 +62,18 @@ public final class PixelArtFiles {
 
     private final PngCodec codec;
     private final Path fallbackFolder;
+    private final PaletteLibrary palettes;
     private final Gson gson = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     public PixelArtFiles(PngCodec codec, Path fallbackFolder) {
         this.codec = codec;
         this.fallbackFolder = fallbackFolder;
+        this.palettes = new PaletteLibrary(fallbackFolder.resolve("palettes"));
+    }
+
+    /** The named palettes of the project (or of the user, outside a project). */
+    public PaletteLibrary palettes() {
+        return palettes;
     }
 
     /** Whether the pixel editor opens {@code file} (a {@code .png}). */
@@ -84,7 +98,7 @@ public final class PixelArtFiles {
         }
         SidecarJson json = sidecar.get();
         List<Integer> palette = parsePalette(json.palette());
-        Sprite withPalette = palette.isEmpty() ? base : base.withPalette(palette);
+        Sprite withPalette = (palette.isEmpty() ? base : base.withPalette(palette)).withSheet(parseSheet(json.sheet()));
         boolean fresh = json.png() != null && json.png().equals(hash(bytes)) && json.width() == base.width()
                 && json.height() == base.height();
         if (!fresh || json.layers() == null || json.layers().isEmpty()) {
@@ -100,8 +114,8 @@ public final class PixelArtFiles {
                 layers.add(new Layer(layer.name() == null ? "Layer" : layer.name(), layer.visible(), layer.opacity(),
                         pixels));
             }
-            return new Loaded(new Sprite(base.width(), base.height(), layers, json.active(), withPalette.palette()), true,
-                    stamp);
+            return new Loaded(new Sprite(base.width(), base.height(), layers, json.active(), withPalette.palette(),
+                    withPalette.sheet()), true, stamp);
         } catch (IOException | IllegalArgumentException e) {
             return new Loaded(withPalette, false, stamp);
         }
@@ -120,7 +134,7 @@ public final class PixelArtFiles {
                     Base64.getEncoder().encodeToString(codec.encode(layer.pixels()))));
         }
         SidecarJson json = new SidecarJson(FORMAT, hash(bytes), sprite.width(), sprite.height(), sprite.active(),
-                sprite.palette().stream().map(Colors::hex).toList(), layers);
+                sprite.palette().stream().map(Colors::hex).toList(), layers, sheetJson(sprite.sheet()));
         Path sidecar = sidecar(root, png);
         Files.createDirectories(sidecar.getParent());
         Files.writeString(sidecar, gson.toJson(json), StandardCharsets.UTF_8);
@@ -137,6 +151,25 @@ public final class PixelArtFiles {
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
         }
+    }
+
+    /**
+     * Cuts every slice of {@code sheet} out of {@code image} into a PNG of its own (see
+     * {@link SpriteSheet#destination}), creating folders on the way and replacing files that are there. Returns the
+     * files written. Slices without a destination are skipped.
+     */
+    public List<Path> cutOut(Path base, Pixels image, SpriteSheet sheet) throws IOException {
+        List<Path> written = new ArrayList<>();
+        for (Slice slice : sheet.slices()) {
+            Optional<Path> file = sheet.destination(base, slice);
+            if (file.isEmpty()) {
+                continue;
+            }
+            Files.createDirectories(file.get().getParent());
+            Files.write(file.get(), codec.encode(SpriteSheet.cut(image, slice)));
+            written.add(file.get());
+        }
+        return written;
     }
 
     /**
@@ -199,6 +232,30 @@ public final class PixelArtFiles {
         } catch (IOException | JsonParseException e) {
             return Optional.empty();
         }
+    }
+
+    private static SheetJson sheetJson(SpriteSheet sheet) {
+        if (sheet.isEmpty() && sheet.folder().isEmpty() && sheet.grid() == SpriteSheet.DEFAULT_GRID) {
+            return null;
+        }
+        return new SheetJson(sheet.folder(), sheet.grid(), sheet.slices().stream()
+                .map(slice -> new SliceJson(slice.x(), slice.y(), slice.width(), slice.height(), slice.name()))
+                .toList());
+    }
+
+    private static SpriteSheet parseSheet(SheetJson json) {
+        if (json == null) {
+            return SpriteSheet.EMPTY;
+        }
+        List<Slice> slices = new ArrayList<>();
+        if (json.slices() != null) {
+            for (SliceJson slice : json.slices()) {
+                if (slice != null && slice.width() > 0 && slice.height() > 0) {
+                    slices.add(new Slice(slice.x(), slice.y(), slice.width(), slice.height(), slice.name()));
+                }
+            }
+        }
+        return new SpriteSheet(json.folder(), json.grid() <= 0 ? SpriteSheet.DEFAULT_GRID : json.grid(), slices);
     }
 
     private static List<Integer> parsePalette(List<String> colors) {

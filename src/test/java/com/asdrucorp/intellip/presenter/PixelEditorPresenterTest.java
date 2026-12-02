@@ -9,6 +9,8 @@ import com.asdrucorp.intellip.presenter.PixelEditorView.ColorState;
 import com.asdrucorp.intellip.presenter.PixelEditorView.LayerRow;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Modifiers;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Option;
+import com.asdrucorp.intellip.presenter.PixelEditorView.SheetState;
+import com.asdrucorp.intellip.presenter.PixelEditorView.SliceRow;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Tool;
 import com.asdrucorp.intellip.presenter.PixelEditorView.ToolState;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +48,12 @@ class PixelEditorPresenterTest {
         boolean canRedo;
         Pixels clipboard;
         String title;
+        SheetState sheet;
+        List<String> paletteMenu;
+        final List<String> confirmations = new ArrayList<>();
+        boolean confirmAnswer = true;
+        String answer;
+        String asked;
 
         @Override
         public void setListener(Listener listener) {
@@ -93,6 +101,28 @@ class PixelEditorPresenterTest {
         @Override
         public void copyToClipboard(Pixels image) {
             this.clipboard = image;
+        }
+
+        @Override
+        public void showSheet(SheetState sheet) {
+            this.sheet = sheet;
+        }
+
+        @Override
+        public void showPaletteMenu(List<String> names) {
+            this.paletteMenu = names;
+        }
+
+        @Override
+        public boolean confirm(String title, String message, String confirmLabel) {
+            confirmations.add(message);
+            return confirmAnswer;
+        }
+
+        @Override
+        public Optional<String> ask(String title, String message, String initial) {
+            asked = initial;
+            return Optional.ofNullable(answer);
         }
 
         @Override
@@ -411,5 +441,157 @@ class PixelEditorPresenterTest {
         view.click(0, 0);
         Files.setLastModifiedTime(png, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 9000));
         assertThat(presenter.reloadIfChanged(png)).isFalse();
+    }
+
+    // ------------------------------------------------------------------------------------------ saved palettes
+
+    @Test
+    void paletteSavedWithProjectLoadsIntoAnotherImage() throws IOException {
+        view.listener.onSwatchAdded();
+        view.answer = "brass";
+        view.listener.onPaletteSaveRequested();
+        assertThat(root.resolve(".intellip/palettes/brass.hex")).exists();
+
+        view.listener.onPaletteMenuRequested();
+        assertThat(view.paletteMenu).containsExactly("brass");
+
+        Pixels blue = new Pixels(2, 2);
+        blue.fill(BLUE);
+        Path other = root.resolve("other.png");
+        Files.write(other, codec.encode(blue));
+        presenter.open(other);
+        assertThat(view.palette).containsExactly(BLUE);
+        view.listener.onPaletteLoaded("brass");
+        assertThat(view.palette).containsExactly(WHITE, RED);
+        view.listener.onUndo();
+        assertThat(view.palette).containsExactly(BLUE);
+
+        view.answer = "brass";
+        view.confirmAnswer = false;
+        view.listener.onPaletteSaveRequested();
+        assertThat(view.confirmations).hasSize(1);
+        assertThat(files.palettes().load(root, "brass")).contains(List.of(WHITE, RED));
+
+        view.confirmAnswer = true;
+        view.listener.onPaletteDeleted("brass");
+        assertThat(files.palettes().names(root)).isEmpty();
+    }
+
+    @Test
+    void badPaletteNameIsRefused() {
+        view.answer = "a/b";
+        view.listener.onPaletteSaveRequested();
+        assertThat(messages).last().asString().contains("'/'");
+        assertThat(files.palettes().names(root)).isEmpty();
+    }
+
+    // ------------------------------------------------------------------------------------------- sprite sheets
+
+    private Path openSheet() throws IOException {
+        Pixels sheet = new Pixels(48, 16);
+        sheet.set(1, 1, RED);
+        sheet.set(20, 3, BLUE);
+        Path file = root.resolve("art/items.png");
+        Files.createDirectories(file.getParent());
+        Files.write(file, codec.encode(sheet));
+        presenter.open(file);
+        view.listener.onToolSelected(Tool.SLICE);
+        return file;
+    }
+
+    @Test
+    void sliceToolDrawsSlicesSnappedToTheGrid() throws IOException {
+        openSheet();
+        assertThat(view.sheet.shown()).isTrue();
+        view.drag(2, 2, 5, 5);
+        assertThat(view.sheet.slices()).extracting(SliceRow::x, SliceRow::y, SliceRow::width, SliceRow::height,
+                SliceRow::name).containsExactly(org.assertj.core.groups.Tuple.tuple(0, 0, 16, 16, "items_1"));
+        assertThat(view.sheet.selected()).isZero();
+        assertThat(presenter.modified()).isTrue();
+
+        // Dragging a slice moves it by whole cells; a click picks it.
+        view.drag(3, 3, 19, 4);
+        assertThat(view.sheet.slices().getFirst().x()).isEqualTo(16);
+        view.listener.onUndo();
+        assertThat(view.sheet.slices().getFirst().x()).isZero();
+        view.listener.onUndo();
+        assertThat(view.sheet.slices()).isEmpty();
+    }
+
+    @Test
+    void sliceToolLeavesFullyTransparentCellsAlone() throws IOException {
+        openSheet();
+        view.drag(33, 2, 40, 5);
+        assertThat(view.sheet.slices()).isEmpty();
+        assertThat(presenter.modified()).isFalse();
+        assertThat(messages).last().asString().contains("transparent");
+
+        // A slice over several cells is fine when one of them has pixels.
+        view.drag(40, 2, 20, 5);
+        assertThat(view.sheet.slices()).extracting(SliceRow::x, SliceRow::width).containsExactly(
+                org.assertj.core.groups.Tuple.tuple(16, 32));
+    }
+
+    @Test
+    void slicesFromGridSkipEmptyCellsAndCutOutIntoTheFolder() throws IOException {
+        Path sheetFile = openSheet();
+        view.listener.onSlicesFromGrid();
+        assertThat(view.sheet.slices()).extracting(SliceRow::name).containsExactly("items_1", "items_2");
+        assertThat(view.sheet.slices()).allMatch(SliceRow::problem);
+
+        view.listener.onSlicesCutOut();
+        assertThat(messages).last().asString().contains("folder");
+
+        view.listener.onSliceFolderChanged(root.resolve("pack/assets/x/textures/item").toString());
+        assertThat(view.sheet.folder()).isEqualTo("pack/assets/x/textures/item");
+        view.listener.onSliceRenamed(1, "sapphire");
+        assertThat(view.sheet.slices()).extracting(SliceRow::destination).containsExactly(
+                "pack/assets/x/textures/item/items_1.png", "pack/assets/x/textures/item/sapphire.png");
+
+        view.listener.onSlicesCutOut();
+        Pixels ruby = codec.decode(Files.readAllBytes(root.resolve("pack/assets/x/textures/item/items_1.png")));
+        Pixels sapphire = codec.decode(Files.readAllBytes(root.resolve("pack/assets/x/textures/item/sapphire.png")));
+        assertThat(ruby.width()).isEqualTo(16);
+        assertThat(ruby.get(1, 1)).isEqualTo(RED);
+        assertThat(sapphire.get(4, 3)).isEqualTo(BLUE);
+        assertThat(view.confirmations).isEmpty();
+
+        // Again: the files exist, so it asks first.
+        view.confirmAnswer = false;
+        view.listener.onSlicesCutOut();
+        assertThat(view.confirmations).hasSize(1);
+
+        // The slices are kept with the sheet.
+        presenter.save(sheetFile);
+        presenter.open(sheetFile);
+        assertThat(view.sheet.slices()).extracting(SliceRow::name).containsExactly("items_1", "sapphire");
+        assertThat(view.sheet.folder()).isEqualTo("pack/assets/x/textures/item");
+    }
+
+    @Test
+    void sliceProblemsAreShownAndBlockCuttingOut() throws IOException {
+        openSheet();
+        view.listener.onSlicesFromGrid();
+        view.listener.onSliceFolderChanged("out");
+        view.listener.onSliceRenamed(1, "items_1");
+        assertThat(view.sheet.slices()).extracting(SliceRow::destination).containsOnly(
+                "another slice has the same name");
+        view.listener.onSliceRenamed(1, "../escape");
+        assertThat(view.sheet.slices().get(1).destination()).isEqualTo("the name leaves the destination folder");
+        view.listener.onSlicesCutOut();
+        assertThat(root.resolve("out")).doesNotExist();
+        view.listener.onSliceSelected(1);
+        view.listener.onDeleteSelection();
+        assertThat(view.sheet.slices()).hasSize(1);
+    }
+
+    @Test
+    void slicesShowOnlyWithTheSliceTool() throws IOException {
+        openSheet();
+        view.listener.onSlicesFromGrid();
+        assertThat(view.sheet.shown()).isTrue();
+        view.listener.onToolSelected(Tool.PENCIL);
+        assertThat(view.sheet.shown()).isFalse();
+        assertThat(view.sheet.slices()).hasSize(2);
     }
 }

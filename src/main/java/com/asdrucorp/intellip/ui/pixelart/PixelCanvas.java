@@ -4,6 +4,7 @@ import com.asdrucorp.intellip.pixelart.Pixels;
 import com.asdrucorp.intellip.pixelart.Selection;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Button;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Modifiers;
+import com.asdrucorp.intellip.presenter.PixelEditorView.SliceRow;
 
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
@@ -65,6 +66,14 @@ final class PixelCanvas extends JComponent {
     private boolean fitted;
     private boolean grid = true;
     private boolean tileGrid;
+    /** The step of the tile grid: the sprite sheet's grid. */
+    private int tileSize = 16;
+    /** The slice tool is active: the tile grid and slices show whatever the toggles say. */
+    private boolean slicing;
+    private java.util.List<SliceRow> slices = java.util.List.of();
+    private int selectedSlice = -1;
+    /** Whether slice outlines and names are drawn over the image. */
+    private boolean slicesShown = true;
     private int brushSize = 1;
     private boolean brushOutline = true;
     private int hoverX = Integer.MIN_VALUE;
@@ -318,6 +327,20 @@ final class PixelCanvas extends JComponent {
         repaint();
     }
 
+    /** The sprite sheet's slices, drawn over the image with their names; the selected one stands out. */
+    void showSlices(java.util.List<SliceRow> newSlices, int selected, int grid, boolean slicingTool) {
+        slices = newSlices;
+        selectedSlice = selected;
+        tileSize = Math.max(1, grid);
+        slicing = slicingTool;
+        repaint();
+    }
+
+    void setSlicesShown(boolean show) {
+        slicesShown = show;
+        repaint();
+    }
+
     void setTileGrid(boolean show) {
         tileGrid = show;
         repaint();
@@ -440,9 +463,9 @@ final class PixelCanvas extends JComponent {
                 g.setColor(gridColor);
                 drawGrid(g, 1, clip);
             }
-            if (tileGrid && zoom >= 2) {
+            if ((tileGrid || slicing) && tileSize > 1 && tileSize * zoom >= 4) {
                 g.setColor(tileColor);
-                drawGrid(g, 16, clip);
+                drawGrid(g, tileSize, clip);
             }
             g.setColor(borderColor);
             g.draw(new Rectangle2D.Double(originX - 0.5, originY - 0.5, width, height));
@@ -459,6 +482,8 @@ final class PixelCanvas extends JComponent {
                 g.draw(new Rectangle2D.Double(x, y, size - 1, size - 1));
             }
 
+            paintSlices(g);
+
             if (outline != null) {
                 java.awt.Shape shape = toScreen.createTransformedShape(outline);
                 g.setColor(Color.WHITE);
@@ -472,6 +497,49 @@ final class PixelCanvas extends JComponent {
         } finally {
             g.dispose();
         }
+    }
+
+    private void paintSlices(Graphics2D g) {
+        if (slices.isEmpty() || !slicesShown) {
+            return;
+        }
+        Color accent = javax.swing.UIManager.getColor("Component.focusColor");
+        Color normal = accent != null ? accent : new Color(0x3592C4);
+        Color chosen = new Color(0xE8A33D);
+        Color problem = new Color(0xDB5C5C);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setFont(getFont().deriveFont(java.awt.Font.PLAIN, 11f));
+        java.awt.FontMetrics metrics = g.getFontMetrics();
+        for (int i = 0; i < slices.size(); i++) {
+            SliceRow slice = slices.get(i);
+            boolean selected = i == selectedSlice;
+            double x = originX + slice.x() * zoom;
+            double y = originY + slice.y() * zoom;
+            double w = slice.width() * zoom;
+            double h = slice.height() * zoom;
+            Color color = selected ? chosen : slice.problem() ? problem : normal;
+            if (selected) {
+                g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 40));
+                g.fill(new Rectangle2D.Double(x, y, w, h));
+            }
+            g.setStroke(new BasicStroke(selected ? 2f : 1f));
+            g.setColor(new Color(0, 0, 0, 120));
+            g.draw(new Rectangle2D.Double(x + 1, y + 1, w - 1, h - 1));
+            g.setColor(color);
+            g.draw(new Rectangle2D.Double(x, y, w - 1, h - 1));
+            String name = slice.name().isEmpty() ? "?" : slice.name();
+            int textWidth = metrics.stringWidth(name);
+            if (w >= 24 && h >= metrics.getHeight() + 2) {
+                java.awt.Shape clipBefore = g.getClip();
+                g.clip(new Rectangle2D.Double(x, y, w, h));
+                g.setColor(new Color(0, 0, 0, 150));
+                g.fill(new Rectangle2D.Double(x + 1, y + 1, Math.min(textWidth + 6, w - 2), metrics.getHeight()));
+                g.setColor(Color.WHITE);
+                g.drawString(name, (float) (x + 4), (float) (y + 1 + metrics.getAscent()));
+                g.setClip(clipBefore);
+            }
+        }
+        g.setStroke(new BasicStroke(1f));
     }
 
     private void drawGrid(Graphics2D g, int step, Rectangle clip) {

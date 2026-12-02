@@ -4,10 +4,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * An image being edited: its layers (bottom first), which one is active, and the image's own palette. Immutable: every
+ * An image being edited: its layers (bottom first), which one is active, the image's own palette and, for a sprite
+ * sheet, its slices. Immutable: every
  * edit returns a new sprite that shares the layers it did not change, so a list of sprites is the undo history.
  */
-public record Sprite(int width, int height, List<Layer> layers, int active, List<Integer> palette) {
+public record Sprite(int width, int height, List<Layer> layers, int active, List<Integer> palette,
+                     SpriteSheet sheet) {
 
     public Sprite {
         if (layers.isEmpty()) {
@@ -21,6 +23,12 @@ public record Sprite(int width, int height, List<Layer> layers, int active, List
         layers = List.copyOf(layers);
         active = Math.clamp(active, 0, layers.size() - 1);
         palette = List.copyOf(palette);
+        sheet = sheet == null ? SpriteSheet.EMPTY : sheet;
+    }
+
+    /** A sprite that is no sprite sheet. */
+    public Sprite(int width, int height, List<Layer> layers, int active, List<Integer> palette) {
+        this(width, height, layers, active, palette, SpriteSheet.EMPTY);
     }
 
     /** A transparent image with one layer and a gray palette. */
@@ -58,13 +66,13 @@ public record Sprite(int width, int height, List<Layer> layers, int active, List
     }
 
     public Sprite withActive(int index) {
-        return new Sprite(width, height, layers, index, palette);
+        return new Sprite(width, height, layers, index, palette, sheet);
     }
 
     public Sprite withLayer(int index, Layer layer) {
         List<Layer> result = new ArrayList<>(layers);
         result.set(index, layer);
-        return new Sprite(width, height, result, active, palette);
+        return new Sprite(width, height, result, active, palette, sheet);
     }
 
     /** The active layer with new pixels, which the sprite then owns. */
@@ -73,7 +81,11 @@ public record Sprite(int width, int height, List<Layer> layers, int active, List
     }
 
     public Sprite withPalette(List<Integer> colors) {
-        return new Sprite(width, height, layers, active, colors);
+        return new Sprite(width, height, layers, active, colors, sheet);
+    }
+
+    public Sprite withSheet(SpriteSheet newSheet) {
+        return new Sprite(width, height, layers, active, palette, newSheet);
     }
 
     /** A new transparent layer above the active one, which becomes active. */
@@ -91,7 +103,7 @@ public record Sprite(int width, int height, List<Layer> layers, int active, List
     public Sprite withLayerAbove(Layer layer) {
         List<Layer> result = new ArrayList<>(layers);
         result.add(active + 1, layer);
-        return new Sprite(width, height, result, active + 1, palette);
+        return new Sprite(width, height, result, active + 1, palette, sheet);
     }
 
     /** Without the active layer; the one below it becomes active. The last layer cannot be removed. */
@@ -101,7 +113,7 @@ public record Sprite(int width, int height, List<Layer> layers, int active, List
         }
         List<Layer> result = new ArrayList<>(layers);
         result.remove(active);
-        return new Sprite(width, height, result, Math.max(0, active - 1), palette);
+        return new Sprite(width, height, result, Math.max(0, active - 1), palette, sheet);
     }
 
     /** The layer at {@code from} moved to {@code to} (both bottom first); the active layer stays the same layer. */
@@ -112,7 +124,7 @@ public record Sprite(int width, int height, List<Layer> layers, int active, List
         result.add(target, moved);
         Layer activeLayer = activeLayer();
         int newActive = from == active ? target : indexOfSame(result, activeLayer);
-        return new Sprite(width, height, result, newActive, palette);
+        return new Sprite(width, height, result, newActive, palette, sheet);
     }
 
     private static int indexOfSame(List<Layer> layers, Layer layer) {
@@ -145,14 +157,14 @@ public record Sprite(int width, int height, List<Layer> layers, int active, List
         List<Layer> result = new ArrayList<>(layers);
         result.set(active - 1, below.withPixels(merged));
         result.remove(active);
-        return new Sprite(width, height, result, active - 1, palette);
+        return new Sprite(width, height, result, active - 1, palette, sheet);
     }
 
     /** Every layer placed at {@code (x, y)} on a canvas of {@code newWidth × newHeight}; the rest is transparent. */
     public Sprite resized(int newWidth, int newHeight, int x, int y) {
         List<Layer> result = layers.stream()
                 .map(layer -> layer.withPixels(layer.pixels().resized(newWidth, newHeight, x, y))).toList();
-        return new Sprite(newWidth, newHeight, result, active, palette);
+        return new Sprite(newWidth, newHeight, result, active, palette, sheet.offset(x, y));
     }
 
     /** "Layer 2", "Layer 3" …: {@code base} followed by the first number no layer is named with. */

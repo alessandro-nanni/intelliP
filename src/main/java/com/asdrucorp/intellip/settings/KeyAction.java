@@ -44,6 +44,7 @@ public enum KeyAction {
     RECTANGLE_SELECT(Scope.IMAGE_EDITOR, "Rectangle select", "M"),
     MAGIC_WAND(Scope.IMAGE_EDITOR, "Magic wand", "W"),
     MOVE(Scope.IMAGE_EDITOR, "Move", "V"),
+    SLICE(Scope.IMAGE_EDITOR, "Slice", "S"),
     SWAP_COLORS(Scope.IMAGE_EDITOR, "Swap colors", "X"),
     BRUSH_SMALLER(Scope.IMAGE_EDITOR, "Smaller brush", "OPEN_BRACKET"),
     BRUSH_LARGER(Scope.IMAGE_EDITOR, "Larger brush", "CLOSE_BRACKET"),

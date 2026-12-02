@@ -91,6 +91,14 @@ public final class PixelArtIcons {
                 arrowHead(g, 2, 8, -1, 0);
                 arrowHead(g, 14, 8, 1, 0);
             });
+            case SLICE -> icon(g -> {
+                g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10,
+                        new float[]{2, 1.6f}, 0));
+                g.draw(new Line2D.Double(8, 1.5, 8, 14.5));
+                g.draw(new Line2D.Double(1.5, 8, 14.5, 8));
+                g.setStroke(new BasicStroke(1.2f));
+                g.draw(new Rectangle2D.Double(2.5, 2.5, 11, 11));
+            });
         };
     }
 
@@ -261,6 +269,62 @@ public final class PixelArtIcons {
             folder.lineTo(14.5, 13.5);
             folder.closePath();
             g.draw(folder);
+        });
+    }
+
+    /** A floppy-less "save": a tray with an arrow down into it. */
+    public static Icon save() {
+        return icon(g -> {
+            g.draw(new Line2D.Double(8, 2, 8, 10));
+            arrowHead(g, 8, 10, 0, 1);
+            Path2D tray = new Path2D.Double();
+            tray.moveTo(2.5, 10.5);
+            tray.lineTo(2.5, 13.5);
+            tray.lineTo(13.5, 13.5);
+            tray.lineTo(13.5, 10.5);
+            g.draw(tray);
+        });
+    }
+
+    /** Saved palettes: a row of three swatches above a list line. */
+    public static Icon palettes() {
+        return icon(g -> {
+            g.draw(new Rectangle2D.Double(1.5, 3.5, 3.5, 3.5));
+            g.fill(new Rectangle2D.Double(6.25, 3.5, 3.5, 3.5));
+            g.draw(new Rectangle2D.Double(11, 3.5, 3.5, 3.5));
+            g.fill(new Rectangle2D.Double(1.5, 9.5, 3.5, 3.5));
+            g.draw(new Rectangle2D.Double(6.25, 9.5, 3.5, 3.5));
+            g.fill(new Rectangle2D.Double(11, 9.5, 3.5, 3.5));
+        });
+    }
+
+    /** A labelled outline: slice outlines and names on the canvas. */
+    public static Icon sliceOutlines() {
+        return icon(g -> {
+            g.draw(new Rectangle2D.Double(2.5, 2.5, 11, 11));
+            g.fill(new Rectangle2D.Double(2.5, 2.5, 7, 3.5));
+            g.draw(new Line2D.Double(5, 10.5, 11, 10.5));
+        });
+    }
+
+    /** Scissors: cut the slices out. */
+    public static Icon cut() {
+        return icon(g -> {
+            g.draw(new Ellipse2D.Double(1.5, 9.5, 4, 4));
+            g.draw(new Ellipse2D.Double(10.5, 9.5, 4, 4));
+            g.draw(new Line2D.Double(4.8, 9.8, 11, 2));
+            g.draw(new Line2D.Double(11.2, 9.8, 5, 2));
+        });
+    }
+
+    /** A grid with a plus: one slice per filled cell. */
+    public static Icon sliceGrid() {
+        return icon(g -> {
+            g.draw(new Rectangle2D.Double(1.5, 1.5, 9, 9));
+            g.draw(new Line2D.Double(6, 1.5, 6, 10.5));
+            g.draw(new Line2D.Double(1.5, 6, 10.5, 6));
+            g.draw(new Line2D.Double(12.5, 9.5, 12.5, 15));
+            g.draw(new Line2D.Double(9.75, 12.25, 15.25, 12.25));
         });
     }
 

@@ -3,26 +3,36 @@ package com.asdrucorp.intellip.presenter;
 import com.asdrucorp.intellip.pixelart.Colors;
 import com.asdrucorp.intellip.pixelart.History;
 import com.asdrucorp.intellip.pixelart.Palette;
+import com.asdrucorp.intellip.pixelart.PaletteLibrary;
 import com.asdrucorp.intellip.pixelart.PixelArtFiles;
 import com.asdrucorp.intellip.pixelart.Pixels;
 import com.asdrucorp.intellip.pixelart.Raster;
 import com.asdrucorp.intellip.pixelart.Raster.Point;
 import com.asdrucorp.intellip.pixelart.Selection;
+import com.asdrucorp.intellip.pixelart.Slice;
 import com.asdrucorp.intellip.pixelart.Sprite;
+import com.asdrucorp.intellip.pixelart.SpriteSheet;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Button;
 import com.asdrucorp.intellip.presenter.PixelEditorView.ColorState;
 import com.asdrucorp.intellip.presenter.PixelEditorView.LayerRow;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Modifiers;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Option;
+import com.asdrucorp.intellip.presenter.PixelEditorView.SheetState;
+import com.asdrucorp.intellip.presenter.PixelEditorView.SliceRow;
 import com.asdrucorp.intellip.presenter.PixelEditorView.Tool;
 import com.asdrucorp.intellip.presenter.PixelEditorView.ToolState;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -66,6 +76,7 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
     private final PixelArtFiles files;
     private final Host host;
 
+    private Path file;
     private History history;
     private Sprite sprite;
     private Sprite saved;
@@ -83,6 +94,14 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
     private int secondary = Colors.TRANSPARENT;
     private Button target = Button.PRIMARY;
     private int editingSwatch = -1;
+    /** The slice picked last with the slice tool or in the list, or -1. */
+    private int selectedSlice = -1;
+    /** The slice the slice tool is dragging, or -1 while it draws a new one. */
+    private int movingSlice = -1;
+    /** The visible layers while the slice tool draws, to leave fully transparent cells alone. */
+    private Pixels slicePixels;
+    /** The saved palette loaded or saved last, offered as the name when saving again. */
+    private String paletteName = "";
 
     public PixelEditorPresenter(PixelEditorView view, PixelArtFiles files, Host host) {
         this.view = view;
@@ -94,6 +113,7 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
     /** Reads {@code png} and shows it; the undo history starts over. */
     public void open(Path png) throws IOException {
         PixelArtFiles.Loaded loaded = files.load(host.root().orElse(null), png);
+        file = png;
         stamp = loaded.stamp();
         history = new History(loaded.sprite());
         sprite = loaded.sprite();
@@ -104,6 +124,7 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
         gesture = null;
         lastPoint = null;
         editingSwatch = -1;
+        selectedSlice = -1;
         if (!sprite.palette().isEmpty() && primary == 0xFF000000) {
             primary = darkest(sprite.palette());
         }
@@ -191,6 +212,7 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
             case WAND -> applySelection(Raster.region(base.activeLayer().pixels(), x, y,
                     options.contains(Option.CONTIGUOUS), Selection.none(sprite.width(), sprite.height())), modifiers);
             case MOVE -> startMove(point, button, modifiers);
+            case SLICE -> startSlice(point, button, modifiers);
         }
     }
 
@@ -229,6 +251,10 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
                 gesture = withLast(current, point);
                 previewMove(x - current.start().x(), y - current.start().y());
             }
+            case SLICE -> {
+                gesture = withLast(current, point);
+                previewSlice();
+            }
             default -> {
             }
         }
@@ -263,6 +289,20 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
                             floating.selected());
                     history.push(sprite);
                     showHistoryState();
+                }
+            }
+            case SLICE -> {
+                boolean drew = movingSlice < 0;
+                slicePixels = null;
+                if (sprite.sheet().equals(current.base().sheet())) {
+                    sprite = history.current();
+                    showSheet();
+                    if (drew && current.base().sheet().sliceAt(current.start().x(), current.start().y()) < 0
+                            && sprite.activeLayer().pixels().contains(current.start().x(), current.start().y())) {
+                        host.showMessage("Nothing to slice there: those cells are fully transparent");
+                    }
+                } else {
+                    commit(sprite);
                 }
             }
             default -> {
@@ -379,6 +419,48 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
         }
     }
 
+    /** Picks the slice under the press to move it, or starts drawing a new one there. */
+    private void startSlice(Point point, Button button, Modifiers modifiers) {
+        Sprite base = history.current();
+        movingSlice = base.sheet().sliceAt(point.x(), point.y());
+        if (movingSlice >= 0) {
+            selectedSlice = movingSlice;
+        }
+        slicePixels = movingSlice >= 0 ? null : base.composite();
+        gesture = new Gesture(Tool.SLICE, button, point, base, List.of(), selection, modifiers, point);
+        previewSlice();
+    }
+
+    /** Shows the slice being drawn (snapped to the grid) or the slice being moved (by whole cells). */
+    private void previewSlice() {
+        Gesture current = gesture;
+        Sprite base = current.base();
+        SpriteSheet sheet = base.sheet();
+        if (movingSlice >= 0) {
+            int dx = sheet.snap(current.last().x() - current.start().x());
+            int dy = sheet.snap(current.last().y() - current.start().y());
+            sprite = base.withSheet(sheet.withSlice(movingSlice, sheet.slices().get(movingSlice).moved(dx, dy)));
+        } else {
+            Optional<int[]> cells = sheet.cells(current.start().x(), current.start().y(), current.last().x(),
+                    current.last().y(), base.width(), base.height());
+            if (cells.isEmpty() || !SpriteSheet.hasVisiblePixels(slicePixels, cells.get()[0], cells.get()[1],
+                    cells.get()[2], cells.get()[3])) {
+                sprite = base;
+            } else {
+                int[] r = cells.get();
+                sprite = base.withSheet(sheet.withSlice(new Slice(r[0], r[1], r[2], r[3], sheet.freeName(baseName()))));
+                selectedSlice = sheet.slices().size();
+            }
+        }
+        showSheet();
+    }
+
+    /** The name of the open PNG without {@code .png}, which new slices are named after. */
+    private String baseName() {
+        String name = file == null || file.getFileName() == null ? "slice" : file.getFileName().toString();
+        return name.toLowerCase(Locale.ROOT).endsWith(".png") ? name.substring(0, name.length() - 4) : name;
+    }
+
     /** Ends a floating selection: its pixels stay where they were put. */
     private void settle() {
         floating = null;
@@ -393,6 +475,7 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
         }
         tool = newTool;
         showTool();
+        showSheet();
     }
 
     @Override
@@ -550,6 +633,261 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
         showColors();
     }
 
+    @Override
+    public void onPaletteSaveRequested() {
+        if (history == null) {
+            return;
+        }
+        Path root = host.root().orElse(null);
+        PaletteLibrary library = files.palettes();
+        Optional<String> answer = view.ask("Save Palette",
+                root == null ? "Name of the palette:" : "Name of the palette (saved with the project):", paletteName);
+        if (answer.isEmpty()) {
+            return;
+        }
+        String name = answer.get().strip();
+        String error = PaletteLibrary.validate(name);
+        if (error != null) {
+            host.showMessage(error);
+            return;
+        }
+        if (library.exists(root, name)
+                && !view.confirm("Save Palette", "Replace the saved palette '" + name + "'?", "Replace")) {
+            return;
+        }
+        try {
+            library.save(root, name, history.current().palette());
+            paletteName = name;
+            host.showMessage("Saved the palette " + name);
+        } catch (IOException e) {
+            host.showMessage("Could not save the palette " + name + ": " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void onPaletteMenuRequested() {
+        view.showPaletteMenu(files.palettes().names(host.root().orElse(null)));
+    }
+
+    @Override
+    public void onPaletteLoaded(String name) {
+        if (history == null) {
+            return;
+        }
+        Optional<List<Integer>> palette = files.palettes().load(host.root().orElse(null), name);
+        if (palette.isEmpty()) {
+            host.showMessage("Could not read the palette " + name);
+            return;
+        }
+        settle();
+        editingSwatch = -1;
+        paletteName = name;
+        commit(history.current().withPalette(palette.get()));
+        showColors();
+    }
+
+    @Override
+    public void onPaletteDeleted(String name) {
+        if (!view.confirm("Delete Palette", "Delete the saved palette '" + name + "'? Images keep their colors.",
+                "Delete")) {
+            return;
+        }
+        try {
+            files.palettes().delete(host.root().orElse(null), name);
+            if (name.equals(paletteName)) {
+                paletteName = "";
+            }
+        } catch (IOException e) {
+            host.showMessage("Could not delete the palette " + name + ": " + e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ sprite sheet
+
+    @Override
+    public void onSliceSelected(int index) {
+        if (history == null || index < -1 || index >= sprite.sheet().slices().size()) {
+            return;
+        }
+        selectedSlice = index;
+        showSheet();
+    }
+
+    @Override
+    public void onSliceRenamed(int index, String name) {
+        SpriteSheet sheet = history == null ? SpriteSheet.EMPTY : history.current().sheet();
+        String stripped = name == null ? "" : name.strip();
+        if (index < 0 || index >= sheet.slices().size() || sheet.slices().get(index).name().equals(stripped)) {
+            showSheet();
+            return;
+        }
+        editSheet(sheet.withSlice(index, sheet.slices().get(index).withName(stripped)));
+    }
+
+    @Override
+    public void onSliceRemoved(int index) {
+        SpriteSheet sheet = history == null ? SpriteSheet.EMPTY : history.current().sheet();
+        if (index < 0 || index >= sheet.slices().size()) {
+            return;
+        }
+        selectedSlice = Math.min(index, sheet.slices().size() - 2);
+        editSheet(sheet.withoutSlice(index));
+    }
+
+    @Override
+    public void onSliceGridChanged(int size) {
+        if (history == null) {
+            return;
+        }
+        SpriteSheet sheet = history.current().sheet();
+        if (size == sheet.grid() || size < 1 || size > SpriteSheet.MAX_GRID) {
+            showSheet();
+            return;
+        }
+        editSheet(sheet.withGrid(size));
+    }
+
+    @Override
+    public void onSliceFolderChanged(String folder) {
+        if (history == null) {
+            return;
+        }
+        String text = folder == null ? "" : folder.strip();
+        try {
+            Path path = Path.of(text).normalize();
+            Path base = sliceBase();
+            if (path.isAbsolute() && path.startsWith(base)) {
+                text = base.relativize(path).toString().replace('\\', '/');
+            }
+        } catch (InvalidPathException e) {
+            // Kept as typed: its slices show the problem.
+        }
+        SpriteSheet sheet = history.current().sheet();
+        if (text.equals(sheet.folder())) {
+            showSheet();
+            return;
+        }
+        editSheet(sheet.withFolder(text));
+    }
+
+    @Override
+    public void onSlicesFromGrid() {
+        if (history == null) {
+            return;
+        }
+        SpriteSheet sheet = history.current().sheet();
+        SpriteSheet filled = sheet.withFilledCells(history.current().composite(), baseName());
+        int added = filled.slices().size() - sheet.slices().size();
+        if (added == 0) {
+            host.showMessage("Every " + sheet.grid() + "×" + sheet.grid() + " cell with pixels already has a slice");
+            return;
+        }
+        editSheet(filled);
+        host.showMessage("Added " + added + (added == 1 ? " slice" : " slices"));
+    }
+
+    @Override
+    public void onSlicesCutOut() {
+        if (history == null) {
+            return;
+        }
+        settle();
+        SpriteSheet sheet = history.current().sheet();
+        if (sheet.isEmpty()) {
+            host.showMessage("No slices yet: draw them with the slice tool, or add one per grid cell");
+            return;
+        }
+        if (sheet.folder().isEmpty()) {
+            host.showMessage("Choose the folder the slices go to first");
+            return;
+        }
+        Optional<SliceRow> problem = sliceRows(sheet).stream().filter(SliceRow::problem).findFirst();
+        if (problem.isPresent()) {
+            SliceRow row = problem.get();
+            host.showMessage("Slice " + (row.name().isEmpty() ? "at " + row.x() + ", " + row.y() : row.name()) + ": "
+                    + row.destination());
+            return;
+        }
+        Path base = sliceBase();
+        long existing = sheet.slices().stream().map(slice -> sheet.destination(base, slice).orElseThrow())
+                .filter(Files::exists).count();
+        if (existing > 0 && !view.confirm("Cut Out Slices", existing + " of the " + sheet.slices().size()
+                + " files already exist. Replace them?", "Replace")) {
+            return;
+        }
+        try {
+            List<Path> written = files.cutOut(base, history.current().composite(), sheet);
+            host.showMessage("Cut out " + written.size() + (written.size() == 1 ? " image" : " images") + " into "
+                    + sheet.folder());
+        } catch (IOException e) {
+            host.showMessage("Could not cut out the slices: " + e.getMessage());
+        }
+    }
+
+    private void editSheet(SpriteSheet sheet) {
+        settle();
+        commit(history.current().withSheet(sheet));
+    }
+
+    /** What slice folders are relative to: the project, or the sheet's own folder outside a project. */
+    private Path sliceBase() {
+        Path absolute = file == null ? Path.of("").toAbsolutePath() : file.toAbsolutePath().normalize();
+        Optional<Path> root = host.root().map(path -> path.toAbsolutePath().normalize());
+        if (root.isPresent() && absolute.startsWith(root.get())) {
+            return root.get();
+        }
+        return absolute.getParent() == null ? absolute : absolute.getParent();
+    }
+
+    /** Each slice with the file it becomes, or why it cannot be cut out. */
+    private List<SliceRow> sliceRows(SpriteSheet sheet) {
+        Path base = sliceBase();
+        List<Optional<Path>> targets = sheet.slices().stream().map(slice -> sheet.destination(base, slice)).toList();
+        Map<Path, Integer> uses = new HashMap<>();
+        targets.forEach(target -> target.ifPresent(path -> uses.merge(path, 1, Integer::sum)));
+        List<SliceRow> rows = new ArrayList<>();
+        for (int i = 0; i < sheet.slices().size(); i++) {
+            Slice slice = sheet.slices().get(i);
+            Optional<Path> target = targets.get(i);
+            String destination;
+            boolean problem = true;
+            if (slice.name().isEmpty()) {
+                destination = "needs a name";
+            } else if (sheet.folder().isEmpty()) {
+                destination = "choose a destination folder";
+            } else if (target.isEmpty()) {
+                destination = "the name leaves the destination folder";
+            } else if (uses.get(target.get()) > 1) {
+                destination = "another slice has the same name";
+            } else {
+                Path path = target.get();
+                destination = (path.startsWith(base) ? base.relativize(path) : path).toString().replace('\\', '/');
+                problem = false;
+            }
+            rows.add(new SliceRow(slice.x(), slice.y(), slice.width(), slice.height(), slice.name(), destination,
+                    problem));
+        }
+        return rows;
+    }
+
+    private void showSheet() {
+        if (sprite == null) {
+            return;
+        }
+        SpriteSheet sheet = sprite.sheet();
+        selectedSlice = Math.min(selectedSlice, sheet.slices().size() - 1);
+        Path folderPath = sliceBase();
+        if (!sheet.folder().isEmpty()) {
+            try {
+                folderPath = folderPath.resolve(sheet.folder()).normalize();
+            } catch (InvalidPathException ignored) {
+                // The chooser starts at the project.
+            }
+        }
+        view.showSheet(new SheetState(sliceRows(sheet), selectedSlice, sheet.grid(), sheet.folder(), folderPath,
+                tool == Tool.SLICE));
+    }
+
     // ----------------------------------------------------------------------------------------------------- layers
 
     @Override
@@ -658,6 +996,7 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
             selection = Selection.none(sprite.width(), sprite.height());
         }
         editingSwatch = Math.min(editingSwatch, sprite.palette().size() - 1);
+        selectedSlice = Math.min(selectedSlice, sprite.sheet().slices().size() - 1);
         showAll();
     }
 
@@ -683,6 +1022,10 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
 
     @Override
     public void onDeleteSelection() {
+        if (tool == Tool.SLICE && selectedSlice >= 0) {
+            onSliceRemoved(selectedSlice);
+            return;
+        }
         if (history == null || !canPaint()) {
             return;
         }
@@ -813,6 +1156,7 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
         view.showPalette(sprite.palette(), used());
         showLayers();
         view.showUndoRedo(history.canUndo(), history.canRedo());
+        showSheet();
     }
 
     private void showLayers() {

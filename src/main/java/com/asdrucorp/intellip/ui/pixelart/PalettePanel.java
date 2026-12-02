@@ -12,8 +12,6 @@ import javax.swing.JFileChooser;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
-import javax.swing.JScrollPane;
-import javax.swing.Scrollable;
 import javax.swing.ToolTipManager;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -35,8 +33,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The image's own palette, as a narrow column left of the canvas like Aseprite's: its buttons on top, then two columns
- * of swatches. Click to pick (left: primary, right: secondary), double-click to edit in the color panel, drag to
+ * The image's own palette, as a narrow column left of the canvas like Aseprite's: its buttons on top, then the swatches
+ * in two columns, or as many more as a long palette needs to fit the height without scrolling. Click to pick (left: primary, right: secondary), double-click to edit in the color panel, drag to
  * reorder; a dot marks colors the image uses.
  */
 final class PalettePanel extends JPanel {
@@ -57,6 +55,15 @@ final class PalettePanel extends JPanel {
         void fromImage();
 
         void copied(Path png);
+
+        void saveRequested();
+
+        /** The saved palettes button was pressed: the menu opens with {@link #showMenu}. */
+        void menuRequested();
+
+        void loaded(String name);
+
+        void deleted(String name);
     }
 
     /** The folder "Copy palette from…" opened last, shared by every pixel editor. */
@@ -65,13 +72,18 @@ final class PalettePanel extends JPanel {
     private final Listener listener;
     private final Swatches swatches = new Swatches();
     private final JButton remove;
+    private final JButton library;
+    /** The swatch columns the panel was last sized for. */
+    private int laidOutColumns = Swatches.COLUMNS;
+    private final JPanel buttons = new JPanel(new GridLayout(0, 2, 0, 0));
+    /** The width the user dragged the column to, or 0; never narrower than the swatches need. */
+    private int chosenWidth;
 
     PalettePanel(Listener listener) {
         super(new BorderLayout(0, 6));
         this.listener = listener;
         setOpaque(false);
         setToolTipText("Palette of this image");
-        JPanel buttons = new JPanel(new GridLayout(0, 2, 0, 0));
         buttons.setOpaque(false);
         buttons.add(button(PixelArtIcons.add(), "Add the primary color", listener::added));
         remove = button(PixelArtIcons.remove(), "Remove the selected swatch", () -> {
@@ -83,25 +95,57 @@ final class PalettePanel extends JPanel {
         buttons.add(button(PixelArtIcons.sort(), "Sort by hue and lightness", listener::sorted));
         buttons.add(button(PixelArtIcons.fromImage(), "Add the colors the image uses", listener::fromImage));
         buttons.add(button(PixelArtIcons.open(), "Copy the palette of another PNG…", this::chooseOther));
+        buttons.add(button(PixelArtIcons.save(), "Save this palette with the project…", listener::saveRequested));
+        library = button(PixelArtIcons.palettes(), "Load a saved palette", listener::menuRequested);
+        buttons.add(library);
         add(buttons, BorderLayout.NORTH);
-        JScrollPane scroll = new JScrollPane(swatches);
-        scroll.setBorder(javax.swing.BorderFactory.createEmptyBorder());
-        scroll.setOpaque(false);
-        scroll.getViewport().setOpaque(false);
-        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.getVerticalScrollBar().setUnitIncrement(Swatches.CELL + Swatches.GAP);
-        // Thin, so a long palette keeps both columns of swatches.
-        scroll.getVerticalScrollBar().putClientProperty("JScrollBar.width", 6);
-        add(scroll, BorderLayout.CENTER);
+        add(swatches, BorderLayout.CENTER);
+        // The number of columns follows the height: a taller or shorter window may need the column wider or narrower.
+        swatches.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                int columns = swatches.neededColumns();
+                if (columns != laidOutColumns) {
+                    laidOutColumns = columns;
+                    revalidate();
+                }
+            }
+        });
     }
 
+    /** As wide as the swatches need, or as the user dragged it when wider. */
     @Override
     public Dimension getPreferredSize() {
-        Dimension buttons = getComponent(0).getPreferredSize();
-        int swatchesWidth = Swatches.COLUMNS * (Swatches.CELL + Swatches.GAP) + 6;
+        return new Dimension(Math.max(chosenWidth, neededWidth()), super.getPreferredSize().height);
+    }
+
+    /** The narrowest the column can be: two buttons, and every swatch fitting the height. */
+    int neededWidth() {
         java.awt.Insets insets = getInsets();
-        return new Dimension(Math.max(buttons.width, swatchesWidth) + insets.left + insets.right,
-                super.getPreferredSize().height);
+        int buttonWidth = 2 * buttons.getComponent(0).getPreferredSize().width;
+        int swatchesWidth = swatches.neededColumns() * (Swatches.CELL + Swatches.GAP);
+        return Math.max(buttonWidth, swatchesWidth) + insets.left + insets.right;
+    }
+
+    /** The width the user dragged the column to; 0 for as narrow as it can be. */
+    void setChosenWidth(int width) {
+        chosenWidth = width;
+        revalidate();
+    }
+
+    /** The buttons fill rows as wide as the column before wrapping to another. */
+    @Override
+    public void doLayout() {
+        java.awt.Insets insets = getInsets();
+        int buttonWidth = Math.max(1, buttons.getComponent(0).getPreferredSize().width);
+        int columns = Math.clamp((getWidth() - insets.left - insets.right) / buttonWidth, 2,
+                buttons.getComponentCount());
+        GridLayout grid = (GridLayout) buttons.getLayout();
+        if (grid.getColumns() != columns) {
+            grid.setColumns(columns);
+            buttons.invalidate();
+        }
+        super.doLayout();
     }
 
     private static JButton button(Icon icon, String tooltip, Runnable action) {
@@ -123,6 +167,36 @@ final class PalettePanel extends JPanel {
         }
     }
 
+    /** The saved palettes, below their button: click one to load it. */
+    void showMenu(List<String> names) {
+        JPopupMenu menu = new JPopupMenu();
+        if (names.isEmpty()) {
+            JMenuItem none = new JMenuItem("No saved palettes");
+            none.setEnabled(false);
+            menu.add(none);
+        }
+        for (String name : names) {
+            JMenuItem item = new JMenuItem(name);
+            item.setToolTipText("Replace this image's palette with " + name);
+            item.addActionListener(_ -> listener.loaded(name));
+            menu.add(item);
+        }
+        menu.addSeparator();
+        JMenuItem save = new JMenuItem("Save Palette As…");
+        save.addActionListener(_ -> listener.saveRequested());
+        menu.add(save);
+        if (!names.isEmpty()) {
+            javax.swing.JMenu delete = new javax.swing.JMenu("Delete");
+            for (String name : names) {
+                JMenuItem item = new JMenuItem(name);
+                item.addActionListener(_ -> listener.deleted(name));
+                delete.add(item);
+            }
+            menu.add(delete);
+        }
+        menu.show(library, 0, library.getHeight());
+    }
+
     void showPalette(List<Integer> colors, Set<Integer> used) {
         swatches.colors = colors;
         swatches.used = used;
@@ -130,7 +204,7 @@ final class PalettePanel extends JPanel {
             swatches.selected = -1;
         }
         remove.setEnabled(swatches.selected >= 0);
-        swatches.revalidate();
+        revalidate();
         swatches.repaint();
     }
 
@@ -144,7 +218,7 @@ final class PalettePanel extends JPanel {
     }
 
     /** The swatch grid. */
-    private final class Swatches extends JComponent implements Scrollable {
+    private final class Swatches extends JComponent {
         static final int CELL = 20;
         static final int GAP = 2;
         static final int COLUMNS = 2;
@@ -234,8 +308,18 @@ final class PalettePanel extends JPanel {
             menu.show(this, e.getX(), e.getY());
         }
 
-        private int columns() {
-            return Math.clamp((getWidth() + GAP) / (CELL + GAP), 1, COLUMNS);
+        /** Two, or as many as the swatches need to fit the height. */
+        int neededColumns() {
+            if (getHeight() <= 0) {
+                return COLUMNS;
+            }
+            int rows = Math.max(1, (getHeight() + GAP) / (CELL + GAP));
+            return Math.max(COLUMNS, (colors.size() + rows - 1) / rows);
+        }
+
+        /** As many as fit the width, and at least as many as the height needs. */
+        int columns() {
+            return Math.max(neededColumns(), (getWidth() + GAP) / (CELL + GAP));
         }
 
         private Rectangle cell(int index) {
@@ -269,10 +353,14 @@ final class PalettePanel extends JPanel {
 
         @Override
         public Dimension getPreferredSize() {
-            int width = getParent() == null ? COLUMNS * (CELL + GAP) : Math.max(CELL, getParent().getWidth());
-            int columns = Math.clamp((width + GAP) / (CELL + GAP), 1, COLUMNS);
+            int columns = columns();
             int rows = Math.max(1, (colors.size() + columns - 1) / columns);
-            return new Dimension(width, rows * (CELL + GAP));
+            return new Dimension(columns * (CELL + GAP), rows * (CELL + GAP));
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return new Dimension(COLUMNS * (CELL + GAP), CELL);
         }
 
         @Override
@@ -317,31 +405,6 @@ final class PalettePanel extends JPanel {
             } finally {
                 g.dispose();
             }
-        }
-
-        @Override
-        public Dimension getPreferredScrollableViewportSize() {
-            return new Dimension(COLUMNS * (CELL + GAP), (CELL + GAP) * 8);
-        }
-
-        @Override
-        public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
-            return CELL + GAP;
-        }
-
-        @Override
-        public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
-            return visible.height;
-        }
-
-        @Override
-        public boolean getScrollableTracksViewportWidth() {
-            return true;
-        }
-
-        @Override
-        public boolean getScrollableTracksViewportHeight() {
-            return false;
         }
     }
 }

@@ -56,6 +56,7 @@ final class LayersPanel extends JPanel {
 
     private final Listener listener;
     private final Rows rows = new Rows();
+    private final JScrollPane scroll = new JScrollPane(rows);
     private final JSlider opacity = new JSlider(0, 100, 100);
     private final JLabel opacityValue = new JLabel("100%");
     private final JButton delete;
@@ -88,7 +89,8 @@ final class LayersPanel extends JPanel {
         header.add(buttons, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
 
-        JScrollPane scroll = new JScrollPane(rows);
+        // One row at least: the list scrolls when the side column is short of room.
+        scroll.setMinimumSize(new Dimension(0, Rows.HEIGHT + 2));
         scroll.setBorder(javax.swing.BorderFactory.createLineBorder(borderColor()));
         add(scroll, BorderLayout.CENTER);
 
@@ -145,14 +147,22 @@ final class LayersPanel extends JPanel {
         } finally {
             updating = false;
         }
+        boolean resized = rows.getPreferredScrollableViewportSize().height != scroll.getViewport().getHeight();
         rows.revalidate();
         rows.repaint();
+        if (resized) {
+            // The list is as tall as its rows: the side column lays out again.
+            scroll.invalidate();
+            revalidate();
+        }
     }
 
     /** The rows, painted; row 0 on screen is the top layer. */
     private final class Rows extends JComponent implements Scrollable {
         private static final int HEIGHT = 26;
         private static final int EYE = 26;
+        /** Rows shown before the list scrolls. */
+        private static final int MAX_ROWS = 8;
         List<LayerRow> layers = List.of();
         int active = -1;
         private int pressed = -1;
@@ -277,7 +287,7 @@ final class LayersPanel extends JPanel {
 
         @Override
         public Dimension getPreferredScrollableViewportSize() {
-            return new Dimension(180, HEIGHT * 4);
+            return new Dimension(180, HEIGHT * Math.clamp(layers.size(), 1, MAX_ROWS));
         }
 
         @Override

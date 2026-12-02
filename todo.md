@@ -16,7 +16,7 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [ ] Better interface for sounds.json
 - [ ] Interface similar to lang table but for scores
 - [ ] Autosave?
-
+- [ ] Create boilerplate assets for new item (loot table, model, item model definition, blank texture) 
 ### Explorer
 
 
@@ -29,8 +29,6 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [x] Settings to see all keyboard shortcuts and customize them
 
 ### Window and UI
-
-- [ ] Recent Projects
 
 ### Minecraft Default assets/data
 - [ ] Browse minecraft's default assets (data/json) be wary of number of assets
@@ -48,9 +46,6 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
     - [ ] Can be configured to run before reloading datapacks and resourcepacks
 
 ### Image editor
-- [ ] An option to save palettes to the project, and load certain ones (ie. a brass palette)
-- [ ] A small preview of the image zoomed out
-- [ ] Spritesheet outside of resourcepack, with the option to select squares, assign them file destinations, and a button to cut them out and put them in the destination folder
 
 ### CI/CD
 
