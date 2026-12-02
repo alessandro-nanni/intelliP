@@ -1,10 +1,16 @@
 package com.asdrucorp.intellip.language.argument;
 
+import com.asdrucorp.intellip.language.DataPackLayout;
+import com.asdrucorp.intellip.language.ParseSource;
+import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.TokenKind;
 import com.asdrucorp.intellip.language.TokenSink;
 import com.asdrucorp.intellip.language.component.ComponentChecker;
 import com.asdrucorp.intellip.language.nbt.NbtChecker;
 import com.asdrucorp.intellip.language.nbt.NbtCompletion;
+import com.asdrucorp.intellip.language.nbt.NbtSchemas;
+import com.asdrucorp.intellip.language.nbt.NbtType;
+import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
 import com.asdrucorp.intellip.language.snbt.SnbtDocument;
 import com.asdrucorp.intellip.language.snbt.SnbtNode;
 import com.mojang.brigadier.LiteralMessage;
@@ -150,6 +156,13 @@ public final class SnbtArgument extends TextArgument {
     @Override
     public <S> CompletableFuture<Suggestions> listSuggestions(CommandContext<S> context, SuggestionsBuilder builder) {
         String typed = builder.getRemaining();
+        ProjectSymbols symbols = context.getSource() instanceof ParseSource source ? source.symbols() : ProjectSymbols.EMPTY;
+        NbtType own = symbols.indexed() && role == Role.NBT
+                ? projectTarget(ArgumentContext.of(context, builder.getStart()), symbols) : null;
+        if (own != null && (pathMode || typed.startsWith("{"))) {
+            return suggest(pathMode ? NbtCompletion.path(typed, own, NbtSchemas.EMPTY)
+                    : NbtCompletion.snbt(typed, own, NbtSchemas.EMPTY), builder);
+        }
         if (nbt != null && (pathMode || typed.startsWith("{") || typed.startsWith("["))) {
             NbtTargets.Target target = NbtTargets.find(ArgumentContext.of(context, builder.getStart()), nbt.schemas(), pathMode);
             if (target != null) {
@@ -163,6 +176,53 @@ public final class SnbtArgument extends TextArgument {
             return Readers.suggest(List.of("{"), builder);
         }
         return Suggestions.empty();
+    }
+
+    /**
+     * What the project's own functions say this value holds: the parameters of a macro function called with
+     * {@code function <id> {…}}, or what is written to the storage of {@code … storage <id>} (its path, the compound merged
+     * into it, the value set at a path). Null when it is neither.
+     */
+    private NbtType projectTarget(ArgumentContext context, ProjectSymbols symbols) {
+        List<ArgumentContext.Parsed> before = context.before();
+        if (before.isEmpty()) {
+            return null;
+        }
+        ArgumentContext.Parsed last = before.getLast();
+        if (!pathMode && last.type() instanceof ResourceArgument resource
+                && DataPackLayout.FUNCTION.equals(resource.resourceKind()) && !last.text().startsWith("#")) {
+            var parameters = symbols.macroParameters(RegistryData.normalize(last.text()));
+            if (parameters.isEmpty()) {
+                return null;
+            }
+            NbtType.Compound compound = new NbtType.Compound(false, false);
+            parameters.forEach(name -> compound.put(name, NbtType.ANY));
+            return compound;
+        }
+        for (int i = before.size() - 2; i >= 0; i--) {
+            if (!before.get(i).isLiteral("storage") || before.get(i + 1).type() == null) {
+                continue;
+            }
+            NbtType.Compound storage = symbols.storageType(RegistryData.normalize(before.get(i + 1).text()));
+            if (i + 1 == before.size() - 1) {
+                return storage;
+            }
+            if (pathMode) {
+                return null;
+            }
+            String path = null;
+            for (ArgumentContext.Parsed parsed : before.subList(i + 2, before.size())) {
+                if (parsed.type() instanceof SnbtArgument snbt && snbt.isPath()) {
+                    path = parsed.text();
+                }
+            }
+            if (path == null || !last.isLiteral("value")) {
+                return null;
+            }
+            NbtType at = NbtCompletion.typeAt(path, storage, NbtSchemas.EMPTY);
+            return at instanceof NbtType.Compound ? at : null;
+        }
+        return null;
     }
 
     /** Suggests {@code found} (offsets into the builder's remaining text), each with its type as the tooltip. */

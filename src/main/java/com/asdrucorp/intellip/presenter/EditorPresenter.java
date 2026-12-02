@@ -5,6 +5,7 @@ import com.asdrucorp.intellip.language.Diagnostic;
 import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
+import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.misode.JsonSync;
 import com.asdrucorp.intellip.pixelart.PixelArtFiles;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
@@ -122,6 +124,9 @@ public class EditorPresenter implements EditorTabsView.Listener {
         @Override
         public void onTextChanged(String newText) {
             text = newText;
+            if (file != null) {
+                textObserver.accept(file, newText);
+            }
             scheduleAnalysis(this);
             if (this == active) {
                 documentObserver.textChanged(newText);
@@ -236,7 +241,8 @@ public class EditorPresenter implements EditorTabsView.Listener {
     private volatile LanguageSupport baseSupport;
     private volatile Collection<String> dataPackFiles = List.of();
     private volatile Collection<String> assetFiles = List.of();
-    /** {@link #baseSupport} with {@link #dataPackFiles} and {@link #assetFiles}. */
+    private volatile ProjectSymbols symbols = ProjectSymbols.EMPTY;
+    /** {@link #baseSupport} with {@link #dataPackFiles}, {@link #assetFiles} and {@link #symbols}. */
     private volatile LanguageSupport projectSupport;
     /** The open documents in tab order. Changed on the UI thread, read by the analysis thread too. */
     private final List<Document> documents = new CopyOnWriteArrayList<>();
@@ -249,6 +255,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
     private Consumer<DocumentLink> linkObserver = link -> { };
     private Consumer<String> messageObserver = message -> { };
     private Consumer<Path> newFileObserver = folder -> { };
+    private BiConsumer<Path, String> textObserver = (file, text) -> { };
     private Runnable tabsObserver = () -> { };
     private DocumentObserver documentObserver = new DocumentObserver() {
         @Override
@@ -437,7 +444,13 @@ public class EditorPresenter implements EditorTabsView.Listener {
                 continue;
             }
             affected = true;
+            if (document.view != null) {
+                textObserver.accept(current, null);
+            }
             document.file = to.resolve(from.relativize(current).toString());
+            if (document.view != null) {
+                textObserver.accept(document.file, document.text);
+            }
             document.showTab();
             if (document.view != null) {
                 // A rename can change the language (tick.txt -> tick.mcfunction) or the kind (moved into loot_table/).
@@ -535,6 +548,78 @@ public class EditorPresenter implements EditorTabsView.Listener {
         byView(tab).map(document -> document.file).map(Path::getParent).ifPresent(newFileObserver);
     }
 
+    /**
+     * Follows the text of every open file: called with the new text on each edit and when a file opens or moves in, and
+     * with null when its tab closes or it moves away (the disk counts again). Called on the UI thread.
+     */
+    public void setTextObserver(BiConsumer<Path, String> observer) {
+        this.textObserver = observer;
+    }
+
+    /**
+     * The objectives, tags, storages and macro parameters of the open project changed: completion and checks of every tab
+     * follow. Must be called on the UI thread.
+     */
+    public void setSymbols(ProjectSymbols projectSymbols) {
+        symbols = projectSymbols;
+        LanguageSupport base = baseSupport;
+        if (base == null) {
+            return;
+        }
+        projectSupport = withProjectFiles(base);
+        updateLanguages();
+        documents.stream().filter(document -> document.view != null).forEach(this::scheduleAnalysis);
+    }
+
+    /**
+     * The link at the caret of the active tab ({@link LanguageSupport#linkAt}), for Find Usages; empty when there is none
+     * or no text tab is active.
+     */
+    public Optional<DocumentLink> linkAtCaret() {
+        Document current = active;
+        if (current == null || current.view == null || current.language == null) {
+            return Optional.empty();
+        }
+        int offset = offsetOf(current.text, current.line, current.column);
+        if (offset < 0) {
+            return Optional.empty();
+        }
+        Optional<DocumentLink> link = current.language.linkAt(current.text, offset);
+        // The caret right after a name still means that name.
+        return link.isPresent() || offset == 0 ? link : current.language.linkAt(current.text, offset - 1);
+    }
+
+    /**
+     * Selects {@code length} characters from {@code column} (0-based) of {@code line} (0-based) in the active document.
+     * Must be called on the UI thread.
+     */
+    public void select(int line, int column, int length) {
+        Document current = active;
+        if (current == null || current.view == null) {
+            return;
+        }
+        int offset = offsetOf(current.text, line + 1, column + 1);
+        if (offset < 0) {
+            return;
+        }
+        current.view.goToLine(line + 1);
+        current.view.select(offset, Math.min(current.text.length(), offset + length));
+    }
+
+    /** The offset of a 1-based line and column in {@code text}, or -1 when there is no such line. */
+    private static int offsetOf(String text, int line, int column) {
+        int offset = 0;
+        for (int i = 1; i < line; i++) {
+            int newline = text.indexOf('\n', offset);
+            if (newline < 0) {
+                return -1;
+            }
+            offset = newline + 1;
+        }
+        int lineEnd = text.indexOf('\n', offset);
+        return Math.min(offset + Math.max(0, column - 1), lineEnd < 0 ? text.length() : lineEnd);
+    }
+
     /** Receives the folder of the tab on which the user chose New File. */
     public void setNewFileObserver(Consumer<Path> observer) {
         this.newFileObserver = observer;
@@ -560,6 +645,9 @@ public class EditorPresenter implements EditorTabsView.Listener {
     }
 
     private void remove(Document document) {
+        if (document.file != null && document.view != null) {
+            textObserver.accept(document.file, null);
+        }
         documents.remove(document);
         view.closeTab(document.tab);
         tabsObserver.run();
@@ -576,6 +664,9 @@ public class EditorPresenter implements EditorTabsView.Listener {
         updateLanguage(document);
         editor.setText(text);
         documents.add(index, document);
+        if (file != null) {
+            textObserver.accept(file, text);
+        }
         scheduleAnalysis(document);
         return document;
     }
@@ -704,7 +795,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
     }
 
     private LanguageSupport withProjectFiles(LanguageSupport base) {
-        return base.withDataPackFiles(dataPackFiles).withResourcePackFiles(assetFiles);
+        return base.withDataPackFiles(dataPackFiles).withResourcePackFiles(assetFiles).withSymbols(symbols);
     }
 
     @EventListener
@@ -733,11 +824,14 @@ public class EditorPresenter implements EditorTabsView.Listener {
                 }
                 stale.stale = false;
                 List<Diagnostic> diagnostics = stale.language.diagnose(stale.text);
+                // Weak warnings are hints, not problems.
+                int problems = (int) diagnostics.stream()
+                        .filter(diagnostic -> diagnostic.severity() != Diagnostic.Severity.WEAK_WARNING).count();
                 ui.execute(() -> {
                     stale.view.showDiagnostics(diagnostics);
-                    stale.problems = diagnostics.size();
+                    stale.problems = problems;
                     if (stale == active) {
-                        problemObserver.accept(diagnostics.size());
+                        problemObserver.accept(problems);
                     }
                 });
             }

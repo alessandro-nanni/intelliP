@@ -19,6 +19,7 @@ final class DiagnosticsParser extends AbstractParser {
 
     private volatile List<Diagnostic> diagnostics = List.of();
     private volatile Color color = Color.RED;
+    private volatile Color weakColor = Color.GRAY;
 
     void setDiagnostics(List<Diagnostic> diagnostics) {
         this.diagnostics = List.copyOf(diagnostics);
@@ -26,6 +27,11 @@ final class DiagnosticsParser extends AbstractParser {
 
     void setColor(Color color) {
         this.color = color;
+    }
+
+    /** The squiggle of weak warnings: a hint, quieter than a warning. */
+    void setWeakColor(Color weakColor) {
+        this.weakColor = weakColor;
     }
 
     @Override
@@ -39,9 +45,12 @@ final class DiagnosticsParser extends AbstractParser {
             int end = Math.min(diagnostic.end(), length);
             DefaultParserNotice notice = new DefaultParserNotice(this, diagnostic.message(), diagnostic.line(),
                     diagnostic.start(), Math.max(1, end - diagnostic.start()));
-            notice.setLevel(diagnostic.severity() == Diagnostic.Severity.ERROR
-                    ? ParserNotice.Level.ERROR : ParserNotice.Level.WARNING);
-            notice.setColor(color);
+            notice.setLevel(switch (diagnostic.severity()) {
+                case ERROR -> ParserNotice.Level.ERROR;
+                case WARNING -> ParserNotice.Level.WARNING;
+                case WEAK_WARNING -> ParserNotice.Level.INFO;
+            });
+            notice.setColor(diagnostic.severity() == Diagnostic.Severity.WEAK_WARNING ? weakColor : color);
             result.addNotice(notice);
         }
         return result;

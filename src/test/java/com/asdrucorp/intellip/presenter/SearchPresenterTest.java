@@ -100,12 +100,29 @@ class SearchPresenterTest {
         assertThat(Files.readString(file)).isEqualTo("foo");
     }
 
+    @Test
+    void usagesShowAsGivenAndQueriesDoNotReplaceThem() {
+        SearchView.Result usage = new SearchView.Result(root.resolve("a.mcfunction"), "a.mcfunction", 3, "kill @s", 5, 7);
+        presenter.showUsages("Usages of tag 'boss'", List.of(usage));
+        assertThat(view.title).isEqualTo("Usages of tag 'boss'");
+        assertThat(view.results).containsExactly(usage);
+        assertThat(view.summary).isEqualTo("1 usage");
+
+        presenter.onQueryChanged(SearchView.Mode.USAGES, plain(""));
+        assertThat(view.results).containsExactly(usage);
+
+        presenter.onResultActivated(SearchView.Mode.USAGES, usage);
+        assertThat(view.closed).isFalse();
+        assertThat(host.opened).hasSize(1);
+    }
+
     private static final class FakeView implements SearchView {
         List<Result> results = new ArrayList<>();
         String summary = "";
         boolean closed;
         boolean confirmAnswer = true;
         String confirmMessage;
+        String title;
 
         @Override
         public void setListener(Listener listener) {
@@ -124,6 +141,12 @@ class SearchPresenterTest {
         public void showResults(List<Result> results, String summary) {
             this.results = results;
             this.summary = summary;
+        }
+
+        @Override
+        public void showUsages(String title, List<Result> results, String summary) {
+            this.title = title;
+            showResults(results, summary);
         }
 
         @Override

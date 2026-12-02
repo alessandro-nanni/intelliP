@@ -363,6 +363,49 @@
               }
             }
           }
+        },
+        "modify": {
+          "type": "literal",
+          "children": {
+            "storage": {
+              "type": "literal",
+              "children": {
+                "target": {
+                  "type": "argument", "parser": "minecraft:resource_location",
+                  "children": {
+                    "targetPath": {
+                      "type": "argument", "parser": "minecraft:nbt_path",
+                      "children": {
+                        "set": {
+                          "type": "literal",
+                          "children": {
+                            "value": {
+                              "type": "literal",
+                              "children": { "value": { "type": "argument", "parser": "minecraft:nbt_tag", "executable": true } }
+                            },
+                            "from": {
+                              "type": "literal",
+                              "children": {
+                                "storage": {
+                                  "type": "literal",
+                                  "children": {
+                                    "source": {
+                                      "type": "argument", "parser": "minecraft:resource_location", "executable": true,
+                                      "children": { "sourcePath": { "type": "argument", "parser": "minecraft:nbt_path", "executable": true } }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

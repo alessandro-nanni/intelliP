@@ -243,6 +243,10 @@ public class MainFrame extends JFrame implements MainView {
         goToFile.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
         goToFile.addActionListener(_ -> listener.onGoToFileRequested());
         edit.add(goToFile);
+        JMenuItem findUsages = new JMenuItem("Find Usages");
+        findUsages.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F7, InputEvent.ALT_DOWN_MASK));
+        findUsages.addActionListener(_ -> listener.onFindUsagesRequested());
+        edit.add(findUsages);
 
         JMenu view = new JMenu("View");
         view.setMnemonic('V');

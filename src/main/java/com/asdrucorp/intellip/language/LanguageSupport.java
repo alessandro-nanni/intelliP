@@ -1,5 +1,8 @@
 package com.asdrucorp.intellip.language;
 
+import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
+import com.asdrucorp.intellip.language.symbol.SymbolUse;
+
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -77,10 +80,26 @@ public interface LanguageSupport {
     }
 
     /**
+     * This language support, also knowing the objectives, tags, storages and macro parameters the project's functions
+     * name: they are completed, and an objective nobody creates is worth a weak warning.
+     */
+    default LanguageSupport withSymbols(ProjectSymbols symbols) {
+        return this;
+    }
+
+    /**
+     * The objectives, tags, storages, storage paths and macro parameters {@code text} names, offsets absolute. Empty for
+     * languages other than functions.
+     */
+    default List<SymbolUse> symbols(String text) {
+        return List.of();
+    }
+
+    /**
      * The language support of the same Minecraft version for the file at {@code path}: functions for
      * {@code .mcfunction}, JSON for {@code .json} and {@code .mcmeta} (knowing, from the path, whether the file is an
      * advancement, a loot table, a block tag …), plain text for anything else. The project files given to
-     * {@link #withDataPackFiles} carry over.
+     * {@link #withDataPackFiles} and the symbols of {@link #withSymbols} carry over.
      *
      * @param path the file's path, absolute or relative, either separator; null for a document without a file (functions)
      */

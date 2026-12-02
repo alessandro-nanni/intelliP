@@ -328,6 +328,20 @@ public final class NbtCompletion {
         return problems;
     }
 
+    /**
+     * The keys a path names, in order, a step into a list as {@code null}: {@code Items[0].id} → {@code Items}, null,
+     * {@code id}. Filters ({@code {a:1}}) are skipped; an empty last key (text ending in {@code .}) is left out.
+     */
+    public static List<String> pathKeys(String text) {
+        List<String> keys = new ArrayList<>();
+        for (Segment segment : parsePath(text).segments()) {
+            if (segment.key() == null || !segment.key().isEmpty()) {
+                keys.add(segment.key());
+            }
+        }
+        return keys;
+    }
+
     /** What the path text names inside {@code root}: the type at its end, or null when unknown. */
     public static NbtType typeAt(String text, NbtType root, NbtSchemas schemas) {
         List<Step> steps = new ArrayList<>();

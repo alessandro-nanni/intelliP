@@ -1,7 +1,10 @@
 package com.asdrucorp.intellip.language.argument;
 
+import com.asdrucorp.intellip.language.ParseSource;
 import com.asdrucorp.intellip.language.TokenKind;
 import com.asdrucorp.intellip.language.TokenSink;
+import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
+import com.asdrucorp.intellip.language.symbol.SymbolKind;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -89,7 +92,8 @@ public final class EntityArgument extends TextArgument {
             if (Readers.findGroupEnd(typed, 2, typed.length()) >= 0) {
                 return builder.buildFuture();
             }
-            return suggestOption(builder, typed);
+            ProjectSymbols symbols = context.getSource() instanceof ParseSource source ? source.symbols() : ProjectSymbols.EMPTY;
+            return suggestOption(builder, typed, symbols);
         }
         List<String> candidates = new ArrayList<>(SELECTORS);
         if (allowWildcard) {
@@ -98,8 +102,21 @@ public final class EntityArgument extends TextArgument {
         return Readers.suggest(candidates, builder);
     }
 
-    /** Suggests an option key, or a value for {@code type=}, {@code sort=} and {@code gamemode=}. */
-    private CompletableFuture<Suggestions> suggestOption(SuggestionsBuilder builder, String typed) {
+    /**
+     * Suggests an option key, or a value for {@code type=}, {@code sort=}, {@code gamemode=}, {@code tag=} (the project's
+     * tags) and the objectives inside {@code scores={…}}.
+     */
+    private CompletableFuture<Suggestions> suggestOption(SuggestionsBuilder builder, String typed, ProjectSymbols symbols) {
+        int scores = openScores(typed);
+        if (scores >= 0) {
+            int scoreSeparator = Math.max(typed.lastIndexOf('{'), typed.lastIndexOf(','));
+            String score = typed.substring(scoreSeparator + 1);
+            if (score.indexOf('=') >= 0) {
+                return builder.buildFuture();
+            }
+            SuggestionsBuilder names = builder.createOffset(builder.getStart() + scoreSeparator + 1 + leadingSpaces(score));
+            return Readers.suggest(symbols.names(SymbolKind.OBJECTIVE), names);
+        }
         int separator = Math.max(typed.lastIndexOf('['), typed.lastIndexOf(','));
         String segment = typed.substring(separator + 1);
         int eq = segment.indexOf('=');
@@ -117,8 +134,25 @@ public final class EntityArgument extends TextArgument {
             case "type" -> Readers.suggest(entityTypes, values);
             case "sort" -> Readers.suggest(SORTS, values);
             case "gamemode" -> Readers.suggest(GAMEMODES, values);
+            case "tag" -> Readers.suggest(symbols.names(SymbolKind.TAG), values);
             default -> values.buildFuture();
         };
+    }
+
+    /** Where the objectives of an unclosed {@code scores={} at the end of {@code typed} start, or -1. */
+    private static int openScores(String typed) {
+        int scores = typed.lastIndexOf("scores");
+        if (scores < 0) {
+            return -1;
+        }
+        int i = scores + "scores".length();
+        while (i < typed.length() && (Readers.isWhitespace(typed.charAt(i)) || typed.charAt(i) == '=')) {
+            i++;
+        }
+        if (i >= typed.length() || typed.charAt(i) != '{' || typed.indexOf('}', i) >= 0) {
+            return -1;
+        }
+        return i + 1;
     }
 
     private static int leadingSpaces(String s) {

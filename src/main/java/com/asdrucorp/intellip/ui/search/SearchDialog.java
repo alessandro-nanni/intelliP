@@ -51,6 +51,7 @@ public class SearchDialog extends JDialog implements SearchView {
     private final JTextField replacement = new JTextField(32);
     private final JButton replaceAll = new JButton("Replace All");
     private final JPanel replaceRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+    private final JPanel queryRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
     private final ResultModel model = new ResultModel();
     private final JList<Result> results = new JList<>(model);
     private final JLabel summary = new JLabel(" ");
@@ -72,7 +73,6 @@ public class SearchDialog extends JDialog implements SearchView {
         JPanel modes = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         modes.add(textMode);
         modes.add(filesMode);
-        JPanel queryRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         queryRow.add(query);
         queryRow.add(matchCase);
         queryRow.add(wholeWord);
@@ -164,6 +164,19 @@ public class SearchDialog extends JDialog implements SearchView {
     }
 
     @Override
+    public void showUsages(String title, List<Result> rows, String message) {
+        if (!isVisible()) {
+            setLocationRelativeTo(getOwner());
+        }
+        showMode(Mode.USAGES);
+        setTitle(title);
+        showResults(rows, message);
+        setVisible(true);
+        toFront();
+        results.requestFocusInWindow();
+    }
+
+    @Override
     public void close() {
         setVisible(false);
     }
@@ -178,6 +191,7 @@ public class SearchDialog extends JDialog implements SearchView {
         mode = requested;
         textMode.setSelected(requested == Mode.TEXT);
         filesMode.setSelected(requested == Mode.FILES);
+        queryRow.setVisible(requested != Mode.USAGES);
         replaceRow.setVisible(requested == Mode.TEXT);
         matchCase.setVisible(requested == Mode.TEXT);
         wholeWord.setVisible(requested == Mode.TEXT);

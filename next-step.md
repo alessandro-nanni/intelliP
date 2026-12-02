@@ -96,6 +96,9 @@ parameters.
   `function ns:macro {…}` (this replaces the "Suggest macro parameter names" task); warn about an objective used but
   never created (as a weak warning); go to definition; find usages.
 - Done when completion and Ctrl+click work for all four, with presenter tests using fake views.
+- Done, see CLAUDE.md (Tracking across files). Not covered yet: symbols inside macro lines other than `$(name)`
+  (macro lines are not parsed), `function … with storage` paths as macro arguments, warnings for tags or storages read
+  but never written, rename.
 
 ## 7. Edge cases and regression safety `Sonnet`
 

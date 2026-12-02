@@ -8,6 +8,11 @@ import com.asdrucorp.intellip.language.argument.SnbtArgument;
 import com.asdrucorp.intellip.language.argument.TokenSpanException;
 import com.asdrucorp.intellip.language.json.JsonLanguageSupport;
 import com.asdrucorp.intellip.language.json.JsonResources;
+import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
+import com.asdrucorp.intellip.language.symbol.SymbolCollector;
+import com.asdrucorp.intellip.language.symbol.SymbolKey;
+import com.asdrucorp.intellip.language.symbol.SymbolKind;
+import com.asdrucorp.intellip.language.symbol.SymbolUse;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ImmutableStringReader;
 import com.mojang.brigadier.ParseResults;
@@ -35,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -51,7 +57,7 @@ import java.util.stream.Collectors;
 public final class McFunctionLanguageSupport implements LanguageSupport {
 
     private static final int CACHE_SIZE = 2048;
-    private static final LineAnalysis EMPTY = new LineAnalysis(List.of(), null, List.of(), List.of());
+    private static final LineAnalysis EMPTY = new LineAnalysis(List.of(), null, List.of(), List.of(), List.of());
 
     private final CommandGrammar grammar;
     private final CommandDispatcher<ParseSource> dispatcher;
@@ -65,6 +71,10 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     private final JsonResources json;
     /** The project's resource pack files, relative to {@code assets/}: JSON files link to and suggest them. */
     private final DataPackContents assets;
+    /** What the project's functions say about objectives, tags, storages and macros: completion and checks use it. */
+    private final ProjectSymbols symbols;
+    /** The id of the function this support is for ({@link #forFile}), or null: the scope of its {@code $(name)}. */
+    private final String ownFunction;
     /** Shared by every {@link #withDataPackFiles} copy: line analysis does not depend on the resources. */
     private final Map<String, LineAnalysis> cache;
 
@@ -77,7 +87,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     }
 
     public McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, JsonResources json) {
-        this(grammar, builtIn, json, DataPackContents.EMPTY, DataPackContents.EMPTY, Collections.synchronizedMap(
+        this(grammar, builtIn, json, DataPackContents.EMPTY, DataPackContents.EMPTY, ProjectSymbols.EMPTY, null,
+                Collections.synchronizedMap(
                 new LinkedHashMap<>(256, 0.75f, true) {
                     @Override
                     protected boolean removeEldestEntry(Map.Entry<String, LineAnalysis> eldest) {
@@ -87,15 +98,17 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     }
 
     private McFunctionLanguageSupport(CommandGrammar grammar, DataResources builtIn, JsonResources json,
-                                      DataPackContents project, DataPackContents assets,
-                                      Map<String, LineAnalysis> cache) {
+                                      DataPackContents project, DataPackContents assets, ProjectSymbols symbols,
+                                      String ownFunction, Map<String, LineAnalysis> cache) {
         this.grammar = grammar;
         this.dispatcher = grammar.dispatcher();
         this.builtIn = builtIn;
         this.json = json;
         this.project = project;
         this.assets = assets;
-        this.completionSource = new ParseSource(builtIn.plus(project));
+        this.symbols = symbols;
+        this.ownFunction = ownFunction;
+        this.completionSource = new ParseSource(builtIn.plus(project), symbols);
         this.cache = cache;
     }
 
@@ -104,7 +117,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         if (dataPackFiles.isEmpty() && project.isEmpty()) {
             return this;
         }
-        return new McFunctionLanguageSupport(grammar, builtIn, json, DataPackContents.of(dataPackFiles), assets, cache);
+        return new McFunctionLanguageSupport(grammar, builtIn, json, DataPackContents.of(dataPackFiles), assets, symbols,
+                ownFunction, cache);
     }
 
     @Override
@@ -112,18 +126,38 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         if (assetFiles.isEmpty() && assets.isEmpty()) {
             return this;
         }
-        return new McFunctionLanguageSupport(grammar, builtIn, json, project, DataPackContents.of(assetFiles), cache);
+        return new McFunctionLanguageSupport(grammar, builtIn, json, project, DataPackContents.of(assetFiles), symbols,
+                ownFunction, cache);
+    }
+
+    @Override
+    public McFunctionLanguageSupport withSymbols(ProjectSymbols projectSymbols) {
+        if (projectSymbols.equals(symbols)) {
+            return this;
+        }
+        return new McFunctionLanguageSupport(grammar, builtIn, json, project, assets, projectSymbols, ownFunction, cache);
+    }
+
+    /** This support for the function {@code id} ({@code my_pack:spawn}), or for no function file when null. */
+    private McFunctionLanguageSupport forFunction(String id) {
+        if (Objects.equals(id, ownFunction)) {
+            return this;
+        }
+        return new McFunctionLanguageSupport(grammar, builtIn, json, project, assets, symbols, id, cache);
     }
 
     @Override
     public LanguageSupport forFile(String path) {
         if (path == null) {
-            return this;
+            return forFunction(null);
         }
         String normalized = path.replace('\\', '/');
         String name = normalized.substring(normalized.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
         if (name.endsWith(".mcfunction")) {
-            return this;
+            DataPackLayout layout = builtIn.layout();
+            return forFunction(layout.dataPath(normalized).flatMap(layout::locate)
+                    .filter(file -> !file.tag() && DataPackLayout.FUNCTION.equals(file.kind().id()))
+                    .map(DataPackLayout.ResourceFile::id).orElse(null));
         }
         if (name.endsWith(".json") || name.endsWith(".mcmeta")) {
             DataPackLayout layout = builtIn.layout();
@@ -145,11 +179,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
     }
 
     /**
-     * Tokens, the first problem, the resource references and the warnings of one line (what the game accepts but
-     * ignores). Offsets are line-relative.
+     * Tokens, the first problem, the resource references, the warnings of one line (what the game accepts but ignores) and
+     * the objectives, tags, storages and macro parameters it names. Offsets are line-relative.
      */
     record LineAnalysis(List<SemanticToken> tokens, Problem problem, List<Reference> references,
-                        List<Problem> warnings) {
+                        List<Problem> warnings, List<SymbolUse> symbols) {
     }
 
     /** A parsed argument that names a data pack resource of {@code kind}: the id, with its {@code #} if a tag. */
@@ -186,14 +220,26 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
             if (line.endsWith("\r")) {
                 line = line.substring(0, line.length() - 1);
             }
-            Problem problem = analyze(line).problem();
+            LineAnalysis analysis = analyze(line);
+            Problem problem = analysis.problem();
             if (problem != null) {
                 diagnostics.add(new Diagnostic(lineIndex, lineStart + problem.start(), lineStart + problem.end(),
                         problem.message(), Diagnostic.Severity.ERROR));
             }
-            for (Problem warning : analyze(line).warnings()) {
+            for (Problem warning : analysis.warnings()) {
                 diagnostics.add(new Diagnostic(lineIndex, lineStart + warning.start(), lineStart + warning.end(),
                         warning.message(), Diagnostic.Severity.WARNING));
+            }
+            if (symbols.indexed()) {
+                for (SymbolUse use : analysis.symbols()) {
+                    SymbolKey key = use.key();
+                    if (key.kind() == SymbolKind.OBJECTIVE && !use.definition()
+                            && !symbols.isDefined(SymbolKind.OBJECTIVE, key.name())) {
+                        diagnostics.add(new Diagnostic(lineIndex, lineStart + use.start(), lineStart + use.end(),
+                                "Objective '" + key.name() + "' is never created in this project (scoreboard objectives add)",
+                                Diagnostic.Severity.WEAK_WARNING));
+                    }
+                }
             }
             if (newline < 0) {
                 break;
@@ -223,11 +269,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         char c = line.charAt(first);
         if (c == '#') {
             tokens.token(first, line.length(), TokenKind.COMMENT);
-            return new LineAnalysis(tokens.build(), null, List.of(), List.of());
+            return new LineAnalysis(tokens.build(), null, List.of(), List.of(), List.of());
         }
         if (c == '$') {
             FallbackLexer.lexMacroLine(line, first, last, tokens);
-            return new LineAnalysis(tokens.build(), null, List.of(), List.of());
+            return new LineAnalysis(tokens.build(), null, List.of(), List.of(), SymbolCollector.macroParameters(line));
         }
 
         Problem slashProblem = null;
@@ -254,7 +300,70 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                 problem = new Problem(commandStart + relative.start(), commandStart + relative.end(), relative.message());
             }
         }
-        return new LineAnalysis(tokens.build(), problem, List.copyOf(references), List.copyOf(warnings));
+        List<SymbolUse> named = SymbolCollector.collect(line, symbolSegments(parse, commandStart));
+        return new LineAnalysis(tokens.build(), problem, List.copyOf(references), List.copyOf(warnings), named);
+    }
+
+    /** The parsed nodes of each command context, with line offsets, for {@link SymbolCollector}. */
+    private List<List<SymbolCollector.Node>> symbolSegments(ParseResults<ParseSource> parse, int offset) {
+        List<List<SymbolCollector.Node>> segments = new ArrayList<>();
+        for (CommandContextBuilder<ParseSource> context = parse.getContext(); context != null; context = context.getChild()) {
+            segments.add(symbolNodes(context.getNodes(), offset, Integer.MAX_VALUE));
+        }
+        return segments;
+    }
+
+    /** The parsed nodes that end at or before {@code before} (relative to the parsed text), with {@code offset} added. */
+    private List<SymbolCollector.Node> symbolNodes(List<ParsedCommandNode<ParseSource>> nodes, int offset, int before) {
+        List<SymbolCollector.Node> found = new ArrayList<>();
+        for (ParsedCommandNode<ParseSource> parsed : nodes) {
+            if (parsed.getRange().getEnd() > before) {
+                continue;
+            }
+            int start = offset + parsed.getRange().getStart();
+            int end = offset + parsed.getRange().getEnd();
+            switch (parsed.getNode()) {
+                case LiteralCommandNode<ParseSource> literal ->
+                        found.add(SymbolCollector.Node.literal(literal.getLiteral(), start, end));
+                case ArgumentCommandNode<ParseSource, ?> argument -> found.add(SymbolCollector.Node.argument(
+                        argument.getName(), grammar.parserId(argument.getType()), argument.getType(), start, end));
+                default -> {
+                }
+            }
+        }
+        return found;
+    }
+
+    @Override
+    public List<SymbolUse> symbols(String text) {
+        List<SymbolUse> found = new ArrayList<>();
+        int lineStart = 0;
+        while (lineStart <= text.length()) {
+            int newline = text.indexOf('\n', lineStart);
+            String line = text.substring(lineStart, newline < 0 ? text.length() : newline);
+            if (line.endsWith("\r")) {
+                line = line.substring(0, line.length() - 1);
+            }
+            for (SymbolUse use : analyze(line).symbols()) {
+                SymbolUse scoped = scoped(use);
+                if (scoped != null) {
+                    found.add(scoped.shift(lineStart));
+                }
+            }
+            if (newline < 0) {
+                break;
+            }
+            lineStart = newline + 1;
+        }
+        return found;
+    }
+
+    /** A macro parameter of a {@code $} line belongs to this function; without one it is dropped. */
+    private SymbolUse scoped(SymbolUse use) {
+        if (use.key().kind() != SymbolKind.MACRO || !use.key().scope().isEmpty()) {
+            return use;
+        }
+        return ownFunction == null ? null : use.withScope(ownFunction);
     }
 
     /** Emits tokens for every parsed node; returns the line offset where parsed text ends. */
@@ -396,6 +505,14 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                         DocumentLink.Root.DATA, false)) : Optional.empty();
             }
         }
+        for (SymbolUse use : analyze(line).symbols()) {
+            SymbolUse scoped = scoped(use);
+            if (scoped != null && scoped.key().kind() != SymbolKind.STORAGE_PATH
+                    && use.start() <= column && column < use.end()) {
+                return Optional.of(DocumentLink.symbol(lineStart + use.start(), lineStart + use.end(), scoped.key(),
+                        scoped.definition()));
+            }
+        }
         return translationLinkAt(line, column, lineStart);
     }
 
@@ -487,16 +604,23 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
 
         List<Suggestion> suggestions = new ArrayList<>();
         Map<Suggestion, CommandNode<ParseSource>> producers = new LinkedHashMap<>();
+        List<SymbolCollector.Node> before = symbolNodes(parse.getContext().getLastChild().getNodes(), 0, start);
         for (CommandNode<ParseSource> child : parent.getChildren()) {
-            Suggestions result;
+            List<Suggestions> results = new ArrayList<>();
             try {
-                result = child.listSuggestions(context, new SuggestionsBuilder(typed, typedLower, start)).join();
+                results.add(child.listSuggestions(context, new SuggestionsBuilder(typed, typedLower, start)).join());
+                Collection<String> names = symbolNames(before, child);
+                if (!names.isEmpty()) {
+                    results.add(Readers.suggest(names, new SuggestionsBuilder(typed, typedLower, start)).join());
+                }
             } catch (CommandSyntaxException | RuntimeException e) {
                 continue;
             }
-            for (Suggestion suggestion : result.getList()) {
-                suggestions.add(suggestion);
-                producers.putIfAbsent(suggestion, child);
+            for (Suggestions result : results) {
+                for (Suggestion suggestion : result.getList()) {
+                    suggestions.add(suggestion);
+                    producers.putIfAbsent(suggestion, child);
+                }
             }
         }
         if (suggestions.isEmpty()) {
@@ -519,6 +643,23 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         List<CompletionItem> sorted = new ArrayList<>(items.values());
         sorted.sort(Comparator.comparing(CompletionItem::label, String.CASE_INSENSITIVE_ORDER));
         return new CompletionResult(lineStart + commandStart + replaceStart, List.copyOf(sorted));
+    }
+
+    /** The project's names {@code child} reads: objectives, tags or storages, from what the functions mention. */
+    private Collection<String> symbolNames(List<SymbolCollector.Node> before, CommandNode<ParseSource> child) {
+        if (!(child instanceof ArgumentCommandNode<ParseSource, ?> argument)) {
+            return List.of();
+        }
+        SymbolCollector.Completion completion = SymbolCollector.completes(before, argument.getName(),
+                grammar.parserId(argument.getType()));
+        if (completion == null) {
+            return List.of();
+        }
+        if (completion.undefinedOnly()) {
+            return symbols.names(completion.kind()).stream()
+                    .filter(name -> !symbols.isDefined(completion.kind(), name)).toList();
+        }
+        return symbols.names(completion.kind());
     }
 
     private CompletionItem toItem(String label, String insert, CommandNode<ParseSource> producer, boolean rootLevel) {

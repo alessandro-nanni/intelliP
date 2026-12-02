@@ -25,6 +25,9 @@ public interface MainView {
 
         /** Edit → Go to File… (Ctrl+Shift+N). */
         void onGoToFileRequested();
+
+        /** Edit → Find Usages (Alt+F7): of the objective, tag, storage or macro parameter at the caret. */
+        void onFindUsagesRequested();
     }
 
     void setListener(Listener listener);

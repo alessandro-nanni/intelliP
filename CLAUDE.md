@@ -92,6 +92,7 @@ com.asdrucorp.intellip
 │   ├── component/            ComponentInfo (what the text component codec accepts), ComponentChecker (SNBT tree → problems)
 │   ├── snbt/                 SnbtDocument (tolerant parser), SnbtNode (tree with offsets)
 │   ├── nbt/                  NbtType, NbtSchemas (+Codec: entity-nbt.json), NbtChecker (SNBT tree → warnings), NbtCompletion (keys at the caret, paths)
+│   ├── symbol/               SymbolCollector (parsed line → SymbolUse), ProjectSymbols (names, for completion), SymbolIndex (positions)
 │   ├── json/                 JsonLanguageSupport, JsonDocument (parser), JsonLexer, JsonSchema(Builder/Codec), Shape
 │   ├── lang/                 LangFile, LangDocument (smallest-edit writes), TranslationTable (resource pack lang files)
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
@@ -211,6 +212,14 @@ Rules. Hard constraints; check every change against them:
 - Function reference with no file still links (`DocumentLink.exists` false, not for `minecraft:` or tags): Ctrl+click asks to create it in pack of open file (`MainPresenter.offerToCreate`).
 - Tab in function argument (`LanguageSupport.functionWordAt`, `EditorView.Listener.onTabPressed`): `this` becomes open function's id, `/name` id of sibling function, created if missing.
 - View's `LinkGenerator` asks language port (Ctrl+hover underline, Ctrl+click) and sends click to `Listener.onLinkActivated`. `EditorPresenter` forwards to `MainPresenter`, which resolves path in project's packs (`DataPackIndexer.resolve`) and opens file. View does not resolve files.
+
+## Tracking across files (objectives, tags, storages, macro parameters)
+
+- Source is project itself: no file declares these. `SymbolCollector` reads them from Brigadier parse of each line (`LineAnalysis.symbols`, cached with line): `minecraft:objective` arguments, new name of `scoreboard objectives add` (definition), `tag <targets> add|remove` name (`add` defines), selector `tag=` and `scores={…}` keys, id after `storage` literal (definition when it is `target` of `data modify|merge` or `execute store`), path after it and keys of compound merged or `set value` into it (`STORAGE_PATH`, chains like `a.b[].c`), keys of `function <id> {…}` (macro arguments, scope = function id). `$(name)` in macro lines found lexically; scope is open file's function id (`forFile` of `.mcfunction` gives copy knowing it; no function file → dropped).
+- `presenter/SymbolIndexer` keeps `SymbolIndex` (every mention with file, line, columns): after every `DataPackIndexer` scan (`setScanListener`) it re-reads function files whose size or mtime changed; open tabs win over disk (`EditorPresenter.setTextObserver`, null when closed). Debounced, off EDT; grammar change re-reads all. Watcher reports only create/delete, so external edits show at next scan. Summary (`ProjectSymbols`: names, defined names, macro parameters, storage paths; no positions) goes to `EditorPresenter.setSymbols` → `LanguageSupport.withSymbols` only when it changed.
+- Completion: objectives, tags, storages where grammar reads them (`SymbolCollector.completes`; new objective name offers those used but never created), selector `tag=` / `scores={` (`EntityArgument` via `ParseSource.symbols`), storage paths and values (`SnbtArgument.projectTarget`: storage as `NbtType` from `ProjectSymbols.storageType`), macro argument keys inside `function ns:macro {…}`.
+- Objective used but never created anywhere in project: **weak warning** (`Diagnostic.Severity.WEAK_WARNING`, dim squiggle, not counted as problem). Only once project indexed (`ProjectSymbols.indexed`).
+- Every mention is link (`DocumentLink.Root.SYMBOL`, `symbol()`, `isDefinition()`; storage paths not). Ctrl+click goes to first definition (`MainPresenter.openSymbol`, `EditorPresenter.select`); on definition, or when nothing defines it, shows usages. Edit → Find Usages (Alt+F7) at caret (`EditorPresenter.linkAtCaret`). Usages show in search window, `SearchView.Mode.USAGES` (`SearchPresenter.showUsages`).
 
 ## JSON files (advancements, recipes, loot tables, tags, worldgen …)
 

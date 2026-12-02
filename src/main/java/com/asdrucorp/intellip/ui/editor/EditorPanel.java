@@ -302,6 +302,14 @@ public class EditorPanel extends JPanel implements EditorView {
     }
 
     @Override
+    public void select(int start, int end) {
+        int length = area.getDocument().getLength();
+        area.setCaretPosition(Math.clamp(start, 0, length));
+        area.moveCaretPosition(Math.clamp(end, 0, length));
+        area.requestFocusInWindow();
+    }
+
+    @Override
     public void setLanguageSupport(LanguageSupport languageSupport) {
         this.languageSupport = languageSupport;
         tokenMaker.setLanguageSupport(languageSupport);
@@ -345,6 +353,7 @@ public class EditorPanel extends JPanel implements EditorView {
     public void applyTheme(Theme theme) {
         EditorTheme.apply(theme, area, scrollPane.getGutter());
         diagnostics.setColor(EditorTheme.errorColor(theme));
+        diagnostics.setWeakColor(EditorTheme.dimForeground(theme));
         area.forceReparsing(diagnostics);
     }
 

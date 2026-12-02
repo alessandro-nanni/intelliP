@@ -203,7 +203,10 @@ class McFunctionLanguageSupportTest {
     @Test
     void forFilePicksTheLanguageOfTheFile() {
         assertThat(support.forFile(null)).isSameAs(support);
-        assertThat(support.forFile("C:\\p\\data\\demo\\function\\tick.mcfunction")).isSameAs(support);
+        // A function file gets a copy that knows its id (the scope of its macro parameters).
+        assertThat(support.forFile("C:\\p\\data\\demo\\function\\tick.mcfunction"))
+                .isInstanceOf(McFunctionLanguageSupport.class)
+                .satisfies(own -> assertThat(own.forFile(null).description()).isEqualTo(support.description()));
         assertThat(support.forFile("C:\\p\\data\\demo\\loot_table\\a.json"))
                 .isInstanceOf(com.asdrucorp.intellip.language.json.JsonLanguageSupport.class);
         assertThat(support.forFile("/p/pack.mcmeta"))

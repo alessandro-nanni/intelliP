@@ -6,7 +6,11 @@ package com.asdrucorp.intellip.language;
  */
 public record Diagnostic(int line, int start, int end, String message, Severity severity) {
 
-    public enum Severity { ERROR, WARNING }
+    /**
+     * How bad a problem is. A weak warning is a hint that may well be fine (an objective created by another pack or by
+     * hand), shown more quietly than a warning.
+     */
+    public enum Severity { ERROR, WARNING, WEAK_WARNING }
 
     public int length() {
         return end - start;

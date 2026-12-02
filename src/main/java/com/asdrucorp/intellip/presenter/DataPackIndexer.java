@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -36,6 +37,7 @@ public class DataPackIndexer implements AutoCloseable {
 
     private volatile Consumer<List<String>> listener = files -> { };
     private volatile Consumer<List<String>> assetListener = files -> { };
+    private volatile BiConsumer<List<Path>, List<String>> scanListener = (dataPacks, files) -> { };
     private volatile Path root;
     /** The data packs of the last scan of {@link #root}. */
     private volatile List<Path> packs = List.of();
@@ -74,6 +76,14 @@ public class DataPackIndexer implements AutoCloseable {
         this.assetListener = assetListener;
     }
 
+    /**
+     * Receives the data packs and their files (see {@link DataPackScanner.Result#files}) after <em>every</em> scan, changed
+     * or not, on the scanning thread: a scan also means something below the packs changed, which can be a file's contents.
+     */
+    public void setScanListener(BiConsumer<List<Path>, List<String>> scanListener) {
+        this.scanListener = scanListener;
+    }
+
     /** Indexes the project in {@code folder} and follows its changes. */
     public void open(Path folder) {
         root = folder.toAbsolutePath().normalize();
@@ -105,6 +115,7 @@ public class DataPackIndexer implements AutoCloseable {
         packs = result.packs();
         resourcePacks = result.resourcePacks();
         follow(current, result.directories());
+        scanListener.accept(result.packs(), result.files());
         List<String> assets = result.assetFiles();
         if (!assets.equals(publishedAssets)) {
             publishedAssets = assets;

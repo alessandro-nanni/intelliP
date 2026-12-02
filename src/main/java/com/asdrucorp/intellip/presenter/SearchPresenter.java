@@ -88,8 +88,18 @@ public class SearchPresenter implements SearchView.Listener {
         view.show(mode);
     }
 
+    /** Shows the mentions of a symbol: {@code results} as they are, titled {@code title}. Must be called on the UI thread. */
+    public void showUsages(String title, List<SearchView.Result> results) {
+        ++generation;
+        String summary = results.isEmpty() ? "No usages" : results.size() + (results.size() == 1 ? " usage" : " usages");
+        view.showUsages(title, results, summary);
+    }
+
     @Override
     public void onQueryChanged(SearchView.Mode mode, ProjectSearch.Query query) {
+        if (mode == SearchView.Mode.USAGES) {
+            return;
+        }
         int mine = ++generation;
         Optional<Path> root = host.root();
         if (root.isEmpty() || query.isEmpty()) {

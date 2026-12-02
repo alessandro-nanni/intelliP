@@ -11,8 +11,8 @@ import java.util.List;
  */
 public interface SearchView {
 
-    /** What the window searches for. */
-    enum Mode { TEXT, FILES }
+    /** What the window searches for; {@code USAGES} shows the mentions of a symbol it was given, with no query. */
+    enum Mode { TEXT, FILES, USAGES }
 
     /**
      * One result row. {@code line} is 1-based, 0 for a file name result. {@code start}/{@code end} delimit the match in
@@ -38,6 +38,12 @@ public interface SearchView {
     void show(Mode mode);
 
     void close();
+
+    /**
+     * Shows the window with fixed {@code results} and no query: the usages of a symbol, titled {@code title}. Typing a
+     * search switches back to the other modes.
+     */
+    void showUsages(String title, List<Result> results, String summary);
 
     /** Replaces the rows; {@code summary} is the line below them ("12 matches in 3 files", or why there are none). */
     void showResults(List<Result> results, String summary);

@@ -49,6 +49,11 @@ public interface EditorView extends TabView {
     /** Puts the caret at a document offset; out-of-range offsets are clamped. */
     void setCaret(int offset);
 
+    /** Selects {@code [start, end)}, the caret at {@code end}, scrolled into view. */
+    default void select(int start, int end) {
+        setCaret(end);
+    }
+
     /** Language port used synchronously for highlighting and completion. */
     void setLanguageSupport(LanguageSupport languageSupport);
 

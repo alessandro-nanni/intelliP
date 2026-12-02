@@ -3,6 +3,8 @@ package com.asdrucorp.intellip.presenter;
 import com.asdrucorp.intellip.IntelliPProperties;
 import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
+import com.asdrucorp.intellip.language.symbol.SymbolIndex;
+import com.asdrucorp.intellip.language.symbol.SymbolKey;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.minecraft.MinecraftDataStatusEvent;
 import com.asdrucorp.intellip.project.CreatedProject;
@@ -34,6 +36,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final SettingsPresenter settingsPresenter;
     private final SearchPresenter searchPresenter;
     private final DataPackIndexer dataPackIndexer;
+    private final SymbolIndexer symbolIndexer;
     private final RecentFolders recentFolders;
     private final LanguageSupportProvider languages;
     private final UiExecutor ui;
@@ -50,7 +53,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                          MisodePresenter misodePresenter, BlockbenchPresenter blockbenchPresenter,
                          TranslationPresenter translationPresenter,
                          SettingsPresenter settingsPresenter, SearchPresenter searchPresenter, DataPackIndexer dataPackIndexer,
-                         RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
+                         SymbolIndexer symbolIndexer, RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
                          AppLifecycle lifecycle, IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
         this.newProjectPresenter = newProjectPresenter;
@@ -62,6 +65,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         this.settingsPresenter = settingsPresenter;
         this.searchPresenter = searchPresenter;
         this.dataPackIndexer = dataPackIndexer;
+        this.symbolIndexer = symbolIndexer;
         this.recentFolders = recentFolders;
         this.languages = languages;
         this.ui = ui;
@@ -221,6 +225,9 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                 translationPresenter.textChanged(text);
             }
         });
+        editorPresenter.setTextObserver(symbolIndexer::documentChanged);
+        symbolIndexer.setListener(editorPresenter::setSymbols);
+        dataPackIndexer.setScanListener(symbolIndexer::projectScanned);
         editorPresenter.attach(view.editors());
         dataPackIndexer.setListener(files -> {
             editorPresenter.setDataPackFiles(files);
@@ -287,6 +294,13 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     }
 
     @Override
+    public void onFindUsagesRequested() {
+        editorPresenter.linkAtCaret().flatMap(DocumentLink::symbol).ifPresentOrElse(this::showUsages,
+                () -> view.setBackgroundStatus("Find Usages: put the caret on an objective, tag, storage or macro parameter",
+                        false));
+    }
+
+    @Override
     public void onExitRequested() {
         lifecycle.exit();
     }
@@ -321,6 +335,10 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
 
     /** Opens the file a Ctrl+clicked link points at, found in the open project's data or resource packs. */
     void openLink(DocumentLink link) {
+        if (link.root() == DocumentLink.Root.SYMBOL) {
+            link.symbol().ifPresent(key -> openSymbol(key, link.isDefinition()));
+            return;
+        }
         if (link.root() == DocumentLink.Root.TRANSLATION) {
             translationPresenter.translationKeyActivated(link.path());
             return;
@@ -334,6 +352,51 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         } else {
             view.setBackgroundStatus("Cannot find " + link.target() + " (" + link.displayPath() + ") in the project", false);
         }
+    }
+
+    /**
+     * Ctrl+click on an objective, tag, storage or macro parameter: goes to where the project creates it; on the mention
+     * that creates it, or when nothing does, shows its usages instead (like JetBrains on a declaration).
+     */
+    private void openSymbol(SymbolKey key, boolean definition) {
+        List<SymbolIndex.Occurrence> definitions = symbolIndexer.index().definitions(key);
+        if (definition || definitions.isEmpty()) {
+            if (definitions.isEmpty()) {
+                view.setBackgroundStatus("No function of the project creates the " + key.describe(), false);
+            }
+            showUsages(key);
+            return;
+        }
+        SymbolIndex.Occurrence target = definitions.getFirst();
+        openFile(target.file(), true);
+        if (sameFile(target.file(), editorPresenter.currentFile().orElse(null))) {
+            editorPresenter.select(target.line(), target.start(), target.end() - target.start());
+        }
+        if (definitions.size() > 1) {
+            view.setBackgroundStatus("The " + key.describe() + " is created in " + definitions.size()
+                    + " places; Alt+F7 lists them all", false);
+        }
+    }
+
+    /** Lists every mention of {@code key} in the search window. */
+    private void showUsages(SymbolKey key) {
+        Path root = projectTreePresenter.root().orElse(null);
+        List<SearchView.Result> results = symbolIndexer.index().usages(key).stream().map(occurrence -> {
+            String line = occurrence.lineText();
+            int indent = 0;
+            while (indent < occurrence.start() && Character.isWhitespace(line.charAt(indent))) {
+                indent++;
+            }
+            Path file = occurrence.file();
+            String location = root != null && file.startsWith(root) ? root.relativize(file).toString() : file.toString();
+            return new SearchView.Result(file, location.replace('\\', '/') + (occurrence.use().definition() ? "  (creates)" : ""),
+                    occurrence.line() + 1, line.substring(indent), occurrence.start() - indent, occurrence.end() - indent);
+        }).toList();
+        searchPresenter.showUsages("Usages of " + key.describe(), results);
+    }
+
+    private static boolean sameFile(Path a, Path b) {
+        return a != null && b != null && a.toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize());
     }
 
     /** The function a link names does not exist: asks, then creates it in the data pack of the open file and opens it. */
