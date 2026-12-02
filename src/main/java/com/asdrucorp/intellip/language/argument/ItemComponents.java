@@ -193,7 +193,7 @@ record ItemComponents(List<String> names, Map<String, CodecType> types, Componen
                 end = depth == 0 && (c == ',' || (predicate && c == '|'));
             }
             if (end) {
-                entry(line, start, Math.min(i, to), entries);
+                entry(line, start, i, entries);
                 start = i + 1;
             }
         }

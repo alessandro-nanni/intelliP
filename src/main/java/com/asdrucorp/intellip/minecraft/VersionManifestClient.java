@@ -31,8 +31,9 @@ public class VersionManifestClient {
 
     static final URI MANIFEST = URI.create("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
 
-    /** What the IDE needs to know about one game version. */
     /**
+     * What the IDE needs to know about one game version.
+     *
      * @param clientJar the official client jar, or null when the version has none; its assets and client code describe
      *                  resource packs
      */

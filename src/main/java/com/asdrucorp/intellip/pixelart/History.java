@@ -66,13 +66,6 @@ public final class History {
         return current();
     }
 
-    /** Forgets every state but the current one. */
-    public void reset(Sprite state) {
-        states.clear();
-        states.add(state);
-        position = 0;
-    }
-
     private void trim() {
         while (states.size() > 2 && ownPixels() > maxPixels) {
             states.removeFirst();

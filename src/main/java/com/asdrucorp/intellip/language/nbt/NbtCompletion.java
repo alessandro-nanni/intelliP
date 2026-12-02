@@ -146,11 +146,16 @@ public final class NbtCompletion {
                 }
             }
         }
+        return suggestAtEnd(frames, tokenStart >= 0 ? tokenStart : n, token, root, schemas);
+    }
+
+    /** What fits the innermost open bracket, once the whole text is read: {@code start} is where the replaced word starts. */
+    private static Suggestions suggestAtEnd(Deque<Frame> frames, int start, String token, NbtType root,
+                                            NbtSchemas schemas) {
         Frame top = frames.peek();
         if (top == null) {
             return Suggestions.NONE;
         }
-        int start = tokenStart >= 0 ? tokenStart : n;
         List<Step> steps = new ArrayList<>();
         frames.descendingIterator().forEachRemaining(frame -> {
             if (frame.step != null) {
@@ -253,7 +258,6 @@ public final class NbtCompletion {
                     segments.add(new Segment(null, i, Math.min(groupEnd, n)));
                 }
                 i = groupEnd;
-                open = false;
             }
             if (i < n && text.charAt(i) == '.') {
                 i++;

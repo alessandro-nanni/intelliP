@@ -301,9 +301,13 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         return (TabView) editors.get(index);
     }
 
+    private int indexOf(TabView editor) {
+        return editor instanceof JComponent component ? editors.indexOf(component) : -1;
+    }
+
     @Override
     public void setTab(TabView editor, String name, String tooltip, boolean deleted) {
-        int index = editors.indexOf(editor);
+        int index = indexOf(editor);
         if (index < 0) {
             return;
         }
@@ -315,7 +319,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
 
     @Override
     public void selectTab(TabView editor) {
-        int index = editors.indexOf(editor);
+        int index = indexOf(editor);
         if (index < 0) {
             return;
         }
@@ -330,7 +334,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
 
     @Override
     public void closeTab(TabView editor) {
-        int index = editors.indexOf(editor);
+        int index = indexOf(editor);
         if (index < 0) {
             return;
         }

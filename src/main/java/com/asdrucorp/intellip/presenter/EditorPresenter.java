@@ -408,14 +408,6 @@ public class EditorPresenter implements EditorTabsView.Listener {
         return target;
     }
 
-    /** Saves the active document if its text differs from what was last read or saved. */
-    public void saveIfModified() throws IOException {
-        Document current = active;
-        if (current != null && current.modified()) {
-            save(current);
-        }
-    }
-
     /** Saves {@code document} if modified; reports a failure and returns false. */
     private boolean saveQuietly(Document document) {
         if (!document.modified()) {

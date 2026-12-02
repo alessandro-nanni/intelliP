@@ -20,6 +20,7 @@ import com.asdrucorp.intellip.presenter.PixelEditorView.ToolState;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -111,7 +112,7 @@ public final class PixelEditorPresenter implements PixelEditorView.Listener {
 
     private static int darkest(List<Integer> palette) {
         return palette.stream().filter(color -> Colors.alpha(color) == 255)
-                .min((a, b) -> Double.compare(Colors.luma(a), Colors.luma(b))).orElse(0xFF000000);
+                .min(Comparator.comparingDouble(Colors::luma)).orElse(0xFF000000);
     }
 
     /** Writes the image and its sidecar to {@code png}. */

@@ -109,14 +109,6 @@ public final class SnbtArgument extends TextArgument {
     }
 
     /**
-     * What is only worth a warning in {@code line[start, end)}, the text this argument parsed: things the game accepts
-     * but ignores, such as a misspelled key of a text component. Offsets are those of {@code line}.
-     */
-    public List<ComponentChecker.Problem> warnings(String line, int start, int end) {
-        return warnings(line, start, end, ArgumentContext.EMPTY);
-    }
-
-    /**
      * Like {@link #warnings(String, int, int)}, knowing what came before on the line: plain NBT is checked against the
      * entity or block entity it belongs to, and so are the keys of a path.
      */

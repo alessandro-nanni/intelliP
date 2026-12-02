@@ -117,10 +117,6 @@ public final class ArgumentTypeFactory {
         return !(type instanceof GreedyTokenArgument);
     }
 
-    public ArgumentType<?> create(String parser, JsonObject properties) {
-        return create("", parser, properties);
-    }
-
     /**
      * @param name       the argument's name in the command tree, e.g. {@code targets} or {@code advancement}
      * @param parser     the parser id, e.g. {@code minecraft:entity}
@@ -158,9 +154,8 @@ public final class ArgumentTypeFactory {
             // Coordinates
             case "minecraft:block_pos" -> new CoordinatesArgument(3, true, true);
             case "minecraft:vec3" -> new CoordinatesArgument(3, true, false);
-            case "minecraft:vec2" -> new CoordinatesArgument(2, false, false);
+            case "minecraft:vec2", "minecraft:rotation" -> new CoordinatesArgument(2, false, false);
             case "minecraft:column_pos" -> new CoordinatesArgument(2, false, true);
-            case "minecraft:rotation" -> new CoordinatesArgument(2, false, false);
             case "minecraft:angle" -> WordArgument.matching(TokenKind.COORDINATE, "an angle", "~?(" + NUMBER + ")?", List.of("~"));
 
             // Resource locations
@@ -241,7 +236,7 @@ public final class ArgumentTypeFactory {
         String kind = !registry.isEmpty() ? registryKind(registry) : info == null ? null : info.registry();
         List<String> words = info == null ? List.of() : clean(info.values());
         if (kind == null && words.isEmpty()) {
-            return new GreedyTokenArgument(parser);
+            return new GreedyTokenArgument();
         }
         return ResourceArgument.lenient(words, kind == null ? List.of() : registries.entries(kind), kind);
     }

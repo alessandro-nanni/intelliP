@@ -93,12 +93,12 @@ final class CodecAligner {
             return;
         }
         CodecType.Dispatch dispatch = dispatch(codec);
-        if (dispatch != null && shape.dispatchRegistry == null && ref(dispatch.type()) != null
-                && (shape.has(Shape.OBJECT) || shape.types == 0)) {
+        CodecType.Ref dispatchRef = dispatch == null ? null : ref(dispatch.type());
+        if (dispatchRef != null && shape.dispatchRegistry == null && (shape.has(Shape.OBJECT) || shape.types == 0)) {
             shape.dispatchKey = dispatch.key();
-            shape.dispatchRegistry = ref(dispatch.type()).kind();
+            shape.dispatchRegistry = dispatchRef.kind();
             // The learned type fields name the type registry: complete from it, warn about unknown types.
-            Reference types = typeReference(ref(dispatch.type()));
+            Reference types = typeReference(dispatchRef);
             if (shape.variants != null) {
                 for (Map.Entry<String, Shape> variant : shape.variants.entrySet()) {
                     Shape typeField = variant.getValue().fields == null ? null

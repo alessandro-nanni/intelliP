@@ -173,11 +173,6 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         return builtIn.layout();
     }
 
-    /** The resources completion suggests from. */
-    public DataResources resources() {
-        return completionSource.resources();
-    }
-
     /**
      * Tokens, the first problem, the resource references, the warnings of one line (what the game accepts but ignores) and
      * the objectives, tags, storages and macro parameters it names. Offsets are line-relative.

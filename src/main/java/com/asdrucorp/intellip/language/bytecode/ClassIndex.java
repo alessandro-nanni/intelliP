@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.language.bytecode;
 
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.lang.classfile.constantpool.ClassEntry;
 import java.lang.classfile.MethodModel;
 import java.lang.reflect.AccessFlag;
 import java.nio.charset.StandardCharsets;
@@ -66,12 +67,12 @@ public final class ClassIndex {
     }
 
     public Optional<String> superclass(String className) {
-        return model(className).flatMap(ClassModel::superclass).map(entry -> entry.asInternalName());
+        return model(className).flatMap(ClassModel::superclass).map(ClassEntry::asInternalName);
     }
 
     /** The interfaces a class implements directly, by internal name. */
     public List<String> interfaces(String className) {
-        return model(className).map(model -> model.interfaces().stream().map(entry -> entry.asInternalName()).toList())
+        return model(className).map(model -> model.interfaces().stream().map(ClassEntry::asInternalName).toList())
                 .orElse(List.of());
     }
 

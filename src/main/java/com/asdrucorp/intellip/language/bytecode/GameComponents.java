@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Reads, from the game's code, what a text component can hold. {@code ComponentSerialization} registers the kinds of
@@ -30,7 +31,7 @@ public final class GameComponents {
     }
 
     public static ComponentInfo read(ClassIndex classes) {
-        if (classes.isEmpty() || !classes.model(SERIALIZATION).isPresent()) {
+        if (classes.isEmpty() || classes.model(SERIALIZATION).isEmpty()) {
             return ComponentInfo.EMPTY;
         }
         try {
@@ -48,7 +49,7 @@ public final class GameComponents {
      */
     public static Map<String, CodecType> itemComponents(ClassIndex classes) {
         Map<String, CodecType> found = new LinkedHashMap<>();
-        if (!classes.model(DATA_COMPONENTS).isPresent()) {
+        if (classes.model(DATA_COMPONENTS).isEmpty()) {
             return found;
         }
         for (Value value : classes.staticInit(DATA_COMPONENTS).calls()) {
@@ -166,7 +167,7 @@ public final class GameComponents {
             if (!(value instanceof Value.New(String owner, List<Value> args)) || !owner.equals(enumClass)) {
                 continue;
             }
-            List<String> strings = args.stream().map(Value::string).filter(s -> s != null).toList();
+            List<String> strings = args.stream().map(Value::string).filter(Objects::nonNull).toList();
             if (strings.size() < 2) {
                 continue;
             }

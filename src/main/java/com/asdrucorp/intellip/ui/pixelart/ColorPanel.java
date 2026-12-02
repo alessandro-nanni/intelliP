@@ -72,7 +72,7 @@ final class ColorPanel extends JPanel {
     private boolean updating;
 
     /** One slider with its number field. */
-    private final class Row {
+    private static final class Row {
         final GradientSlider slider;
         final JSpinner spinner;
         final java.util.function.IntSupplier read;
@@ -405,7 +405,7 @@ final class ColorPanel extends JPanel {
                     if (colors.isEmpty()) {
                         return;
                     }
-                    int index = Math.clamp(e.getX() * colors.size() / Math.max(1, getWidth()), 0, colors.size() - 1);
+                    int index = Math.clamp((long) e.getX() * colors.size() / Math.max(1, getWidth()), 0, colors.size() - 1);
                     int picked = Colors.withAlpha(colors.get(index), alpha);
                     argb = picked;
                     takeHsvOf(picked);

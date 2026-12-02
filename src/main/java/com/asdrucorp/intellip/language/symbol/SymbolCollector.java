@@ -97,19 +97,19 @@ public final class SymbolCollector {
                 case "minecraft:entity", "minecraft:score_holder", "minecraft:game_profile" ->
                         selector(line, node.start(), node.end(), uses);
                 case "brigadier:string" -> {
-                    if ("objective".equals(node.name()) && i >= 2 && previous.isLiteral("add")
+                    if ("objective".equals(node.name()) && i >= 2 && previous != null && previous.isLiteral("add")
                             && nodes.get(i - 2).isLiteral("objectives")) {
                         uses.add(use(SymbolKind.OBJECTIVE, text, node, true));
                     } else if ("name".equals(node.name()) && previous != null
                             && (previous.isLiteral("add") || previous.isLiteral("remove"))
-                            && !nodes.isEmpty() && nodes.getFirst().isLiteral("tag")) {
+                            && nodes.getFirst().isLiteral("tag")) {
                         uses.add(use(SymbolKind.TAG, text, node, previous.isLiteral("add")));
                     }
                 }
                 case "minecraft:nbt_path" -> {
                     if (storage == null) {
                         entityPath = text;
-                    } else if (storage != null && previous != null && previous.literal() == null
+                    } else if (previous != null && previous.literal() == null
                             && previous.end() <= node.start() && path == null) {
                         path = chain("", NbtCompletion.pathKeys(text));
                         if (!path.isEmpty()) {

@@ -8,6 +8,7 @@ import com.asdrucorp.intellip.language.json.JsonNode.ObjectNode;
 import com.asdrucorp.intellip.language.json.JsonNode.StringNode;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -59,7 +60,7 @@ public record JsonDocument(JsonNode root, List<Problem> problems) {
             if (root != null && current().type() != Type.EOF) {
                 problem(current(), "Unexpected content after the end of the JSON value");
             }
-            problems.sort((a, b) -> Integer.compare(a.start(), b.start()));
+            problems.sort(Comparator.comparingInt(Problem::start));
             return new JsonDocument(root, List.copyOf(problems));
         }
 

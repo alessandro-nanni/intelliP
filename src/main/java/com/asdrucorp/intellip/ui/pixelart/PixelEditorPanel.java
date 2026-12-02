@@ -552,7 +552,7 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
             }
         }
         listener.onCanvasSize(widthModel.getNumber().intValue(), heightModel.getNumber().intValue(),
-                anchor % 3 / 2.0, anchor / 3 / 2.0);
+                (anchor % 3) * 0.5, (anchor / 3) * 0.5);
     }
 
     // ------------------------------------------------------------------------------------------------------ status

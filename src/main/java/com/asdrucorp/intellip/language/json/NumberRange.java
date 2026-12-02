@@ -28,9 +28,7 @@ public record NumberRange(boolean integer, Double min, boolean minExclusive, Dou
 
     /** {@code Integer.MAX_VALUE}, {@code Long.MIN_VALUE}, {@code Float.MAX_VALUE} …: the primitive's own limit. */
     private static boolean isLimit(double value) {
-        double magnitude = Math.abs(value);
-        return magnitude >= Integer.MAX_VALUE || magnitude == Float.MAX_VALUE || Double.isInfinite(value)
-                || magnitude == Double.MAX_VALUE || magnitude == 2147483648.0;
+        return Math.abs(value) >= Integer.MAX_VALUE;
     }
 
     /** Whether the range checks anything beyond the primitive. */

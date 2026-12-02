@@ -119,7 +119,6 @@ public final class DataPackLayout {
         return new Kind(registry, folder, ".json", "tags/" + tags);
     }
 
-    /** The kinds this layout knows by name (from the report, or the legacy folders). */
     /**
      * The folder names the game reads right below {@code data/<ns>/} for this layout: the first part of every kind's
      * folder and tag folder ({@code loot_table}, {@code worldgen}, {@code tags} …). Anything else there is ignored by

@@ -319,9 +319,6 @@ public final class ResourceArgument extends TextArgument {
             String name = s.substring(nameStart, trimEnd(s, nameStart, nameEnd));
             int nameStop = nameStart + name.length();
             if (name.isEmpty()) {
-                if (entryEnd == close && i >= close) {
-                    return;
-                }
                 throw new TokenSpanException("Expected a property name", s, i, Math.max(i + 1, entryEnd));
             }
             List<String> values = allowed.get(name);

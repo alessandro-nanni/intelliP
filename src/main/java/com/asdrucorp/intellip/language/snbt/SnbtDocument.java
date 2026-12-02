@@ -332,7 +332,7 @@ public final class SnbtDocument {
             if (failed()) {
                 break;
             }
-            if (type != 0) {
+            if (type != 0 && element != null) {
                 checkArrayElement(type, element);
                 if (failed()) {
                     break;

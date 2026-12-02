@@ -98,11 +98,6 @@ public final class SymbolIndex {
         return files.containsKey(file);
     }
 
-    /** The mentions in {@code file}, in order. */
-    public List<Occurrence> in(Path file) {
-        return files.getOrDefault(file, List.of());
-    }
-
     /** What completion and checks need: names and definitions, without positions. */
     public ProjectSymbols summary() {
         List<SymbolUse> all = new ArrayList<>();

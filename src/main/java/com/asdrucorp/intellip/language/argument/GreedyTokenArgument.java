@@ -10,16 +10,6 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
  */
 public final class GreedyTokenArgument extends TextArgument {
 
-    private final String parserId;
-
-    public GreedyTokenArgument(String parserId) {
-        this.parserId = parserId;
-    }
-
-    public String parserId() {
-        return parserId;
-    }
-
     @Override
     public TokenKind kind() {
         return TokenKind.PLAIN;

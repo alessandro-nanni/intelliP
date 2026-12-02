@@ -37,38 +37,42 @@ public final class NbtSchemaCodec {
         JsonObject root = new JsonObject();
         root.addProperty("format", FORMAT);
         JsonArray compounds = new JsonArray();
-        for (int i = 0; i < table.size(); i++) {
-            NbtType.Compound compound = table.get(i);
-            JsonObject object = new JsonObject();
-            object.addProperty("complete", compound.complete());
-            object.addProperty("strict", compound.strict());
-            if (!compound.writeComplete()) {
-                object.addProperty("writeComplete", false);
-            }
-            if (!compound.writeOnly().isEmpty()) {
-                JsonArray writeOnly = new JsonArray();
-                compound.writeOnly().forEach(writeOnly::add);
-                object.add("writeOnly", writeOnly);
-            }
-            if (compound.dispatch() != null) {
-                object.addProperty("dispatch", compound.dispatch().name());
-            }
-            JsonObject fields = new JsonObject();
-            compound.fields().forEach((key, type) -> fields.add(key, encode(type, ids)));
-            object.add("fields", fields);
-            compounds.add(object);
-        }
+        table.forEach(compound -> compounds.add(encode(compound, ids)));
         root.add("compounds", compounds);
-        JsonObject entities = new JsonObject();
-        schemas.entities().forEach((id, compound) -> entities.addProperty(id, ids.get(compound)));
-        root.add("entities", entities);
-        JsonObject blockEntities = new JsonObject();
-        schemas.blockEntities().forEach((id, compound) -> blockEntities.addProperty(id, ids.get(compound)));
-        root.add("blockEntities", blockEntities);
+        root.add("entities", encodeIds(schemas.entities(), ids));
+        root.add("blockEntities", encodeIds(schemas.blockEntities(), ids));
         JsonObject blocks = new JsonObject();
         schemas.blocks().forEach(blocks::addProperty);
         root.add("blocks", blocks);
         writer.write(root.toString());
+    }
+
+    private static JsonObject encode(NbtType.Compound compound, Map<NbtType.Compound, Integer> ids) {
+        JsonObject object = new JsonObject();
+        object.addProperty("complete", compound.complete());
+        object.addProperty("strict", compound.strict());
+        if (!compound.writeComplete()) {
+            object.addProperty("writeComplete", false);
+        }
+        if (!compound.writeOnly().isEmpty()) {
+            JsonArray writeOnly = new JsonArray();
+            compound.writeOnly().forEach(writeOnly::add);
+            object.add("writeOnly", writeOnly);
+        }
+        if (compound.dispatch() != null) {
+            object.addProperty("dispatch", compound.dispatch().name());
+        }
+        JsonObject fields = new JsonObject();
+        compound.fields().forEach((key, type) -> fields.add(key, encode(type, ids)));
+        object.add("fields", fields);
+        return object;
+    }
+
+    /** Roots by id, as their index in the compound table. */
+    private static JsonObject encodeIds(Map<String, NbtType.Compound> roots, Map<NbtType.Compound, Integer> ids) {
+        JsonObject object = new JsonObject();
+        roots.forEach((id, compound) -> object.addProperty(id, ids.get(compound)));
+        return object;
     }
 
     /** The schemas in {@code reader}, or empty when it holds another format or is broken. */
@@ -101,12 +105,8 @@ public final class NbtSchemaCodec {
                     object.getAsJsonArray("writeOnly").forEach(key -> compound.writeOnly().add(key.getAsString()));
                 }
             }
-            Map<String, NbtType.Compound> entities = new LinkedHashMap<>();
-            root.getAsJsonObject("entities").entrySet()
-                    .forEach(entry -> entities.put(entry.getKey(), table.get(entry.getValue().getAsInt())));
-            Map<String, NbtType.Compound> blockEntities = new LinkedHashMap<>();
-            root.getAsJsonObject("blockEntities").entrySet()
-                    .forEach(entry -> blockEntities.put(entry.getKey(), table.get(entry.getValue().getAsInt())));
+            Map<String, NbtType.Compound> entities = decodeIds(root.getAsJsonObject("entities"), table);
+            Map<String, NbtType.Compound> blockEntities = decodeIds(root.getAsJsonObject("blockEntities"), table);
             Map<String, String> blocks = new LinkedHashMap<>();
             root.getAsJsonObject("blocks").entrySet().forEach(entry -> blocks.put(entry.getKey(), entry.getValue().getAsString()));
             return Optional.of(new NbtSchemas(entities, blockEntities, blocks));
@@ -114,6 +114,12 @@ public final class NbtSchemaCodec {
                  | IndexOutOfBoundsException | UnsupportedOperationException e) {
             return Optional.empty();
         }
+    }
+
+    private static Map<String, NbtType.Compound> decodeIds(JsonObject object, List<NbtType.Compound> table) {
+        Map<String, NbtType.Compound> roots = new LinkedHashMap<>();
+        object.entrySet().forEach(entry -> roots.put(entry.getKey(), table.get(entry.getValue().getAsInt())));
+        return roots;
     }
 
     private static void index(NbtType type, Map<NbtType.Compound, Integer> ids, List<NbtType.Compound> table) {

@@ -97,7 +97,7 @@ final class PalettePanel extends JPanel {
 
     @Override
     public Dimension getPreferredSize() {
-        Dimension buttons = ((JComponent) getComponent(0)).getPreferredSize();
+        Dimension buttons = getComponent(0).getPreferredSize();
         int swatchesWidth = Swatches.COLUMNS * (Swatches.CELL + Swatches.GAP) + 6;
         java.awt.Insets insets = getInsets();
         return new Dimension(Math.max(buttons.width, swatchesWidth) + insets.left + insets.right,

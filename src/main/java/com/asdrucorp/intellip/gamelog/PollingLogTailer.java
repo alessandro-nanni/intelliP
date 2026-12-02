@@ -198,8 +198,9 @@ public final class PollingLogTailer implements LogTailer {
 
     private static byte[] readHead(FileChannel channel, long size) throws IOException {
         ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(HEAD_BYTES, size));
-        while (buffer.hasRemaining() && channel.read(buffer, buffer.position()) > 0) {
-            // keep reading until the head is full
+        int read = 0;
+        while (buffer.hasRemaining() && read >= 0) {
+            read = channel.read(buffer, buffer.position());
         }
         return Arrays.copyOf(buffer.array(), buffer.position());
     }

@@ -36,9 +36,6 @@ public sealed interface NbtType {
             return ordinal() <= NUMBER.ordinal();
         }
 
-        public boolean array() {
-            return this == BYTE_ARRAY || this == INT_ARRAY || this == LONG_ARRAY;
-        }
     }
 
     /** What a position holds, in a few words ({@code byte}, {@code list of compound}, {@code minecraft:item id}). */

@@ -82,11 +82,6 @@ public final class Shape {
         return strings == null ? Set.of() : Collections.unmodifiableSet(strings);
     }
 
-    /** Whether more than {@value #MAX_STRINGS} distinct strings were seen: the position takes free text. */
-    public boolean manyStrings() {
-        return manyStrings;
-    }
-
     /** Keys of objects without a variant, and their values. */
     public Map<String, Shape> fields() {
         return fields == null ? Map.of() : Collections.unmodifiableMap(fields);

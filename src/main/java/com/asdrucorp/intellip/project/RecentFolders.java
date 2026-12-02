@@ -140,7 +140,11 @@ public final class RecentFolders {
             return entries;
         } catch (IOException | RuntimeException e) {
             // RuntimeException covers malformed JSON and InvalidPathException.
-            log.warn("Cannot read the recent folders from {}", file, e instanceof InvalidPathException ? null : e);
+            if (e instanceof InvalidPathException) {
+                log.warn("Cannot read the recent folders from {}", file);
+            } else {
+                log.warn("Cannot read the recent folders from {}", file, e);
+            }
             return List.of();
         }
     }

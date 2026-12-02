@@ -77,7 +77,34 @@ public final class GameNbt {
         }
     }
 
+    /** The classes the registrations name: entity id and block entity id to class, block id to block entity id. */
+    private record Registrations(Map<String, String> entityClasses, Map<String, String> blockEntityClasses,
+                                 Map<String, String> blocks) {
+    }
+
     private NbtSchemas readAll() {
+        Registrations registrations = findRegistrations();
+        NbtType.Compound common = readCommonEntityKeys();
+        Map<String, NbtType.Compound> entities = new LinkedHashMap<>();
+        registrations.entityClasses().forEach((id, entityClass) -> {
+            NbtType.Compound root = read(entityClass, "load");
+            root.addAll(common);
+            written(root, entityClass, NBT_PREDICATE, "getEntityTagToCompare",
+                    "(L" + ENTITY + ";)Lnet/minecraft/nbt/CompoundTag;");
+            entities.put(id, root);
+        });
+        Map<String, NbtType.Compound> blockEntities = new LinkedHashMap<>();
+        registrations.blockEntityClasses().forEach((id, blockEntityClass) -> {
+            NbtType.Compound root = read(blockEntityClass, "loadWithComponents");
+            written(root, blockEntityClass, blockEntityClass, "saveWithFullMetadata",
+                    "(Lnet/minecraft/core/HolderLookup$Provider;)Lnet/minecraft/nbt/CompoundTag;");
+            blockEntities.put(id, root);
+        });
+        return new NbtSchemas(entities, blockEntities, registrations.blocks());
+    }
+
+    /** Reads the static initializers that register entity types and block entity types. */
+    private Registrations findRegistrations() {
         Map<String, String> entityClasses = new LinkedHashMap<>();
         Map<String, String> blockEntityClasses = new LinkedHashMap<>();
         Map<String, String> blocks = new LinkedHashMap<>();
@@ -101,6 +128,11 @@ public final class GameNbt {
                 }
             }
         }
+        return new Registrations(entityClasses, blockEntityClasses, blocks);
+    }
+
+    /** What every entity reads, whatever its type: the static helpers of {@code EntityType} that take a value input. */
+    private NbtType.Compound readCommonEntityKeys() {
         NbtType.Compound common = new NbtType.Compound(true, true);
         for (MethodModel method : classes.methods(ENTITY_TYPE)) {
             if (method.flags().has(AccessFlag.STATIC) && method.methodType().stringValue().contains(VALUE_INPUT)) {
@@ -112,22 +144,7 @@ public final class GameNbt {
             }
         }
         common.dispatch(null);
-        Map<String, NbtType.Compound> entities = new LinkedHashMap<>();
-        entityClasses.forEach((id, entityClass) -> {
-            NbtType.Compound root = read(entityClass, "load");
-            root.addAll(common);
-            written(root, entityClass, NBT_PREDICATE, "getEntityTagToCompare",
-                    "(L" + ENTITY + ";)Lnet/minecraft/nbt/CompoundTag;");
-            entities.put(id, root);
-        });
-        Map<String, NbtType.Compound> blockEntities = new LinkedHashMap<>();
-        blockEntityClasses.forEach((id, blockEntityClass) -> {
-            NbtType.Compound root = read(blockEntityClass, "loadWithComponents");
-            written(root, blockEntityClass, blockEntityClass, "saveWithFullMetadata",
-                    "(Lnet/minecraft/core/HolderLookup$Provider;)Lnet/minecraft/nbt/CompoundTag;");
-            blockEntities.put(id, root);
-        });
-        return new NbtSchemas(entities, blockEntities, blocks);
+        return common;
     }
 
     /**
@@ -206,7 +223,7 @@ public final class GameNbt {
                         .filter(f -> f.fieldName().equalsString(field)).findFirst())
                 .flatMap(f -> f.findAttribute(java.lang.classfile.Attributes.signature()))
                 .map(attribute -> attribute.signature().stringValue()).orElse(null);
-        if (signature == null || signature.indexOf("<L") < 0) {
+        if (signature == null || !signature.contains("<L")) {
             return null;
         }
         String declared = signature.substring(signature.indexOf("<L") + 2, signature.indexOf(';', signature.indexOf("<L")));

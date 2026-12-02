@@ -508,7 +508,6 @@ public class MinecraftDataService implements LanguageSupportProvider {
         return new DataResources(layout, vanilla);
     }
 
-    /** Whether the version uses singular data folders, from its {@code version.json} (cached or in the server jar). */
     /**
      * Teaches the builder every data component from the data generator's item components report (one file per item
      * with its default components). Versions without that report learn components from vanilla files only.

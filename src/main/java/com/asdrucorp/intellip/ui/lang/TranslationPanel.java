@@ -351,7 +351,7 @@ public class TranslationPanel extends JPanel implements TranslationView {
     private void select(Cell cell) {
         int row = model.translations.keys().indexOf(cell.key());
         int column = cell.language() == null ? 0 : model.translations.languages().indexOf(cell.language()) + 1;
-        if (row < 0 || column < 0) {
+        if (row < 0) {
             return;
         }
         int viewRow = table.convertRowIndexToView(row);

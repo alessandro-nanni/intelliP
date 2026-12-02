@@ -66,7 +66,7 @@ public final class PackLinker {
     }
 
     public PackLinker(boolean windows, Elevation elevation) {
-        this(windows, elevation, (link, target) -> Files.createSymbolicLink(link, target));
+        this(windows, elevation, Files::createSymbolicLink);
     }
 
     PackLinker(boolean windows, Elevation elevation, Direct direct) {

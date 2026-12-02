@@ -63,21 +63,21 @@ public class DataPackIndexer implements AutoCloseable {
         this.scans = scans;
     }
 
-    /** Receives the files below the project's {@code data/} folders (see {@link DataPackScanner.Result#files}). */
+    /** Receives the files below the project's {@code data/} folders (see {@code DataPackScanner.Result.files}). */
     public void setListener(Consumer<List<String>> listener) {
         this.listener = listener;
     }
 
     /**
      * Receives the files below the project's resource pack {@code assets/} folders (see
-     * {@link DataPackScanner.Result#assetFiles}), on the UI thread and only when they changed.
+     * {@code DataPackScanner.Result.assetFiles}), on the UI thread and only when they changed.
      */
     public void setAssetListener(Consumer<List<String>> assetListener) {
         this.assetListener = assetListener;
     }
 
     /**
-     * Receives the data packs and their files (see {@link DataPackScanner.Result#files}) after <em>every</em> scan, changed
+     * Receives the data packs and their files (see {@code DataPackScanner.Result.files}) after <em>every</em> scan, changed
      * or not, on the scanning thread: a scan also means something below the packs changed, which can be a file's contents.
      */
     public void setScanListener(BiConsumer<List<Path>, List<String>> scanListener) {

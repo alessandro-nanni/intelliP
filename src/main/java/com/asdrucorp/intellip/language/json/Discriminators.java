@@ -34,7 +34,7 @@ final class Discriminators {
     /** The variant key of an object being edited, or null. */
     static String of(ObjectNode object) {
         String key = keyOf(object);
-        return key == null ? null : variantKey(key, ((StringNode) object.get(key)).value());
+        return key != null && object.get(key) instanceof StringNode string ? variantKey(key, string.value()) : null;
     }
 
     /** The key {@code object} names its type with, or null. */

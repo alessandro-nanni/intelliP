@@ -100,7 +100,7 @@ public class MainFrame extends JFrame implements MainView {
     private static final String SETTINGS_PAGE = "settings";
     /** The page tab showing (see {@link EditorTabsPanel#openPage}), or null while an editor shows. */
     private String shownPage;
-    private JComponent modeSwitches;
+    private final JComponent modeSwitches;
     private double sideShare = 0.5;
     private final JCheckBoxMenuItem projectItem = new JCheckBoxMenuItem("Project", true);
     private final JCheckBoxMenuItem consoleItem = new JCheckBoxMenuItem("Minecraft Log", false);

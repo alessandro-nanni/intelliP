@@ -70,14 +70,6 @@ public final class Pixels {
         return new Pixels(width, height, argb.clone());
     }
 
-    /** Copies every pixel of {@code source}, which must have the same size. */
-    public void copyFrom(Pixels source) {
-        if (source.width != width || source.height != height) {
-            throw new IllegalArgumentException("size differs");
-        }
-        System.arraycopy(source.argb, 0, argb, 0, argb.length);
-    }
-
     /**
      * Draws {@code source} with its top left corner at {@code (x, y)}: its non-transparent pixels replace the ones
      * under them. Parts outside this image are dropped.

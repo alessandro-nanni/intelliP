@@ -12,7 +12,4 @@ public record Diagnostic(int line, int start, int end, String message, Severity 
      */
     public enum Severity { ERROR, WARNING, WEAK_WARNING }
 
-    public int length() {
-        return end - start;
-    }
 }

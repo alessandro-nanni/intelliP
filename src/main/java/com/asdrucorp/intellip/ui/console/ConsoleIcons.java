@@ -11,7 +11,6 @@ import java.awt.RenderingHints;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
-import java.awt.geom.RoundRectangle2D;
 import java.util.function.Supplier;
 
 /** Small vector icons for the console's toolbar, in the JetBrains style. Colors follow the current theme. */
@@ -23,20 +22,6 @@ final class ConsoleIcons {
     @FunctionalInterface
     private interface Painter {
         void paint(Graphics2D g, Color base);
-    }
-
-    /** The tool window's own icon: a terminal prompt. */
-    static Icon console() {
-        return icon((g, base) -> {
-            g.setColor(base);
-            g.draw(new RoundRectangle2D.Float(1.5f, 2.5f, 13, 11, 2, 2));
-            Path2D prompt = new Path2D.Float();
-            prompt.moveTo(4, 6);
-            prompt.lineTo(6.5, 8);
-            prompt.lineTo(4, 10);
-            g.draw(prompt);
-            g.draw(new Line2D.Float(8, 10.5f, 11.5f, 10.5f));
-        });
     }
 
     static Icon clear() {
