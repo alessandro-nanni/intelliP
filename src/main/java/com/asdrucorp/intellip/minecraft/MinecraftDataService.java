@@ -369,6 +369,12 @@ public class MinecraftDataService implements LanguageSupportProvider {
             });
             GameCodecs.Result codecs = GameCodecs.read(classes);
             builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants(), codecs.folders());
+            try {
+                builder.addItemComponentCodecs(GameComponents.itemComponents(classes));
+            } catch (RuntimeException | StackOverflowError e) {
+                log.warn("Cannot read the item data components of {}: only their names are known",
+                        versionDir.getFileName(), e);
+            }
             log.info("Read {} record codecs and {} data pack root codecs from the code of {}", codecs.records().size(),
                     codecs.roots().size(), versionDir.getFileName());
             JsonSchema schema = builder.build(registries, resources, vanillaAssets);

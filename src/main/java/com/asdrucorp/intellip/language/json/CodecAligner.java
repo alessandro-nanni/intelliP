@@ -336,6 +336,11 @@ final class CodecAligner {
         return new Reference(ref.kind(), complete, false, complete);
     }
 
+    /** A shape for a value of {@code codec} that vanilla never wrote; null when the codec says nothing useful. */
+    Shape shapeOf(CodecType codec) {
+        return shapeOf(codec, "", NEW_DEPTH);
+    }
+
     /** A shape for a field vanilla never wrote, {@code depth} levels deep; null when the codec says nothing useful. */
     private Shape shapeOf(CodecType codec, String name, int depth) {
         CodecType type = named(codec, name);

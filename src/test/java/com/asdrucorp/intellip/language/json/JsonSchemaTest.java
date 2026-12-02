@@ -1,12 +1,16 @@
 package com.asdrucorp.intellip.language.json;
 
 import com.asdrucorp.intellip.language.FallbackGrammar;
+import com.asdrucorp.intellip.language.RegistryData;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -94,6 +98,34 @@ class JsonSchemaTest {
         assertThat(read.size()).isEqualTo(schema.size());
         assertThat(read.variants("type=minecraft:item")).isNotEmpty();
         assertThat(JsonSchemaCodec.read(new StringReader("{\"format\": 0, \"roots\": {}}"))).isEmpty();
+    }
+
+    @Test
+    void componentsNoItemHasByDefaultAreKnownToo() {
+        Map<String, List<String>> registries = new HashMap<>();
+        for (String registry : List.of("minecraft:item", "minecraft:block", "minecraft:loot_pool_entry_type",
+                "minecraft:loot_function_type", "minecraft:recipe_serializer", "minecraft:trigger_type")) {
+            registries.put(registry, VanillaSample.REGISTRIES.entries(registry));
+        }
+        registries.put("minecraft:data_component_type", List.of("minecraft:item_model", "minecraft:custom_name",
+                "minecraft:unbreakable", "minecraft:repair_with"));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VanillaSample.FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        VanillaSample.ITEM_COMPONENTS.forEach(json -> builder.addItemComponents(JsonParser.parseString(json)));
+        builder.addItemComponentCodecs(Map.of("custom_name", CodecType.TEXT,
+                "unbreakable", new CodecType.Plain(Shape.OBJECT, false),
+                "repair_with", new CodecType.Ref("minecraft:item", true)));
+        JsonSchema built = builder.build(new RegistryData(registries), VanillaSample.RESOURCES);
+
+        Shape components = built.root("minecraft:loot_table").variants().get("type=minecraft:chest").fields()
+                .get("pools").items().fields().get("entries").items().variants().get("type=minecraft:item").fields()
+                .get("functions").items().variants().get("function=minecraft:set_components").fields().get("components");
+        assertThat(components.fields()).containsKeys("minecraft:item_model", "minecraft:custom_name",
+                "minecraft:unbreakable", "minecraft:repair_with", "minecraft:max_damage");
+        assertThat(components.fields().get("minecraft:unbreakable").has(Shape.OBJECT)).isTrue();
+        // from a codec, but like the defaults never strict
+        assertThat(components.fields().get("minecraft:repair_with").reference())
+                .isEqualTo(new Reference("minecraft:item", true, true, false));
     }
 
     @Test

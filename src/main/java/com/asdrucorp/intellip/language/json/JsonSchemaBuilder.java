@@ -50,6 +50,8 @@ public final class JsonSchemaBuilder {
     private Map<String, CodecType> codecRoots = Map.of();
     private Map<String, Map<String, CodecType>> codecVariants = Map.of();
     private Map<String, CodecType> codecFolders = Map.of();
+    /** What each item data component reads, by name without namespace, from the game's {@code DataComponents}. */
+    private Map<String, CodecType> componentCodecs = Map.of();
     private int files;
 
     public JsonSchemaBuilder(DataPackLayout layout) {
@@ -94,6 +96,15 @@ public final class JsonSchemaBuilder {
      */
     public void addItemComponents(JsonElement components) {
         merge(itemComponents, components, 0);
+    }
+
+    /**
+     * The codec of each item data component ({@code custom_name} → text), by name without namespace, as
+     * {@code GameComponents.itemComponents} reads them. Components no item has by default ({@code custom_name},
+     * {@code custom_data}, {@code unbreakable} …) are not in the item components report: these codecs give them a shape.
+     */
+    public void addItemComponentCodecs(Map<String, CodecType> codecs) {
+        this.componentCodecs = Map.copyOf(codecs);
     }
 
     /**
@@ -151,15 +162,16 @@ public final class JsonSchemaBuilder {
         Resolver assetResolver = assets.isEmpty() ? resolver : new Resolver(registries, vanilla, assets);
         Set<Shape> done = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<Shape> componentTargets = Collections.newSetFromMap(new IdentityHashMap<>());
+        addEveryComponent(registries);
         if (itemComponents.count > 0) {
             markDefaults(itemComponents);
             List<Shape> targets = new ArrayList<>();
             roots.values().forEach(root -> componentMaps(root, targets));
-            targets.forEach(target -> target.mergeFrom(itemComponents));
+            targets.forEach(this::mergeComponents);
             componentTargets.addAll(targets);
         }
         for (Map.Entry<String, Shape> root : roots.entrySet()) {
-            collapseMaps(root.getValue());
+            collapseMaps(root.getValue(), componentTargets);
             resolve(root.getValue(), "", "", root.getKey().startsWith(AssetKinds.PREFIX) ? assetResolver : resolver, done);
         }
         Map<String, Map<String, Shape>> tables = Map.of();
@@ -202,7 +214,7 @@ public final class JsonSchemaBuilder {
                 Shape components = owner.fields.get(key);
                 if (components != null && itemComponents.count > 0 && !merged.contains(components)) {
                     components.types = (components.types & ~Shape.STRING) | Shape.OBJECT;
-                    components.mergeFrom(itemComponents);
+                    mergeComponents(components);
                     merged.add(components);
                     resolve(components, key, "", resolver, done);
                 }
@@ -219,6 +231,45 @@ public final class JsonSchemaBuilder {
                 }
             }
         }
+        completeNested(merged, predicateTypes);
+    }
+
+    /**
+     * Component values hold components and predicates of their own (the block predicates of {@code can_break} test block
+     * entity components). A full copy there would hold itself again without end, so those positions get the names only:
+     * every key with its type and reference, nothing below it.
+     */
+    private void completeNested(Set<Shape> merged, Map<String, Shape> predicateTypes) {
+        List<Shape> owners = new ArrayList<>();
+        Set<Shape> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        merged.forEach(components -> children(components).forEach(value -> componentOwners(value, owners, seen)));
+        for (Shape owner : owners) {
+            for (String key : COMPONENT_KEYS) {
+                Shape components = owner.fields.get(key);
+                if (components != null && !merged.contains(components) && itemComponents.fields != null) {
+                    addNames(components, itemComponents.fields);
+                }
+            }
+            for (String key : PREDICATE_KEYS) {
+                Shape predicates = owner.fields.get(key);
+                if (predicates != null && !predicateTypes.isEmpty()) {
+                    addNames(predicates, predicateTypes);
+                }
+            }
+        }
+    }
+
+    private static void addNames(Shape object, Map<String, Shape> entries) {
+        object.types = (object.types & ~Shape.STRING) | Shape.OBJECT;
+        entries.forEach((name, entry) -> {
+            if (object.fields == null || !object.fields.containsKey(name)) {
+                Shape field = object.field(name);
+                field.types = entry.types;
+                field.reference = lenient(entry.reference);
+                field.dispatchKey = entry.dispatchKey;
+                field.dispatchRegistry = entry.dispatchRegistry;
+            }
+        });
     }
 
     /** Collects the objects that hold a {@code components} field, without looking inside the components. */
@@ -244,6 +295,63 @@ public final class JsonSchemaBuilder {
         }
         children(shape).stream().filter(child -> !held.contains(child))
                 .forEach(child -> componentOwners(child, found, seen));
+    }
+
+    /**
+     * Gives the item components shape every component of the registry {@code minecraft:data_component_type}, not only
+     * those some item has by default: each with the shape its codec reads where it is known, else as a bare key. Like
+     * the defaults, these never make a position strict.
+     */
+    private void addEveryComponent(RegistryData registries) {
+        Set<String> names = new java.util.TreeSet<>(registries.entries("minecraft:data_component_type"));
+        componentCodecs.keySet().forEach(name -> names.add(name.contains(":") ? name : "minecraft:" + name));
+        if (names.isEmpty()) {
+            return;
+        }
+        CodecAligner aligner = new CodecAligner(codecRecords, Map.of(), codecVariants, registries, layout);
+        for (String name : names) {
+            if (itemComponents.fields != null && itemComponents.fields.containsKey(name)) {
+                continue;
+            }
+            CodecType codec = componentCodecs.get(name.startsWith("minecraft:") ? name.substring(10) : name);
+            Shape shape = codec == null ? null : aligner.shapeOf(codec);
+            Shape field = itemComponents.field(name);
+            if (shape != null) {
+                field.mergeFrom(shape);
+                copyReferences(field, shape);
+            }
+        }
+        // at least one item: the components are merged into the positions that hold components
+        itemComponents.count = Math.max(itemComponents.count, 1);
+        itemComponents.types |= Shape.OBJECT;
+    }
+
+    /** Every item component into a position that holds components, with the references its codec gave. */
+    private void mergeComponents(Shape target) {
+        target.mergeFrom(itemComponents);
+        copyReferences(target, itemComponents);
+    }
+
+    /**
+     * Copies the references of {@code from} into {@code to}, never strict: {@link Shape#mergeFrom} leaves them out,
+     * as learned references are resolved per position, but those of a codec hold wherever the value goes.
+     */
+    private static void copyReferences(Shape to, Shape from) {
+        if (from.reference != null && to.reference == null) {
+            to.reference = lenient(from.reference);
+        }
+        if (from.fields != null) {
+            from.fields.forEach((key, field) -> copyReferences(to.field(key), field));
+        }
+        if (from.variants != null) {
+            from.variants.forEach((key, variant) -> copyReferences(to.variant(key), variant));
+        }
+        if (from.items != null) {
+            copyReferences(to.elements(), from.items);
+        }
+        if (from.any != null) {
+            copyReferences(to.anyValue(), from.any);
+        }
     }
 
     private static void markDefaults(Shape shape) {
@@ -283,24 +391,25 @@ public final class JsonSchemaBuilder {
      * Turns objects keyed by free names (advancement criteria are named by each advancement) into one "any key" shape,
      * so completion does not offer thousands of vanilla names as keys. Keys that are mostly rare mark such a map.
      */
-    private static void collapseMaps(Shape shape) {
+    private static void collapseMaps(Shape shape, Set<Shape> components) {
         if (shape.fields != null) {
-            shape.fields.values().forEach(JsonSchemaBuilder::collapseMaps);
+            shape.fields.values().forEach(field -> collapseMaps(field, components));
             long rare = shape.fields.values().stream().filter(field -> field.count <= 2).count();
-            if (shape.fields.size() > MAP_KEYS && rare * 2 > shape.fields.size()) {
+            // components have many keys vanilla rarely writes, but they are fields, not free names
+            if (shape.fields.size() > MAP_KEYS && rare * 2 > shape.fields.size() && !components.contains(shape)) {
                 Shape any = shape.anyValue();
                 shape.fields.values().forEach(any::mergeFrom);
                 shape.fields = null;
             }
         }
         if (shape.variants != null) {
-            shape.variants.values().forEach(JsonSchemaBuilder::collapseMaps);
+            shape.variants.values().forEach(variant -> collapseMaps(variant, components));
         }
         if (shape.items != null) {
-            collapseMaps(shape.items);
+            collapseMaps(shape.items, components);
         }
         if (shape.any != null) {
-            collapseMaps(shape.any);
+            collapseMaps(shape.any, components);
         }
     }
 

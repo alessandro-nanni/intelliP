@@ -46,7 +46,7 @@ public final class GameComponents {
      * {@code register("custom_name", builder -> builder.persistent(ComponentSerialization.CODEC))}. A component with no
      * {@code persistent} codec (not stored) or one that cannot be described is left out.
      */
-    static Map<String, CodecType> itemComponents(ClassIndex classes) {
+    public static Map<String, CodecType> itemComponents(ClassIndex classes) {
         Map<String, CodecType> found = new LinkedHashMap<>();
         if (!classes.model(DATA_COMPONENTS).isPresent()) {
             return found;

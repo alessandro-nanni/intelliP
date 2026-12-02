@@ -31,7 +31,7 @@ import java.util.TreeMap;
 public final class JsonSchemaCodec {
 
     /** Bumped whenever learning changes, so caches of older builds are learned again. */
-    public static final int FORMAT = 10;
+    public static final int FORMAT = 11;
 
     private JsonSchemaCodec() {
     }

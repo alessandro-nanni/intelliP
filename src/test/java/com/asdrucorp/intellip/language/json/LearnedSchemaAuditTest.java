@@ -1,5 +1,7 @@
 package com.asdrucorp.intellip.language.json;
 
+import com.asdrucorp.intellip.language.RegistryData;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -44,6 +46,53 @@ class LearnedSchemaAuditTest {
                 }
             }, true);
             assertThat(bare).as("components objects with no component keys").isEmpty();
+        }
+    }
+
+    /**
+     * Every position that holds data components offers every component the game registers, not only those some item
+     * has by default ({@code custom_name}, {@code custom_data}, {@code unbreakable} are on no item by default).
+     */
+    @Test
+    void everyComponentsPositionOffersEveryRegisteredComponent() throws IOException {
+        Path cache = Path.of(System.getProperty("user.home"), ".intellip", "minecraft");
+        assumeTrue(Files.isDirectory(cache), "no learned versions");
+        int audited = 0;
+        try (Stream<Path> versions = Files.list(cache)) {
+            for (Path version : versions.toList()) {
+                Optional<JsonSchema> schema = read(version.resolve("vanilla-json-schema.json"));
+                Path report = version.resolve("generated/reports/registries.json");
+                if (schema.isEmpty() || !Files.isRegularFile(report)) {
+                    continue;
+                }
+                List<String> registered;
+                try (Reader reader = Files.newBufferedReader(report, StandardCharsets.UTF_8)) {
+                    registered = RegistryData.fromReport(JsonParser.parseReader(reader).getAsJsonObject())
+                            .entries("minecraft:data_component_type");
+                }
+                List<String> lacking = new ArrayList<>();
+                walk(schema.get(), (path, name, shape) -> {
+                    // the walk hands a map's values and an array's elements their parent's name: only the field itself
+                    if ((path.endsWith("/components") || path.endsWith("/minecraft:components")) && shape.has(Shape.OBJECT)
+                            && !shape.fields().keySet().containsAll(registered)) {
+                        List<String> missing = new ArrayList<>(registered);
+                        missing.removeAll(shape.fields().keySet());
+                        lacking.add(path + " lacks " + missing.size() + " " + missing.stream().limit(3).toList());
+                    }
+                }, false);
+                assertThat(lacking).as("components positions missing registered components in " + version).isEmpty();
+                audited++;
+            }
+        }
+        assumeTrue(audited > 0, "no learned schema with its registries");
+    }
+
+    private static Optional<JsonSchema> read(Path file) throws IOException {
+        if (!Files.isRegularFile(file)) {
+            return Optional.empty();
+        }
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            return JsonSchemaCodec.read(reader);
         }
     }
 

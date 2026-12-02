@@ -449,8 +449,12 @@ Rules. These are hard constraints; check every change against them:
   cached; the IDE rewrites it on start). When a "registry-defined option is
   not picked up" bug is fixed, fix the rule (every position the codecs know), and add the check to that audit.
 - **Data components** come from the data generator's `reports/minecraft/components/item/*.json` (default components of
-  every item), merged into every `components` object the vanilla files have. Defaults never make a position strict (a
-  custom `item_model` is not an unknown item). Keys in such maps are read like the game: `item_model` and
+  every item), merged into every `components` object the vanilla files have. That report only has components some item
+  has by default, so `addItemComponentCodecs` (`GameComponents.itemComponents`) and the registry
+  `minecraft:data_component_type` add the rest (`custom_name`, `custom_data`, `unbreakable` …), shaped by their codec.
+  `components` positions are never collapsed into free-name maps. Positions inside component values (a `can_break` block
+  predicate's `components` / `predicates`) get the names only, as a full copy would hold itself again. Defaults and
+  component codecs never make a position strict (a custom `item_model` is not an unknown item). Keys in such maps are read like the game: `item_model` and
   `!minecraft:item_model` are `minecraft:item_model`.
 - Tags are the exception: their format is fixed and documented, so `JsonLanguageSupport` builds that shape itself, and its ids
   are of the kind the tag's folder names.
