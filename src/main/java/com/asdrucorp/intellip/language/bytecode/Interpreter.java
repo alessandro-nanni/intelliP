@@ -41,6 +41,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,10 +61,23 @@ public final class Interpreter {
      * @param calls   every call and constructor call, void ones included
      * @param statics the last value written to each static field, by {@code owner.name}
      * @param returns every value returned
+     * @param fields  the last value written to each field of {@code this} ({@code this.name = …}), by name
+     * @param special the calls made with {@code invokespecial} other than constructors ({@code super.load(input)},
+     *                private methods), by identity: they run the named owner's method, not an override
      */
-    public record Facts(List<Value> calls, Map<String, Value> statics, List<Value> returns) {
+    public record Facts(List<Value> calls, Map<String, Value> statics, List<Value> returns, Map<String, Value> fields,
+                        Set<Value> special) {
 
         public static final Facts EMPTY = new Facts(List.of(), Map.of(), List.of());
+
+        public Facts(List<Value> calls, Map<String, Value> statics, List<Value> returns) {
+            this(calls, statics, returns, Map.of(), Set.of());
+        }
+
+        /** Whether {@code call} runs exactly the method it names ({@code super.x()}), not whatever overrides it. */
+        public boolean isSpecial(Value call) {
+            return special.contains(call);
+        }
     }
 
     private static final String LAMBDA_FACTORY = "java/lang/invoke/LambdaMetafactory";
@@ -75,6 +89,8 @@ public final class Interpreter {
     private final List<Value> calls = new ArrayList<>();
     private final Map<String, Value> statics = new LinkedHashMap<>();
     private final List<Value> returns = new ArrayList<>();
+    private final Map<String, Value> fields = new LinkedHashMap<>();
+    private final Set<Value> special = Collections.newSetFromMap(new IdentityHashMap<>());
     private boolean reachable = true;
 
     private Interpreter() {
@@ -105,7 +121,8 @@ public final class Interpreter {
             interpreter.step(element);
         }
         return new Facts(List.copyOf(interpreter.calls), Collections.unmodifiableMap(interpreter.statics),
-                List.copyOf(interpreter.returns));
+                List.copyOf(interpreter.returns), Collections.unmodifiableMap(interpreter.fields),
+                Collections.unmodifiableSet(interpreter.special));
     }
 
     private Value pop() {
@@ -246,11 +263,13 @@ public final class Interpreter {
         switch (field.opcode()) {
             case GETSTATIC -> push(new Value.Static(owner, name, field.type().stringValue()));
             case PUTSTATIC -> statics.put(owner + "." + name, pop());
-            case GETFIELD -> {
-                pop();
-                push(Value.UNKNOWN);
+            case GETFIELD -> push(new Value.Field(pop(), owner, name));
+            case PUTFIELD -> {
+                Value value = pop();
+                if (pop() instanceof Value.Param(int index) && index == 0) {
+                    fields.put(name, value);
+                }
             }
-            case PUTFIELD -> pop(2);
             default -> {
             }
         }
@@ -275,6 +294,9 @@ public final class Interpreter {
         Value receiver = invoke.opcode() == Opcode.INVOKESTATIC ? null : pop();
         Value.Call call = new Value.Call(owner, name, invoke.type().stringValue(), receiver, args);
         calls.add(call);
+        if (invoke.opcode() == Opcode.INVOKESPECIAL) {
+            special.add(call);
+        }
         if (!type.returnType().descriptorString().equals("V")) {
             push(call);
         }

@@ -69,6 +69,24 @@ public final class ClassIndex {
         return model(className).flatMap(ClassModel::superclass).map(entry -> entry.asInternalName());
     }
 
+    /** The interfaces a class implements directly, by internal name. */
+    public List<String> interfaces(String className) {
+        return model(className).map(model -> model.interfaces().stream().map(entry -> entry.asInternalName()).toList())
+                .orElse(List.of());
+    }
+
+    /** Whether {@code className} is {@code ancestor} or extends it, through superclasses. */
+    public boolean extendsClass(String className, String ancestor) {
+        String current = className;
+        for (int depth = 0; current != null && depth < 32; depth++) {
+            if (current.equals(ancestor)) {
+                return true;
+            }
+            current = superclass(current).orElse(null);
+        }
+        return false;
+    }
+
     /** What {@code owner.name} with {@code descriptor} does, looking up superclasses; empty facts when unknown. */
     public Interpreter.Facts facts(String owner, String name, String descriptor) {
         String className = owner;

@@ -32,6 +32,10 @@ public sealed interface Value {
     record Static(String owner, String name, String descriptor) implements Value {
     }
 
+    /** {@code getfield receiver.name}, a field of {@code owner}. */
+    record Field(Value receiver, String owner, String name) implements Value {
+    }
+
     /** A method call; {@code receiver} is null for static calls. */
     record Call(String owner, String name, String descriptor, Value receiver, List<Value> args) implements Value {
 

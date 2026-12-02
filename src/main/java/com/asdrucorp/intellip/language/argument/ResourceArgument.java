@@ -47,6 +47,8 @@ public final class ResourceArgument extends TextArgument {
     private final BlockStates blocks;
     /** The {@code [components]} of an item; null for everything else and when the game's components are unknown. */
     private final ItemComponents items;
+    /** What a block's {@code {nbt}} (its block entity) is checked against and completed from; null for none. */
+    private com.asdrucorp.intellip.language.nbt.NbtChecker nbt;
 
     private ResourceArgument(boolean allowTag, boolean allowWildcard, boolean allowStates, boolean allowNbt,
                              Collection<String> candidates, String resourceKind, boolean inline, Set<String> words,
@@ -120,6 +122,19 @@ public final class ResourceArgument extends TextArgument {
     }
 
     /**
+     * Like {@link #withData(boolean, boolean, boolean, boolean, Collection, String, BlockStates)}, with the block's
+     * {@code {nbt}} checked and completed against what its block entity reads.
+     */
+    public static ResourceArgument withData(boolean allowTag, boolean allowWildcard, boolean allowStates,
+                                            boolean allowNbt, Collection<String> candidates, String resourceKind,
+                                            BlockStates blocks, com.asdrucorp.intellip.language.nbt.NbtChecker nbt) {
+        ResourceArgument argument = withData(allowTag, allowWildcard, allowStates, allowNbt, candidates, resourceKind,
+                blocks);
+        argument.nbt = nbt == null || nbt.schemas().isEmpty() ? null : nbt;
+        return argument;
+    }
+
+    /**
      * An item ({@code item_stack}, {@code item_predicate}) whose {@code [components]} are completed and checked.
      *
      * @param components the names of the data component registry, without namespace
@@ -139,18 +154,61 @@ public final class ResourceArgument extends TextArgument {
      * mistakes in their text values. Offsets are those of {@code line}.
      */
     public List<com.asdrucorp.intellip.language.component.ComponentChecker.Problem> warnings(String line, int start, int end) {
-        if (items == null) {
-            return List.of();
-        }
         int open = start;
         while (open < end && line.charAt(open) != '[' && line.charAt(open) != '{') {
             open++;
         }
-        if (open >= end || line.charAt(open) != '[') {
+        if (open >= end) {
             return List.of();
         }
+        if (line.charAt(open) == '{') {
+            return blockNbt(line, start, open, end);
+        }
         int groupEnd = Readers.findGroupEnd(line, open, end);
-        return groupEnd < 0 ? List.of() : items.check(line, open, groupEnd - 1);
+        if (groupEnd < 0) {
+            return List.of();
+        }
+        if (items == null) {
+            return groupEnd < end && line.charAt(groupEnd) == '{' ? blockNbt(line, start, groupEnd, end) : List.of();
+        }
+        return items.check(line, open, groupEnd - 1);
+    }
+
+    /** The {@code {nbt}} of a block, from {@code brace} to {@code end}, checked against its block entity. */
+    private List<com.asdrucorp.intellip.language.component.ComponentChecker.Problem> blockNbt(String line, int start,
+                                                                                            int brace, int end) {
+        com.asdrucorp.intellip.language.nbt.NbtType.Compound blockEntity = blockEntity(line, start);
+        if (blockEntity == null) {
+            return List.of();
+        }
+        com.asdrucorp.intellip.language.snbt.SnbtDocument document =
+                com.asdrucorp.intellip.language.snbt.SnbtDocument.parse(line, brace, end);
+        if (document.firstProblem() != null) {
+            return List.of();
+        }
+        String id = line.substring(start, idEnd(line, start, line.length()));
+        return nbt.check(document.root(), blockEntity, RegistryData.normalize(id));
+    }
+
+    /** The block entity of the block id written from {@code start}; null without one or without block entities. */
+    private com.asdrucorp.intellip.language.nbt.NbtType.Compound blockEntity(String text, int start) {
+        if (nbt == null) {
+            return null;
+        }
+        String id = text.substring(start, idEnd(text, start, text.length()));
+        if (id.isEmpty() || id.startsWith("#")) {
+            return id.startsWith("#") ? nbt.schemas().anyBlockEntity() : null;
+        }
+        com.asdrucorp.intellip.language.nbt.NbtType.Compound found = nbt.schemas().blockEntityOf(id);
+        return found != null ? found : nbt.schemas().anyBlockEntity();
+    }
+
+    private static int idEnd(String text, int start, int end) {
+        int i = start;
+        while (i < end && text.charAt(i) != '[' && text.charAt(i) != '{') {
+            i++;
+        }
+        return i;
     }
 
     /** The data pack resource kind this argument refers to, or null. */
@@ -339,6 +397,14 @@ public final class ResourceArgument extends TextArgument {
                 }
             }
         }
+        int brace = nbtStart(typed);
+        if (brace > 0 && nbt != null && blockEntity(typed, 0) != null) {
+            com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions found =
+                    com.asdrucorp.intellip.language.nbt.NbtCompletion.snbt(typed.substring(brace),
+                            blockEntity(typed, 0), nbt.schemas());
+            return SnbtArgument.suggest(new com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions(
+                    brace + found.start(), found.items()), builder);
+        }
         if (typed.indexOf('[') >= 0 || typed.indexOf('{') >= 0) {
             return builder.buildFuture();
         }
@@ -370,6 +436,19 @@ public final class ResourceArgument extends TextArgument {
                 .map(name -> name + "=").toList();
         int nameStart = skipSpaces(typed, segment, typed.length());
         return Readers.suggest(names, builder.createOffset(builder.getStart() + nameStart));
+    }
+
+    /** Where the {@code {nbt}} part of {@code typed} starts (after the id and any {@code [states]}), or -1. */
+    private static int nbtStart(String typed) {
+        int i = idEnd(typed, 0, typed.length());
+        if (i < typed.length() && typed.charAt(i) == '[') {
+            int close = Readers.findGroupEnd(typed, i, typed.length());
+            if (close < 0) {
+                return -1;
+            }
+            i = close;
+        }
+        return i < typed.length() && typed.charAt(i) == '{' ? i : -1;
     }
 
     private Collection<String> suggestionCandidates(Object source) {

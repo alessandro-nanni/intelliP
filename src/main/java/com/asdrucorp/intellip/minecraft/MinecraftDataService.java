@@ -17,12 +17,15 @@ import com.asdrucorp.intellip.language.bytecode.ClassIndex;
 import com.asdrucorp.intellip.language.bytecode.GameArguments;
 import com.asdrucorp.intellip.language.bytecode.GameCodecs;
 import com.asdrucorp.intellip.language.bytecode.GameComponents;
+import com.asdrucorp.intellip.language.bytecode.GameNbt;
 import com.asdrucorp.intellip.language.component.ComponentInfo;
 import com.asdrucorp.intellip.language.json.AssetKinds;
 import com.asdrucorp.intellip.language.json.JsonResources;
 import com.asdrucorp.intellip.language.json.JsonSchema;
 import com.asdrucorp.intellip.language.json.JsonSchemaBuilder;
 import com.asdrucorp.intellip.language.json.JsonSchemaCodec;
+import com.asdrucorp.intellip.language.nbt.NbtSchemaCodec;
+import com.asdrucorp.intellip.language.nbt.NbtSchemas;
 import com.asdrucorp.intellip.project.PackFormats;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -68,6 +71,7 @@ public class MinecraftDataService implements LanguageSupportProvider {
     private static final Logger log = LoggerFactory.getLogger(MinecraftDataService.class);
     private static final String FALLBACK = "/minecraft/fallback/";
     private static final String SCHEMA_CACHE = "vanilla-json-schema.json";
+    private static final String NBT_CACHE = "entity-nbt.json";
 
     private final IntelliPProperties.Minecraft config;
     private final VersionManifestClient manifest;
@@ -118,8 +122,9 @@ public class MinecraftDataService implements LanguageSupportProvider {
             JsonSchema schema = jsonSchema(versionDir, registries, resources, classes, vanillaAssets);
             BlockStates blocks = blockStates(reports);
             ComponentInfo components = textComponents(classes, version);
+            NbtSchemas nbt = entityNbt(versionDir, classes);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
-                    schema, arguments, vanillaAssets, blocks, components, "Minecraft " + version);
+                    schema, arguments, vanillaAssets, blocks, components, nbt, "Minecraft " + version);
             current = generated;
             events.publishEvent(new MinecraftDataChangedEvent(generated, version));
             status("Loaded command grammar for Minecraft " + version, false);
@@ -253,8 +258,15 @@ public class MinecraftDataService implements LanguageSupportProvider {
     static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
                                 Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
                                 BlockStates blocks, ComponentInfo components, String description) {
-        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries, arguments, blocks, components))
-                .load(commands, description);
+        return load(commands, registries, resources, schema, arguments, vanillaAssets, blocks, components,
+                NbtSchemas.EMPTY, description);
+    }
+
+    static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
+                                Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
+                                BlockStates blocks, ComponentInfo components, NbtSchemas nbt, String description) {
+        CommandGrammar grammar = new CommandTreeLoader(
+                new ArgumentTypeFactory(registries, arguments, blocks, components, nbt)).load(commands, description);
         return new McFunctionLanguageSupport(grammar, resources,
                 new JsonResources(registries, schema, vanillaAssets, blocks));
     }
@@ -314,6 +326,41 @@ public class MinecraftDataService implements LanguageSupportProvider {
         } catch (RuntimeException e) {
             log.warn("Cannot read the text components of {}: they are not checked", version, e);
             return ComponentInfo.EMPTY;
+        }
+    }
+
+    /**
+     * What each entity and block entity reads, walked from the game's code once and cached as {@code entity-nbt.json};
+     * nothing (NBT is then neither completed nor checked) when it cannot be read.
+     */
+    private static NbtSchemas entityNbt(Path versionDir, ClassIndex classes) {
+        Path cache = versionDir.resolve(NBT_CACHE);
+        if (Files.isRegularFile(cache)) {
+            try (Reader reader = Files.newBufferedReader(cache, StandardCharsets.UTF_8)) {
+                Optional<NbtSchemas> cached = NbtSchemaCodec.read(reader);
+                if (cached.isPresent()) {
+                    return cached.get();
+                }
+            } catch (IOException | RuntimeException e) {
+                log.warn("Cannot read {}, reading entity NBT from the game's code again", cache, e);
+            }
+        }
+        try {
+            long started = System.nanoTime();
+            NbtSchemas nbt = GameNbt.read(classes);
+            long incomplete = nbt.entities().values().stream().filter(compound -> !compound.complete()).count();
+            log.info("Read the NBT of {} entities ({} not completely) and {} block entities from the code of {} in {} ms",
+                    nbt.entities().size(), incomplete, nbt.blockEntities().size(), versionDir.getFileName(),
+                    (System.nanoTime() - started) / 1_000_000);
+            if (!nbt.isEmpty()) {
+                try (Writer writer = Files.newBufferedWriter(cache, StandardCharsets.UTF_8)) {
+                    NbtSchemaCodec.write(nbt, writer);
+                }
+            }
+            return nbt;
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot read the entity NBT of {}: it is not completed or checked", versionDir.getFileName(), e);
+            return NbtSchemas.EMPTY;
         }
     }
 

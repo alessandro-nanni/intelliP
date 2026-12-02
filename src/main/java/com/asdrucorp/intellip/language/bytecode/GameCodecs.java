@@ -326,6 +326,15 @@ public final class GameCodecs {
         return new GameCodecs(classes).describe(new Value.Static(owner, name, "Lcom/mojang/serialization/Codec;"), null, 0);
     }
 
+    /**
+     * Describes many codecs with one reader, so a codec met twice is read once and gives the same {@link CodecType}
+     * (records stay shared).
+     */
+    static java.util.function.Function<Value, CodecType> describer(ClassIndex classes) {
+        GameCodecs reader = new GameCodecs(classes);
+        return value -> reader.describe(value, null, 0);
+    }
+
     /** What the codec that {@code value} (an expression read from the game's code) builds reads. */
     static CodecType describeValue(ClassIndex classes, Value value) {
         return new GameCodecs(classes).describe(value, null, 0);
@@ -357,6 +366,9 @@ public final class GameCodecs {
     }
 
     private CodecType describe(Value value, Env env, int depth) {
+        if (value == null) {
+            return CodecType.UNKNOWN;
+        }
         if (depth > MAX_DEPTH) {
             cuts++;
             return CodecType.UNKNOWN;

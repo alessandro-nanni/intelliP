@@ -64,6 +64,8 @@ an entity or block entity has.
 - Completion of keys in SNBT and in NBT paths (`Inventory[0].components`), types of values.
 - Done when entity and block entity schemas are cached per version, fixtures cover the patterns, and summoning
   vanilla-style entities gives no false warnings.
+- Done, see CLAUDE.md (Entity and block entity NBT). Not covered yet: the `nbt=` selector option, item `entity_data` /
+  `block_entity_data` components, `data … storage` contents (step 6), registry id completion of values.
 
 ## 5. Precision: ranges, enum values, docs, version history `Opus`
 

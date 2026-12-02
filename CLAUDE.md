@@ -46,7 +46,7 @@ The Minecraft **server jar ships a data generator**. Running it with `--reports`
   `minecraft:resource` …) and properties (`min`, `max`, `registry`, `amount` …), plus `executable`
   flags and `redirect`s.
 - `reports/registries.json`: every static registry entry (items, blocks, entity types, sounds …).
-- `reports/blocks.json`: block states and properties (not used yet).
+- `reports/blocks.json`: block states and properties (completed and checked in `[ ]`, see Autocompletion).
 
 Pipeline (`com.asdrucorp.intellip.minecraft`):
 
@@ -64,7 +64,7 @@ Pipeline (`com.asdrucorp.intellip.minecraft`):
    read as bytes with the JDK's class file API (`java.lang.classfile`, no dependency) and interpreted symbolically
    (`Interpreter`: each stack value is the expression that built it); nothing is loaded or run. `GameArguments` reads
    what each parser accepts, `GameCodecs` reads every `RecordCodecBuilder` and the codec each data pack registry loads
-   with. Needs readable class names (26.1+ ships unobfuscated); older or missing jars give nothing and the IDE keeps its
+   with, `GameNbt` the NBT keys each entity and block entity reads and saves (cached as `entity-nbt.json`). Needs readable class names (26.1+ ships unobfuscated); older or missing jars give nothing and the IDE keeps its
    defaults. The classes are read once per start (~0.5 s, on the worker thread) and dropped after loading.
 7. **The client jar** (`intellip.minecraft.client-jar`, on by default) is the official `client.jar` of the version JSON
    (sha1-checked, ~40 MB, once per version, cached as `<version>/client.jar`). It is the only source for resource packs:
@@ -119,9 +119,10 @@ com.asdrucorp.intellip
 ├── settings/                 MODEL: UserSettings, SettingsStore (~/.intellip/settings.json; plain Java, wired in app/SettingsConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers, GameArgumentInfo
-│   ├── bytecode/             ClassIndex, Interpreter (symbolic bytecode), GameArguments, GameCodecs, GameComponents: what the game jar's code says
+│   ├── bytecode/             ClassIndex, Interpreter (symbolic bytecode), GameArguments, GameCodecs, GameComponents, GameNbt: what the game jar's code says
 │   ├── component/            ComponentInfo (what the text component codec accepts), ComponentChecker (SNBT tree → problems)
 │   ├── snbt/                 SnbtDocument (tolerant parser), SnbtNode (tree with offsets)
+│   ├── nbt/                  NbtType, NbtSchemas (+Codec: entity-nbt.json), NbtChecker (SNBT tree → warnings), NbtCompletion (keys at the caret, paths)
 │   ├── json/                 JsonLanguageSupport, JsonDocument (parser), JsonLexer, JsonSchema(Builder/Codec), Shape
 │   ├── lang/                 LangFile, LangDocument (smallest-edit writes), TranslationTable (resource pack lang files)
 │   └── ...                   SemanticToken, TokenKind, Diagnostic, CompletionItem, LanguageSupport(Provider)
@@ -336,8 +337,30 @@ Rules. These are hard constraints; check every change against them:
 - **SNBT** (`nbt_compound_tag`, `nbt_tag`, `component`, `style`) is parsed by `language/snbt/SnbtDocument`, a tolerant parser that
   keeps offsets and builds a `SnbtNode` tree (1.21.5+ syntax: typed/unsigned/hex numbers, `[B;]`/`[I;]`/`[L;]`, `bool()`,
   `uuid()`, trailing commas, escapes). It stops at the first syntax error, which `SnbtArgument` throws as a `TokenSpanException`
-  so only that spot is underlined. `nbt_path` only gets balanced brackets. Content checks (keys, types) of plain NBT build on the
-  tree later.
+  so only that spot is underlined. `nbt_path` only gets balanced brackets; its keys are checked below.
+- **Entity and block entity NBT** comes from the game's code (`GameNbt` → `NbtSchemas`, cached per version as
+  `<cache>/<version>/entity-nbt.json`, `NbtSchemaCodec`; bump `FORMAT` when reading changes). Entity classes come from the
+  `EntityType` registrations (`register(EntityTypeIds.ZOMBIE, Builder.of(Zombie::new, …))`; a `createNothing` type uses its field's
+  generic type, an abstract one its single concrete non-client subclass: `player` → `ServerPlayer`), block entity classes and their
+  blocks from `BlockEntityType` registrations. The walk starts at `Entity.load(ValueInput)` / `BlockEntity.loadWithComponents`:
+  calls on `this` dispatch on the entity's own class, `super` calls (`Interpreter.Facts.isSpecial`) go up, interface default methods
+  are found, any method, constructor or lambda the input is handed to is followed with its parameters bound (a key passed to a
+  helper, a key a constructor stored in a field: `Interpreter` keeps `this.x = …` writes in `Facts.fields` and `getfield` as
+  `Value.Field`), `child`/`childrenList` open nested compounds. Getters type the key (`getIntOr` → int, strict: another kind is
+  ignored by the game); `read(key, codec)` is typed by `GameCodecs` (never strict, codec compounds never complete). An input handed to
+  another entity's `load`/`save` marks a compound keyed by its `id` (`Passengers`, `NbtType.Dispatch`). The save side is walked too
+  (`NbtPredicate.getEntityTagToCompare`, what `data get` sees, and `saveWithFullMetadata`): keys only saved are write-only
+  (`SelectedItem`, block entity `x`/`y`/`z`). A computed key or an input handed to code that cannot be read marks that compound
+  incomplete (26.3: every entity and block entity is complete).
+- Where NBT goes in commands (`NbtTargets`, from the nodes before the argument, `ArgumentContext`): `summon`'s entity type, `data …
+  entity <target>` (`type=` of the selector; `@a`/`@p`/`@r` and names are players; otherwise any entity), `data … block` (any block
+  entity), a block's `{…}` in `block_state`/`block_predicate`, a value after a path (`data modify … <path> set value`, the element
+  for `append`/`insert`). Storage and macro arguments are not checked. **All NBT problems are warnings** (the game ignores what it
+  does not read): an unknown key with a "did you mean" only in a complete compound, a write-only key ("saved but never read"), a
+  value of the wrong kind where the read is strict, text components (`CustomName`) like `tellraw`'s. Paths warn about an unknown key
+  only where reading and saving are both complete. Completion: keys not written yet (with their type as detail, through the
+  suggestion's tooltip), `true`/`false`, `{`, `[`; path keys after `.`. "Any entity" is the union of all entities: completed, never
+  warned about.
 - **Text components** (`component`, `style`) are also checked against the game's own codec. `GameComponents` reads
   `ComponentSerialization` (the content types put into its id mapper: `text`, `translatable`, `score` …; the `type` key; the
   `extra` field; the `Style.Serializer.MAP_CODEC` fields) through `GameCodecs`, which now tells required fields (`fieldOf`) from
@@ -597,6 +620,8 @@ Rules. These are hard constraints; check every change against them:
 
 ## Testing
 
+- `EntityNbtAuditTest` (skipped without a cached version) reads entity NBT from the real jar and checks vanilla-style commands give
+  no warning; add a command there when a false warning is fixed.
 - The jar readers (`language/bytecode`) are tested against stand-ins compiled from `src/test/java/net/minecraft/**` and
   `src/test/java/com/mojang/serialization/**`: tiny classes with the same bytecode shape as the game's. Add one when a new
   code pattern is read.

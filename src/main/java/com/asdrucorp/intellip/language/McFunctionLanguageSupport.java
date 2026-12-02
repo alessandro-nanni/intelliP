@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.language;
 
 import com.asdrucorp.intellip.language.argument.HighlightingArgumentType;
 import com.asdrucorp.intellip.language.argument.Readers;
+import com.asdrucorp.intellip.language.argument.ArgumentContext;
 import com.asdrucorp.intellip.language.argument.ResourceArgument;
 import com.asdrucorp.intellip.language.argument.SnbtArgument;
 import com.asdrucorp.intellip.language.argument.TokenSpanException;
@@ -274,7 +275,9 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                 } else if (node instanceof ArgumentCommandNode<ParseSource, ?> argument) {
                     highlightArgument(argument.getType(), line, start, end, sink);
                     if (argument.getType() instanceof SnbtArgument snbt) {
-                        snbt.warnings(line, start, end).forEach(warning -> warnings.add(
+                        ArgumentContext before = ArgumentContext.of(parse.getContext(), line.substring(offset),
+                                parsed.getRange().getStart());
+                        snbt.warnings(line, start, end, before).forEach(warning -> warnings.add(
                                 new Problem(warning.start(), warning.end(), warning.message())));
                     }
                     if (argument.getType() instanceof ResourceArgument item) {
@@ -507,7 +510,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         for (Suggestion suggestion : suggestions) {
             CommandNode<ParseSource> producer = producers.get(suggestion);
             String insert = suggestion.expand(typed, fullRange).getText();
-            items.putIfAbsent(insert, toItem(suggestion.getText(), insert, producer, rootLevel));
+            CompletionItem item = toItem(suggestion.getText(), insert, producer, rootLevel);
+            if (suggestion.getTooltip() != null && producer instanceof ArgumentCommandNode<ParseSource, ?>) {
+                item = new CompletionItem(item.label(), item.insertText(), suggestion.getTooltip().getString(), item.kind());
+            }
+            items.putIfAbsent(insert, item);
         }
         List<CompletionItem> sorted = new ArrayList<>(items.values());
         sorted.sort(Comparator.comparing(CompletionItem::label, String.CASE_INSENSITIVE_ORDER));

@@ -3,8 +3,11 @@ package com.asdrucorp.intellip.language.argument;
 import com.asdrucorp.intellip.language.TokenKind;
 import com.asdrucorp.intellip.language.TokenSink;
 import com.asdrucorp.intellip.language.component.ComponentChecker;
+import com.asdrucorp.intellip.language.nbt.NbtChecker;
+import com.asdrucorp.intellip.language.nbt.NbtCompletion;
 import com.asdrucorp.intellip.language.snbt.SnbtDocument;
 import com.asdrucorp.intellip.language.snbt.SnbtNode;
+import com.mojang.brigadier.LiteralMessage;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -19,7 +22,8 @@ import java.util.concurrent.CompletableFuture;
  * {@code style}. Parsed with {@link SnbtDocument}, so syntax errors are reported where they are; paths
  * ({@code nbt_path}) only get balanced brackets. A {@code component} or {@code style} is also checked against the game's text
  * component codec ({@link ComponentChecker}): what the game would reject is an error, what it silently ignores (an unknown
- * key) a {@linkplain #warnings warning}. Other values are not checked yet.
+ * key) a {@linkplain #warnings warning}. Plain NBT and paths are checked against what the entity or block entity they
+ * belong to reads ({@link NbtChecker}, {@link NbtTargets}), as warnings, and their keys are completed.
  */
 public final class SnbtArgument extends TextArgument {
 
@@ -32,6 +36,7 @@ public final class SnbtArgument extends TextArgument {
     private final boolean pathMode;
     private final Role role;
     private final ComponentChecker checker;
+    private final NbtChecker nbt;
 
     public SnbtArgument(boolean requireCompound, boolean pathMode) {
         this(requireCompound, pathMode, Role.NBT, null);
@@ -39,10 +44,23 @@ public final class SnbtArgument extends TextArgument {
 
     /** @param checker what components are checked against; null or empty: not checked */
     public SnbtArgument(boolean requireCompound, boolean pathMode, Role role, ComponentChecker checker) {
+        this(requireCompound, pathMode, role, checker, null);
+    }
+
+    /**
+     * @param nbt what plain NBT and paths are checked against and completed from; null or empty: neither
+     */
+    public SnbtArgument(boolean requireCompound, boolean pathMode, Role role, ComponentChecker checker, NbtChecker nbt) {
         this.requireCompound = requireCompound;
         this.pathMode = pathMode;
         this.role = role;
         this.checker = checker == null || checker.isEmpty() ? null : checker;
+        this.nbt = nbt == null || nbt.schemas().isEmpty() || role != Role.NBT ? null : nbt;
+    }
+
+    /** Whether this is an NBT path ({@code nbt_path}). */
+    public boolean isPath() {
+        return pathMode;
     }
 
     @Override
@@ -89,6 +107,27 @@ public final class SnbtArgument extends TextArgument {
      * but ignores, such as a misspelled key of a text component. Offsets are those of {@code line}.
      */
     public List<ComponentChecker.Problem> warnings(String line, int start, int end) {
+        return warnings(line, start, end, ArgumentContext.EMPTY);
+    }
+
+    /**
+     * Like {@link #warnings(String, int, int)}, knowing what came before on the line: plain NBT is checked against the
+     * entity or block entity it belongs to, and so are the keys of a path.
+     */
+    public List<ComponentChecker.Problem> warnings(String line, int start, int end, ArgumentContext context) {
+        if (nbt != null) {
+            NbtTargets.Target target = NbtTargets.find(context, nbt.schemas(), pathMode);
+            if (target == null) {
+                return List.of();
+            }
+            if (pathMode) {
+                return NbtCompletion.checkPath(line.substring(start, end), start, target.type(), target.owner(),
+                        nbt.schemas());
+            }
+            SnbtDocument document = SnbtDocument.parse(line, start, end);
+            return document.firstProblem() != null ? List.of()
+                    : nbt.check(document.root(), target.type(), target.owner());
+        }
         if (checker == null || pathMode) {
             return List.of();
         }
@@ -110,9 +149,34 @@ public final class SnbtArgument extends TextArgument {
      */
     @Override
     public <S> CompletableFuture<Suggestions> listSuggestions(CommandContext<S> context, SuggestionsBuilder builder) {
-        if (requireCompound && builder.getRemaining().isEmpty()) {
+        String typed = builder.getRemaining();
+        if (nbt != null && (pathMode || typed.startsWith("{") || typed.startsWith("["))) {
+            NbtTargets.Target target = NbtTargets.find(ArgumentContext.of(context, builder.getStart()), nbt.schemas(), pathMode);
+            if (target != null) {
+                NbtCompletion.Suggestions found = pathMode
+                        ? NbtCompletion.path(typed, target.type(), nbt.schemas())
+                        : NbtCompletion.snbt(typed, target.type(), nbt.schemas());
+                return suggest(found, builder);
+            }
+        }
+        if (requireCompound && typed.isEmpty()) {
             return Readers.suggest(List.of("{"), builder);
         }
         return Suggestions.empty();
+    }
+
+    /** Suggests {@code found} (offsets into the builder's remaining text), each with its type as the tooltip. */
+    static CompletableFuture<Suggestions> suggest(NbtCompletion.Suggestions found, SuggestionsBuilder builder) {
+        SuggestionsBuilder at = builder.createOffset(builder.getStart() + found.start());
+        String typed = at.getRemaining().toLowerCase(java.util.Locale.ROOT);
+        String bare = typed.startsWith("\"") || typed.startsWith("'") ? typed.substring(1) : typed;
+        for (NbtCompletion.Item item : found.items()) {
+            String text = item.text().toLowerCase(java.util.Locale.ROOT);
+            String unquoted = text.startsWith("\"") ? text.substring(1) : text;
+            if ((text.startsWith(typed) || unquoted.startsWith(bare)) && !item.text().equals(at.getRemaining())) {
+                at.suggest(item.text(), new LiteralMessage(item.detail()));
+            }
+        }
+        return at.buildFuture();
     }
 }
