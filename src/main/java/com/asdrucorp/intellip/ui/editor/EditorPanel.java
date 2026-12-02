@@ -118,6 +118,10 @@ public class EditorPanel extends JPanel implements EditorView {
             @Override
             public void insertUpdate(DocumentEvent e) {
                 diagnostics.edited(e.getOffset(), e.getLength());
+                // Rebuild the squiggles from the shifted list now: highlights RSyntaxTextArea already installed
+                // follow the text on their own, and one whose text was deleted collapses to nothing, which the
+                // wrapped view paints along the bottom of the whole editor until the next reparse.
+                area.forceReparsing(diagnostics);
                 listener.onTextChanged(area.getText());
                 completeAfterPair(e);
             }
@@ -125,6 +129,7 @@ public class EditorPanel extends JPanel implements EditorView {
             @Override
             public void removeUpdate(DocumentEvent e) {
                 diagnostics.edited(e.getOffset(), -e.getLength());
+                area.forceReparsing(diagnostics);
                 listener.onTextChanged(area.getText());
             }
 
