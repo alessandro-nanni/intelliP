@@ -6,11 +6,11 @@ It's a Java Swing app: FlatLaf for the Darcula / IntelliJ themes, RSyntaxTextAre
 
 The big advantage from a Java based application: **the language support comes from the game itself**. No hand-written grammar, no language server. intelliP downloads the official server jar for your Minecraft version, runs Mojang's own data generator, and loads the resulting command tree into the real Brigadier parser. It even reads the game's bytecode (without running it) to learn what the reports leave out. So when a new snapshot drops, you get the new commands, registries and JSON fields without waiting for anyone to update a table.
 
-## Using it
+## Release Downloads
 
 https://github.com/alessandro-nanni/intelliP/releases either as a jar, or as an executable wizard for Windows.
 
-## Running it
+## Running the source
 
 You need JDK 25. Maven goes through the wrapper, no global `mvn` needed.
 
