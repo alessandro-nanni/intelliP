@@ -132,6 +132,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         editorPresenter.setNewFileObserver(projectTreePresenter::onNewFileRequested);
         editorPresenter.setMessageObserver(message -> view.setBackgroundStatus(message, false));
         editorPresenter.setTabsObserver(this::rememberOpenFiles);
+        editorPresenter.setProjectRoot(projectTreePresenter::root);
         misodePresenter.setStatusObserver(view::setBackgroundStatus);
         // Models open in Blockbench, not in misode's model generator.
         misodePresenter.setClaimedFiles(blockbenchPresenter::claims);

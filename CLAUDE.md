@@ -100,6 +100,9 @@ com.asdrucorp.intellip
 │                             (plain Java, wired in app/MisodeConfiguration)
 ├── blockbench/               MODEL: ModelTextures (which files are models, their textures in, painted textures out)
 │                             (plain Java, wired in app/BlockbenchConfiguration)
+├── pixelart/                 MODEL: Pixels, Sprite (layers + palette, immutable), Layer, Selection, Palette, Raster (tools),
+│                             History, Colors (HSV/HSL/hex/shades), PixelArtFiles (PNG + sidecar), PngCodec (port)
+│                             (plain Java, wired in app/PixelArtConfiguration with app/ImageIoPngCodec)
 ├── gamelog/                  MODEL: LogTailer (PollingLogTailer), GameLogParser, LogEntry, GameSession, LogReference, GameOptions
 │                             (plain Java, wired in app/GameLogConfiguration)
 ├── settings/                 MODEL: UserSettings, SettingsStore (~/.intellip/settings.json; plain Java, wired in app/SettingsConfiguration)
@@ -118,6 +121,8 @@ com.asdrucorp.intellip
     ├── search/               SearchDialog (Find in Files / Go to File window)
     ├── settings/             SettingsPanel (the Settings tab), SettingsIcons
     ├── browser/              BrowserPane (JCEF page + setup/message cards + focus handshake), ModeSwitch
+    ├── pixelart/             PixelEditorPanel (the PNG editor tab): PixelCanvas, ColorPanel (ColorWheel, GradientSlider),
+    │                         PalettePanel, LayersPanel, PixelArtIcons
     ├── misode/               MisodePanel (embedded Chromium showing misode) + /misode/bridge.js
     └── blockbench/           BlockbenchPanel (Blockbench's web app) + /blockbench/bridge.js
 ```
@@ -443,6 +448,35 @@ Rules. These are hard constraints; check every change against them:
   file it was read from, or into the model's pack for a new location. Locations are validated (no `..`). Textures without a
   resource location (created in Blockbench) are not saved.
 - Saving inside Blockbench (Ctrl+S: `export_over`, `save_project`, `save_textures`) saves the IDE's file instead of downloading.
+
+## PNG editor (item pixel art)
+
+- `.png` files open in an editor tab of their own (`PixelArtFiles.isImage`): `EditorTabsView.addImageTab` gives a passive
+  `PixelEditorView` (`PixelEditorPanel`), and `EditorPresenter` makes one `PixelEditorPresenter` per image tab. Both tab kinds are
+  `TabView`s; tab order, drag, rename, delete, reopen and save-on-leave work as for text. Image tabs have no text: `text()`,
+  `text(Path)`, `replaceText` and `goToLine` treat them as if no text were open, so misode, Blockbench and the translation table stay out.
+- Inspired by Aseprite, no animation: pencil (B, sizes 1–8, pixel-perfect option), eraser (E), fill (G, contiguous or global),
+  eyedropper (I, or Alt with a painting tool), line (L), rectangle select (M), magic wand (W), move (V); Shift adds to a selection,
+  Ctrl subtracts, a click deselects; Shift+click with the pencil draws a line from the last point; mirror X/Y. Left button paints the
+  primary color, right the secondary (X swaps). Painting tools only change selected pixels while something is selected.
+- The model is immutable `Sprite`s (layers bottom first, active layer, palette): edits share untouched layers, so `History` is a
+  list of sprites trimmed by pixel count. A gesture in progress is a preview built from the state at the press (strokes re-render
+  from it, which keeps translucent strokes even and makes pixel-perfect possible) and becomes one undo step on release. Picking a
+  layer is not an edit. Move lifts the selection (or the whole layer) into a floating piece that keeps moving from its own base
+  until another edit; paste floats too and switches to Move.
+- **One palette per PNG**, saved with its layers in a **sidecar**: `<project>/.intellip/pixelart/<path in project>.json`
+  (`~/.intellip/pixelart/<hash>.json` outside a project). Saving writes the visible layers drawn together into the PNG (8-bit RGBA)
+  and the layers (base64 PNGs) and palette into the sidecar, with the PNG's SHA-1. If the PNG changed elsewhere, its layers are
+  stale and it opens as one layer, but the palette still applies. A first open takes the palette from the image's colors (sorted:
+  grays, then 30° hue bands dark to light); a blank image gets a gray ramp. `EditorPresenter.fileMoved` moves sidecars along.
+  `.intellip` is in `intellip.explorer.exclude`. An empty `.png` opens as a blank 16×16 image that counts as modified, so it gets written.
+- The color panel edits the primary or secondary color (click its swatch): hue ring + saturation/value square, RGB / HSV / HSL
+  sliders whose tracks show where each value leads, alpha, hex, and a shade strip (`Colors.shades`: darker leans blue, lighter
+  leans yellow, grays stay gray). Double-clicking a palette swatch edits it along (live preview, one undo step on release).
+- Layout: tool bar on top; the palette is a narrow column left of the canvas (buttons, then two columns of swatches), outside the
+  right-hand column (color panel, layers), so it never scrolls away with it.
+- An image with no unsaved edits is read again when its tab shows if its file changed on disk (Blockbench painted it, say).
+- `PngCodec` is a port so `pixelart/` stays free of AWT; `app/ImageIoPngCodec` reads any PNG ImageIO reads.
 
 ## Testing
 

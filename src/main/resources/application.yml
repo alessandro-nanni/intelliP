@@ -35,7 +35,7 @@ intellip:
     recent-file: ""
   explorer:
     # File and folder names never shown in the project tree
-    exclude: [.git, .DS_Store, Thumbs.db, desktop.ini]
+    exclude: [.git, .intellip, .DS_Store, Thumbs.db, desktop.ini]
     # With two or more packs in the project folder (datapack/, resourcepack/), show each one as a tab
     pack-tabs: true
   console:

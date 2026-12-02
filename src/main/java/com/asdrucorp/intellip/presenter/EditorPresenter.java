@@ -7,6 +7,7 @@ import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.misode.JsonSync;
+import com.asdrucorp.intellip.pixelart.PixelArtFiles;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -26,6 +27,7 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.function.Supplier;
 
 /**
  * Drives the {@link EditorTabsView}: one tab, with its own {@link EditorView}, per open document. Each document gets
@@ -33,7 +35,8 @@ import java.util.function.IntConsumer;
  * The language support handed to an editor is the active Minecraft version's, extended with the open project's data
  * pack files ({@link #setDataPackFiles}) so completion suggests the project's own functions, advancements, loot tables
  * and tags, and chosen for the document's file ({@link LanguageSupport#forFile}): functions, JSON that knows which kind
- * of data pack file it is, or plain text.
+ * of data pack file it is, or plain text. PNG files open in a pixel editor instead ({@link PixelEditorPresenter}), which
+ * has no text: for them the text methods answer as if no text were open.
  *
  * <p>The public methods act on the <em>active</em> document, the selected tab's ({@link #text}, {@link #save},
  * {@link #goToLine} …). Like JetBrains IDEs, a modified file is saved when its tab is left or closed. The bundled sample
@@ -66,7 +69,11 @@ public class EditorPresenter implements EditorTabsView.Listener {
 
     /** One open tab. Fields read by the analysis thread are volatile. */
     private final class Document implements EditorView.Listener {
+        final TabView tab;
+        /** The code editor, or null for an image. */
         final EditorView view;
+        /** The pixel editor of an image, or null for text. */
+        final PixelEditorPresenter image;
         /** The file, or null for the sample. */
         volatile Path file;
         volatile String text;
@@ -83,15 +90,17 @@ public class EditorPresenter implements EditorTabsView.Listener {
         /** When it was last activated, to pick the tab to show when the active one closes. */
         long activated;
 
-        Document(EditorView view, Path file, String text) {
+        Document(TabView tab, EditorView view, PixelEditorPresenter image, Path file, String text) {
+            this.tab = tab;
             this.view = view;
+            this.image = image;
             this.file = file;
             this.text = text;
             this.savedText = text;
         }
 
         boolean modified() {
-            return file != null && !text.equals(savedText);
+            return file != null && (image != null ? image.modified() : !text.equals(savedText));
         }
 
         String name() {
@@ -107,7 +116,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
         }
 
         void showTab() {
-            EditorPresenter.this.view.setTab(view, name(), tooltip(), deleted);
+            EditorPresenter.this.view.setTab(tab, name(), tooltip(), deleted);
         }
 
         @Override
@@ -218,6 +227,9 @@ public class EditorPresenter implements EditorTabsView.Listener {
     private final LanguageSupportProvider languages;
     private final UiExecutor ui;
     private final Debouncer analysis;
+    /** Opens and saves images; null when images cannot be edited (tests). */
+    private final PixelArtFiles pixelArt;
+    private Supplier<Optional<Path>> projectRoot = Optional::empty;
 
     private volatile EditorTabsView view;
     /** The active Minecraft version's language support, without project files. */
@@ -249,14 +261,24 @@ public class EditorPresenter implements EditorTabsView.Listener {
     };
 
     @Autowired
-    public EditorPresenter(LanguageSupportProvider languages, UiExecutor ui) {
-        this(languages, ui, Debouncer.delayed(Duration.ofMillis(250), "editor-analysis"));
+    public EditorPresenter(LanguageSupportProvider languages, UiExecutor ui, PixelArtFiles pixelArt) {
+        this(languages, ui, Debouncer.delayed(Duration.ofMillis(250), "editor-analysis"), pixelArt);
     }
 
     EditorPresenter(LanguageSupportProvider languages, UiExecutor ui, Debouncer analysis) {
+        this(languages, ui, analysis, null);
+    }
+
+    EditorPresenter(LanguageSupportProvider languages, UiExecutor ui, Debouncer analysis, PixelArtFiles pixelArt) {
         this.languages = languages;
         this.ui = ui;
         this.analysis = analysis;
+        this.pixelArt = pixelArt;
+    }
+
+    /** Tells where the open project is: images keep their layers and palette in its {@code .intellip} folder. */
+    public void setProjectRoot(Supplier<Optional<Path>> root) {
+        this.projectRoot = root;
     }
 
     /** Binds the view and opens the sample in its first tab. Must be called on the UI thread. */
@@ -273,7 +295,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
      * one (the sample's tab closes). Later saves write back to it. Like JetBrains IDEs, the tab that is left is saved
      * first if it was modified. Must be called on the UI thread.
      *
-     * @throws IOException if the file cannot be read or is not text; the active tab stays active
+     * @throws IOException if the file cannot be read or is neither text nor a PNG; the active tab stays active
      */
     public void openFile(Path path) throws IOException {
         Optional<Document> open = find(path);
@@ -281,10 +303,9 @@ public class EditorPresenter implements EditorTabsView.Listener {
             activate(open.get());
             return;
         }
-        String content = readText(path);
         Document current = active;
         int index = current == null ? documents.size() : documents.indexOf(current) + 1;
-        Document opened = add(index, path, content);
+        Document opened = PixelArtFiles.isImage(path) ? addImage(index, path) : add(index, path, readText(path));
         activate(opened);
         documents.stream().filter(document -> document.file == null).toList().forEach(this::remove);
     }
@@ -294,7 +315,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
         return documents.stream().map(document -> document.file).filter(Objects::nonNull).toList();
     }
 
-    /** The active document's text now; empty when no tab is open. */
+    /** The active document's text now; empty when no tab is open or it shows an image. */
     public String text() {
         Document current = active;
         return current == null ? "" : current.text;
@@ -311,7 +332,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
      */
     public void replaceText(String newText) {
         Document current = active;
-        if (current == null) {
+        if (current == null || current.view == null) {
             return;
         }
         String normalized = newText.replace("\r\n", "\n");
@@ -319,9 +340,9 @@ public class EditorPresenter implements EditorTabsView.Listener {
                 .ifPresent(edit -> current.view.replaceRange(edit.start(), edit.end(), edit.replacement()));
     }
 
-    /** The text of {@code file}'s tab now, or empty if no tab has it open. */
+    /** The text of {@code file}'s tab now, or empty if no tab has it open as text. */
     public Optional<String> text(Path file) {
-        return find(file).map(document -> document.text);
+        return find(file).filter(document -> document.view != null).map(document -> document.text);
     }
 
     /**
@@ -330,7 +351,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
      * the UI thread.
      */
     public boolean replaceText(Path file, String newText) {
-        Optional<Document> open = find(file);
+        Optional<Document> open = find(file).filter(document -> document.view != null);
         if (open.isEmpty()) {
             return false;
         }
@@ -344,7 +365,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
     /** Moves the caret to a 1-based line of the active document. Must be called on the UI thread. */
     public void goToLine(int line) {
         Document current = active;
-        if (current != null && line > 0) {
+        if (current != null && current.view != null && line > 0) {
             current.view.goToLine(line);
         }
     }
@@ -366,9 +387,13 @@ public class EditorPresenter implements EditorTabsView.Listener {
 
     private Path save(Document document) throws IOException {
         Path target = document.file;
-        String content = document.text;
-        Files.writeString(target, content, StandardCharsets.UTF_8);
-        document.savedText = content;
+        if (document.image != null) {
+            document.image.save(target);
+        } else {
+            String content = document.text;
+            Files.writeString(target, content, StandardCharsets.UTF_8);
+            document.savedText = content;
+        }
         if (document.deleted) {
             document.deleted = false;
             document.showTab();
@@ -402,6 +427,9 @@ public class EditorPresenter implements EditorTabsView.Listener {
      * Follows a rename or move of open files, or of a folder above them. Returns whether an open file was affected.
      */
     public boolean fileMoved(Path from, Path to) {
+        if (pixelArt != null) {
+            pixelArt.moved(projectRoot.get().orElse(null), from, to);
+        }
         boolean affected = false;
         for (Document document : documents) {
             Path current = document.file;
@@ -411,9 +439,11 @@ public class EditorPresenter implements EditorTabsView.Listener {
             affected = true;
             document.file = to.resolve(from.relativize(current).toString());
             document.showTab();
-            // A rename can change the language (tick.txt -> tick.mcfunction) or the kind (moved into loot_table/).
-            updateLanguage(document);
-            scheduleAnalysis(document);
+            if (document.view != null) {
+                // A rename can change the language (tick.txt -> tick.mcfunction) or the kind (moved into loot_table/).
+                updateLanguage(document);
+                scheduleAnalysis(document);
+            }
             if (document == active) {
                 documentObserver.documentOpened(document.file, document.text);
             }
@@ -469,18 +499,18 @@ public class EditorPresenter implements EditorTabsView.Listener {
     }
 
     @Override
-    public void onTabSelected(EditorView editor) {
-        byView(editor).ifPresent(this::activate);
+    public void onTabSelected(TabView tab) {
+        byView(tab).ifPresent(this::activate);
     }
 
     @Override
-    public void onTabCloseRequested(EditorView editor) {
-        byView(editor).ifPresent(this::close);
+    public void onTabCloseRequested(TabView tab) {
+        byView(tab).ifPresent(this::close);
     }
 
     @Override
-    public void onCloseOthersRequested(EditorView editor) {
-        byView(editor).ifPresent(keep -> {
+    public void onCloseOthersRequested(TabView tab) {
+        byView(tab).ifPresent(keep -> {
             activate(keep);
             documents.stream().filter(document -> document != keep).toList().forEach(this::close);
         });
@@ -492,8 +522,8 @@ public class EditorPresenter implements EditorTabsView.Listener {
     }
 
     @Override
-    public void onTabMoved(EditorView editor, int index) {
-        byView(editor).ifPresent(document -> {
+    public void onTabMoved(TabView tab, int index) {
+        byView(tab).ifPresent(document -> {
             documents.remove(document);
             documents.add(Math.clamp(index, 0, documents.size()), document);
             tabsObserver.run();
@@ -501,8 +531,8 @@ public class EditorPresenter implements EditorTabsView.Listener {
     }
 
     @Override
-    public void onNewFileRequested(EditorView editor) {
-        byView(editor).map(document -> document.file).map(Path::getParent).ifPresent(newFileObserver);
+    public void onNewFileRequested(TabView tab) {
+        byView(tab).map(document -> document.file).map(Path::getParent).ifPresent(newFileObserver);
     }
 
     /** Receives the folder of the tab on which the user chose New File. */
@@ -531,14 +561,14 @@ public class EditorPresenter implements EditorTabsView.Listener {
 
     private void remove(Document document) {
         documents.remove(document);
-        view.closeTab(document.view);
+        view.closeTab(document.tab);
         tabsObserver.run();
     }
 
     /** Opens a tab for {@code text} at {@code index} without selecting it. */
     private Document add(int index, Path file, String text) {
         EditorView editor = view.addTab(index, file == null ? SAMPLE_TITLE : nameOf(file), null);
-        Document document = new Document(editor, file, text);
+        Document document = new Document(editor, editor, null, file, text);
         document.showTab();
         editor.setListener(document);
         editor.setWordWrap(wordWrap);
@@ -550,11 +580,41 @@ public class EditorPresenter implements EditorTabsView.Listener {
         return document;
     }
 
+    /** Opens a pixel editor tab for the PNG {@code file} at {@code index} without selecting it. */
+    private Document addImage(int index, Path file) throws IOException {
+        if (pixelArt == null) {
+            throw new IOException("images cannot be edited");
+        }
+        PixelEditorView editor = view.addImageTab(index, nameOf(file), null);
+        PixelEditorPresenter image = new PixelEditorPresenter(editor, pixelArt, new PixelEditorPresenter.Host() {
+            @Override
+            public Optional<Path> root() {
+                return projectRoot.get();
+            }
+
+            @Override
+            public void showMessage(String message) {
+                messageObserver.accept(message);
+            }
+        });
+        try {
+            image.open(file);
+        } catch (IOException | RuntimeException e) {
+            view.closeTab(editor);
+            throw e instanceof IOException io ? io : new IOException(e.getMessage(), e);
+        }
+        Document document = new Document(editor, null, image, file, "");
+        document.showTab();
+        documents.add(index, document);
+        return document;
+    }
+
     /** Makes {@code document} the active one, saving the document that is left if it was modified. */
     private void activate(Document document) {
         document.activated = ++activations;
         Document previous = active;
-        view.selectTab(document.view);
+        view.selectTab(document.tab);
+        reloadIfChanged(document);
         if (previous == document) {
             return;
         }
@@ -572,8 +632,20 @@ public class EditorPresenter implements EditorTabsView.Listener {
         return documents.stream().filter(document -> file.equals(document.file)).findFirst();
     }
 
-    private Optional<Document> byView(EditorView editor) {
-        return documents.stream().filter(document -> document.view == editor).findFirst();
+    private Optional<Document> byView(TabView tab) {
+        return documents.stream().filter(document -> document.tab == tab).findFirst();
+    }
+
+    /** An image changed on disk (painted in Blockbench, say) is read again when its tab shows and it has no edits. */
+    private void reloadIfChanged(Document document) {
+        if (document.image == null || document.file == null || document.deleted) {
+            return;
+        }
+        try {
+            document.image.reloadIfChanged(document.file);
+        } catch (IOException | RuntimeException e) {
+            messageObserver.accept("Could not reload " + document.title() + ": " + e.getMessage());
+        }
     }
 
     private static String nameOf(Path file) {
@@ -584,7 +656,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
     /** Re-selects the language for {@code document}'s file and hands it to its editor. */
     private void updateLanguage(Document document) {
         LanguageSupport project = projectSupport;
-        if (project == null) {
+        if (project == null || document.view == null) {
             return;
         }
         Path file = document.file;
@@ -613,7 +685,8 @@ public class EditorPresenter implements EditorTabsView.Listener {
     /** Wraps long lines in every tab, and in the tabs opened later, or stops wrapping them. */
     public void setWordWrap(boolean wordWrap) {
         this.wordWrap = wordWrap;
-        documents.forEach(document -> document.view.setWordWrap(wordWrap));
+        documents.stream().filter(document -> document.view != null)
+                .forEach(document -> document.view.setWordWrap(wordWrap));
     }
 
     /**
@@ -643,7 +716,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
         ui.execute(() -> {
             projectSupport = withProjectFiles(baseSupport);
             updateLanguages();
-            documents.forEach(this::scheduleAnalysis);
+            documents.stream().filter(document -> document.view != null).forEach(this::scheduleAnalysis);
         });
     }
 
@@ -655,7 +728,7 @@ public class EditorPresenter implements EditorTabsView.Listener {
         document.stale = true;
         analysis.submit(() -> {
             for (Document stale : documents) {
-                if (!stale.stale) {
+                if (!stale.stale || stale.view == null) {
                     continue;
                 }
                 stale.stale = false;

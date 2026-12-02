@@ -1,29 +1,29 @@
 package com.asdrucorp.intellip.presenter;
 
 /**
- * The passive editor area: one tab per open document, each with its own {@link EditorView}. It shows the tabs it is
- * told about, in the order given, and reports which tab the user picks or closes. Programmatic changes
- * ({@link #selectTab}, {@link #closeTab}) are not reported back.
+ * The passive editor area: one tab per open document, each with its own content: an {@link EditorView} for text, a
+ * {@link PixelEditorView} for images. It shows the tabs it is told about, in the order given, and reports which tab the
+ * user picks or closes. Programmatic changes ({@link #selectTab}, {@link #closeTab}) are not reported back.
  */
 public interface EditorTabsView {
 
     interface Listener {
-        /** The user picked the tab of {@code editor}. */
-        void onTabSelected(EditorView editor);
+        /** The user picked {@code tab}. */
+        void onTabSelected(TabView tab);
 
-        /** The user asked to close the tab of {@code editor} (close button, middle click, Ctrl+F4, menu). */
-        void onTabCloseRequested(EditorView editor);
+        /** The user asked to close {@code tab} (close button, middle click, Ctrl+F4, menu). */
+        void onTabCloseRequested(TabView tab);
 
-        /** The user asked to close every tab but the one of {@code editor}. */
-        void onCloseOthersRequested(EditorView editor);
+        /** The user asked to close every tab but {@code tab}. */
+        void onCloseOthersRequested(TabView tab);
 
         void onCloseAllRequested();
 
-        /** The user dragged the tab of {@code editor} to {@code index} (0 = first); the view already shows it there. */
-        void onTabMoved(EditorView editor, int index);
+        /** The user dragged {@code tab} to {@code index} (0 = first); the view already shows it there. */
+        void onTabMoved(TabView tab, int index);
 
-        /** The user asked for a new file from the tab menu of {@code editor}. */
-        void onNewFileRequested(EditorView editor);
+        /** The user asked for a new file from the tab menu of {@code tab}. */
+        void onNewFileRequested(TabView tab);
     }
 
     void setListener(Listener listener);
@@ -37,12 +37,15 @@ public interface EditorTabsView {
      */
     EditorView addTab(int index, String name, String tooltip);
 
+    /** Like {@link #addTab}, with a new, empty pixel editor. */
+    PixelEditorView addImageTab(int index, String name, String tooltip);
+
     /** Updates a tab after its file was renamed, moved or deleted ({@code deleted} marks the title). */
-    void setTab(EditorView editor, String name, String tooltip, boolean deleted);
+    void setTab(TabView tab, String name, String tooltip, boolean deleted);
 
-    /** Shows the tab of {@code editor} and its editor. */
-    void selectTab(EditorView editor);
+    /** Shows {@code tab} and its content. */
+    void selectTab(TabView tab);
 
-    /** Removes the tab of {@code editor}; with no tabs left the area shows that no file is open. */
-    void closeTab(EditorView editor);
+    /** Removes {@code tab}; with no tabs left the area shows that no file is open. */
+    void closeTab(TabView tab);
 }

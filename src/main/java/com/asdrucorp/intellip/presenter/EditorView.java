@@ -7,7 +7,7 @@ import com.asdrucorp.intellip.language.LanguageSupport;
 import java.util.List;
 
 /** A passive code editor. */
-public interface EditorView {
+public interface EditorView extends TabView {
 
     interface Listener {
         /** The document changed. Called on the UI thread with the full new text. */
@@ -60,6 +60,4 @@ public interface EditorView {
 
     /** Wraps long lines at the editor's width instead of scrolling sideways. */
     void setWordWrap(boolean wordWrap);
-
-    void applyTheme(Theme theme);
 }

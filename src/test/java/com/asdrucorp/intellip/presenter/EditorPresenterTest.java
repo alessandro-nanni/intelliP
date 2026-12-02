@@ -7,6 +7,9 @@ import com.asdrucorp.intellip.language.FallbackGrammar;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.json.JsonLanguageSupport;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
+import com.asdrucorp.intellip.app.ImageIoPngCodec;
+import com.asdrucorp.intellip.pixelart.PixelArtFiles;
+import com.asdrucorp.intellip.pixelart.Pixels;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -15,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -93,8 +97,11 @@ class EditorPresenterTest {
     /** Hand-written fake tab area: keeps the tabs in order and the selected one. */
     static final class FakeTabsView implements EditorTabsView {
         Listener listener;
+        /** The text tabs in order. */
         final List<FakeEditorView> tabs = new ArrayList<>();
-        FakeEditorView selected;
+        /** Every tab in order, images included. */
+        final List<TabView> order = new ArrayList<>();
+        TabView selected;
 
         @Override
         public void setListener(Listener listener) {
@@ -105,34 +112,57 @@ class EditorPresenterTest {
         public EditorView addTab(int index, String name, String tooltip) {
             FakeEditorView editor = new FakeEditorView();
             editor.title = name;
-            tabs.add(index, editor);
+            order.add(index, editor);
+            tabs.clear();
+            order.stream().filter(FakeEditorView.class::isInstance).map(FakeEditorView.class::cast).forEach(tabs::add);
             return editor;
         }
 
         @Override
-        public void setTab(EditorView editor, String name, String tooltip, boolean deleted) {
-            ((FakeEditorView) editor).title = deleted ? name + " (deleted)" : name;
+        public PixelEditorView addImageTab(int index, String name, String tooltip) {
+            PixelEditorPresenterTest.FakePixelView image = new PixelEditorPresenterTest.FakePixelView();
+            image.title = name;
+            order.add(index, image);
+            return image;
         }
 
         @Override
-        public void selectTab(EditorView editor) {
-            selected = (FakeEditorView) editor;
+        public void setTab(TabView tab, String name, String tooltip, boolean deleted) {
+            String title = deleted ? name + " (deleted)" : name;
+            if (tab instanceof FakeEditorView editor) {
+                editor.title = title;
+            } else {
+                ((PixelEditorPresenterTest.FakePixelView) tab).title = title;
+            }
         }
 
         @Override
-        public void closeTab(EditorView editor) {
-            tabs.remove(editor);
-            if (selected == editor) {
+        public void selectTab(TabView tab) {
+            selected = tab;
+        }
+
+        @Override
+        public void closeTab(TabView tab) {
+            order.remove(tab);
+            tabs.remove(tab);
+            if (selected == tab) {
                 selected = null;
             }
         }
 
         List<String> titles() {
-            return tabs.stream().map(tab -> tab.title).toList();
+            return order.stream().map(tab -> tab instanceof FakeEditorView editor ? editor.title
+                    : ((PixelEditorPresenterTest.FakePixelView) tab).title).toList();
         }
 
         FakeEditorView tab(String title) {
             return tabs.stream().filter(tab -> tab.title.equals(title)).findFirst().orElseThrow();
+        }
+
+        PixelEditorPresenterTest.FakePixelView image(String title) {
+            return order.stream().filter(PixelEditorPresenterTest.FakePixelView.class::isInstance)
+                    .map(PixelEditorPresenterTest.FakePixelView.class::cast)
+                    .filter(tab -> tab.title.equals(title)).findFirst().orElseThrow();
         }
     }
 
@@ -142,7 +172,7 @@ class EditorPresenterTest {
 
     /** The selected tab's editor. */
     private FakeEditorView editor() {
-        return tabs.selected;
+        return (FakeEditorView) tabs.selected;
     }
 
     @Test
@@ -524,7 +554,7 @@ class EditorPresenterTest {
     @Test
     void binaryFilesAreRefusedAndTheOpenFileStays(@TempDir Path dir) throws IOException {
         Path text = Files.writeString(dir.resolve("a.mcfunction"), "say one");
-        Path binary = Files.write(dir.resolve("icon.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G', 0, 0});
+        Path binary = Files.write(dir.resolve("sound.ogg"), new byte[]{(byte) 0x4F, 0x67, 0x67, 0x53, 0, 0});
         presenter.attach(tabs);
         presenter.openFile(text);
 
@@ -639,5 +669,78 @@ class EditorPresenterTest {
 
         assertThat(editor().languageSupport.linkAt(text, text.indexOf("item/wand")))
                 .map(DocumentLink::path).contains("demo/models/item/wand.json");
+    }
+
+    private EditorPresenter withImages(Path dir) {
+        EditorPresenter images = new EditorPresenter(() -> fallback, Runnable::run, Runnable::run,
+                new PixelArtFiles(new ImageIoPngCodec(), dir.resolve("fallback")));
+        images.setProjectRoot(() -> Optional.of(dir));
+        images.attach(tabs);
+        return images;
+    }
+
+    private static Path png(Path file, int color) throws IOException {
+        Pixels pixels = new Pixels(2, 2);
+        pixels.fill(color);
+        Files.createDirectories(file.getParent());
+        return Files.write(file, new ImageIoPngCodec().encode(pixels));
+    }
+
+    @Test
+    void pngOpensInAPixelEditorTabWithoutText(@TempDir Path dir) throws IOException {
+        EditorPresenter images = withImages(dir);
+        Path ruby = png(dir.resolve("textures/item/ruby.png"), 0xFFFF0000);
+        images.openFile(ruby);
+
+        assertThat(tabs.titles()).containsExactly("ruby.png");
+        PixelEditorPresenterTest.FakePixelView image = tabs.image("ruby.png");
+        assertThat(tabs.selected).isSameAs(image);
+        assertThat(image.image.get(0, 0)).isEqualTo(0xFFFF0000);
+        assertThat(images.text()).isEmpty();
+        assertThat(images.text(ruby)).isEmpty();
+        assertThat(images.currentFile()).contains(ruby);
+        assertThat(images.openFiles()).containsExactly(ruby);
+    }
+
+    @Test
+    void leavingAModifiedImageSavesIt(@TempDir Path dir) throws IOException {
+        EditorPresenter images = withImages(dir);
+        Path ruby = png(dir.resolve("ruby.png"), 0xFFFF0000);
+        Path tick = Files.writeString(dir.resolve("tick.mcfunction"), "say hi");
+        images.openFile(ruby);
+        PixelEditorPresenterTest.FakePixelView image = tabs.image("ruby.png");
+        image.listener.onColorEdited(0xFF0000FF, true);
+        image.click(0, 0);
+
+        images.openFile(tick);
+        assertThat(new ImageIoPngCodec().decode(Files.readAllBytes(ruby)).get(0, 0)).isEqualTo(0xFF0000FF);
+        assertThat(dir.resolve(".intellip/pixelart/ruby.png.json")).isRegularFile();
+    }
+
+    @Test
+    void renamedImageKeepsItsTabAndSidecar(@TempDir Path dir) throws IOException {
+        EditorPresenter images = withImages(dir);
+        Path ruby = png(dir.resolve("ruby.png"), 0xFFFF0000);
+        images.openFile(ruby);
+        tabs.image("ruby.png").listener.onLayerAdded();
+        images.save();
+
+        Path gem = dir.resolve("gem.png");
+        Files.move(ruby, gem);
+        assertThat(images.fileMoved(ruby, gem)).isTrue();
+        assertThat(tabs.titles()).containsExactly("gem.png");
+        assertThat(dir.resolve(".intellip/pixelart/gem.png.json")).isRegularFile();
+
+        images.onCloseAllRequested();
+        images.openFile(gem);
+        assertThat(tabs.image("gem.png").layers).hasSize(2);
+    }
+
+    @Test
+    void unreadableImageOpensNoTab(@TempDir Path dir) throws IOException {
+        EditorPresenter images = withImages(dir);
+        Path broken = Files.writeString(dir.resolve("broken.png"), "not a png");
+        assertThatThrownBy(() -> images.openFile(broken)).isInstanceOf(IOException.class);
+        assertThat(tabs.titles()).containsExactly("example.mcfunction");
     }
 }

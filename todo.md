@@ -60,6 +60,11 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
     - [ ] On screen button to run all of them
     - [ ] Can be configured to run before reloading datapacks and resourcepacks
 
+### Image editor
+- [ ] An option to save palettes to the project, and load certain ones (ie. a brass palette)
+- [ ] A small preview of the image zoomed out
+- [ ] Spritesheet outside of resourcepack, with the option to select squares, assign them file destinations, and a button to cut them out and put them in the destination folder
+
 ### CI/CD
 
 - [ ] Prompt an automatic pipeline to package resourcepack and datapack as zip folders on release 

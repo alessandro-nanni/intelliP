@@ -2,8 +2,11 @@ package com.asdrucorp.intellip.ui.editor;
 
 import com.asdrucorp.intellip.presenter.EditorTabsView;
 import com.asdrucorp.intellip.presenter.EditorView;
+import com.asdrucorp.intellip.presenter.PixelEditorView;
+import com.asdrucorp.intellip.presenter.TabView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.ui.explorer.FileTypeIcons;
+import com.asdrucorp.intellip.ui.pixelart.PixelEditorPanel;
 import com.formdev.flatlaf.FlatClientProperties;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
@@ -34,7 +37,7 @@ import java.util.function.Consumer;
 
 /**
  * The editor area: a JetBrains-style tab strip ({@link #tabStrip()}, laid out by the frame above the editors) and one
- * {@link EditorPanel} per tab, of which the selected one shows. The tabs carry no content of their own, so the frame can
+ * {@link EditorPanel} (or {@link PixelEditorPanel} for images) per tab, of which the selected one shows. The tabs carry no content of their own, so the frame can
  * put misode next to the editors and keep it across tab switches. Passive: tab clicks, close buttons, middle clicks and
  * the tab menu go to the listener; the presenter decides which tabs exist and which is selected.
  *
@@ -50,14 +53,14 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
 
     private final CardLayout cards = new CardLayout();
     private final JTabbedPane strip = new JTabbedPane();
-    /** The editors in tab order. */
-    private final List<EditorPanel> editors = new ArrayList<>();
+    /** The tabs' contents in tab order: {@link EditorPanel}s and {@link PixelEditorPanel}s. */
+    private final List<JComponent> editors = new ArrayList<>();
     /** The pages' keys in tab order, after the editors. */
     private final List<String> pages = new ArrayList<>();
     /** The page whose tab is selected, or null when an editor shows. */
     private String shownPage;
     /** The editor shown last, shown again when a page closes. */
-    private EditorPanel lastEditor;
+    private JComponent lastEditor;
     private Consumer<String> pageHandler = _ -> { };
     private final JPanel empty = new JPanel(new GridBagLayout());
     private final JLabel emptyTitle = new JLabel("No files are open");
@@ -69,15 +72,15 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
 
     private Listener listener = new Listener() {
         @Override
-        public void onTabSelected(EditorView editor) {
+        public void onTabSelected(TabView tab) {
         }
 
         @Override
-        public void onTabCloseRequested(EditorView editor) {
+        public void onTabCloseRequested(TabView tab) {
         }
 
         @Override
-        public void onCloseOthersRequested(EditorView editor) {
+        public void onCloseOthersRequested(TabView tab) {
         }
 
         @Override
@@ -85,15 +88,15 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         }
 
         @Override
-        public void onTabMoved(EditorView editor, int index) {
+        public void onTabMoved(TabView tab, int index) {
         }
 
         @Override
-        public void onNewFileRequested(EditorView editor) {
+        public void onNewFileRequested(TabView tab) {
         }
     };
     /** The editor whose tab the user is dragging, or null. */
-    private EditorPanel dragged;
+    private JComponent dragged;
 
     public EditorTabsPanel() {
         setLayout(cards);
@@ -121,9 +124,9 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
                     if (isPage(index)) {
                         closePage(pageAt(index));
                     } else if (event instanceof MouseEvent mouse && mouse.isAltDown()) {
-                        listener.onCloseOthersRequested(editors.get(index));
+                        listener.onCloseOthersRequested(tab(index));
                     } else {
-                        listener.onTabCloseRequested(editors.get(index));
+                        listener.onTabCloseRequested(tab(index));
                     }
                 });
         strip.addChangeListener(_ -> {
@@ -135,9 +138,9 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
                 showPage(pageAt(index));
                 return;
             }
-            EditorPanel editor = editors.get(index);
+            JComponent editor = editors.get(index);
             show(editor);
-            listener.onTabSelected(editor);
+            listener.onTabSelected((TabView) editor);
             SwingUtilities.invokeLater(editor::requestFocusInWindow);
         });
         strip.addMouseListener(new MouseAdapter() {
@@ -160,7 +163,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
                     if (isPage(index)) {
                         closePage(pageAt(index));
                     } else {
-                        listener.onTabCloseRequested(editors.get(index));
+                        listener.onTabCloseRequested(tab(index));
                     }
                 }
             }
@@ -175,7 +178,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
 
     /** Moves the dragged editor's tab to the editor tab under the mouse. Pages stay after the editors. */
     private void drag(MouseEvent e) {
-        EditorPanel editor = dragged;
+        JComponent editor = dragged;
         int target = strip.indexAtLocation(e.getX(), e.getY());
         int from = editors.indexOf(editor);
         if (editor == null || from < 0 || target < 0 || target >= editors.size() || target == from) {
@@ -196,7 +199,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         }
         editors.remove(from);
         editors.add(target, editor);
-        listener.onTabMoved(editor, target);
+        listener.onTabMoved((TabView) editor, target);
     }
 
     /** Shows the tab menu (Close, Close Other Tabs, Close All Tabs, New File) for a popup trigger on a tab. */
@@ -215,7 +218,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
             menu.show(strip, e.getX(), e.getY());
             return true;
         }
-        EditorPanel editor = editors.get(index);
+        TabView editor = tab(index);
         JPopupMenu menu = new JPopupMenu();
         JMenuItem close = new JMenuItem("Close");
         close.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F4, KeyEvent.CTRL_DOWN_MASK));
@@ -247,7 +250,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         if (index >= 0 && isPage(index)) {
             closePage(pageAt(index));
         } else if (index >= 0) {
-            listener.onTabCloseRequested(editors.get(index));
+            listener.onTabCloseRequested(tab(index));
         }
     }
 
@@ -268,9 +271,21 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
     @Override
     public EditorView addTab(int index, String name, String tooltip) {
         EditorPanel editor = new EditorPanel();
+        insert(index, editor, editor, name, tooltip);
+        return editor;
+    }
+
+    @Override
+    public PixelEditorView addImageTab(int index, String name, String tooltip) {
+        PixelEditorPanel editor = new PixelEditorPanel();
+        insert(index, editor, editor, name, tooltip);
+        return editor;
+    }
+
+    private void insert(int index, JComponent editor, TabView tab, String name, String tooltip) {
         editor.setName("editor-" + ++created);
         if (theme != null) {
-            editor.applyTheme(theme);
+            tab.applyTheme(theme);
         }
         add(editor, editor.getName());
         editors.add(index, editor);
@@ -280,11 +295,14 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         } finally {
             updating = false;
         }
-        return editor;
+    }
+
+    private TabView tab(int index) {
+        return (TabView) editors.get(index);
     }
 
     @Override
-    public void setTab(EditorView editor, String name, String tooltip, boolean deleted) {
+    public void setTab(TabView editor, String name, String tooltip, boolean deleted) {
         int index = editors.indexOf(editor);
         if (index < 0) {
             return;
@@ -296,7 +314,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
     }
 
     @Override
-    public void selectTab(EditorView editor) {
+    public void selectTab(TabView editor) {
         int index = editors.indexOf(editor);
         if (index < 0) {
             return;
@@ -311,12 +329,12 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
     }
 
     @Override
-    public void closeTab(EditorView editor) {
+    public void closeTab(TabView editor) {
         int index = editors.indexOf(editor);
         if (index < 0) {
             return;
         }
-        EditorPanel panel = editors.remove(index);
+        JComponent panel = editors.remove(index);
         if (panel == lastEditor) {
             lastEditor = null;
         }
@@ -327,7 +345,11 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
             updating = false;
         }
         remove(panel);
-        panel.dispose();
+        if (panel instanceof EditorPanel text) {
+            text.dispose();
+        } else if (panel instanceof PixelEditorPanel image) {
+            image.dispose();
+        }
         if (editors.isEmpty()) {
             cards.show(this, EMPTY);
         }
@@ -335,7 +357,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
         repaint();
     }
 
-    private void show(EditorPanel editor) {
+    private void show(JComponent editor) {
         lastEditor = editor;
         cards.show(this, editor.getName());
         if (shownPage != null) {
@@ -396,7 +418,7 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
             return;
         }
         if (lastEditor != null) {
-            selectTab(lastEditor);
+            selectTab((TabView) lastEditor);
         } else if (!pages.isEmpty()) {
             openPage(pages.getLast(), null, null);
         } else {
@@ -408,14 +430,14 @@ public class EditorTabsPanel extends JPanel implements EditorTabsView {
     /** Shows the editor shown last again if a page is showing. */
     public void showEditor() {
         if (shownPage != null && lastEditor != null) {
-            selectTab(lastEditor);
+            selectTab((TabView) lastEditor);
         }
     }
 
     /** Colors every editor, and the ones opened later, for {@code newTheme}. */
     public void applyTheme(Theme newTheme) {
         theme = newTheme;
-        editors.forEach(editor -> editor.applyTheme(newTheme));
+        editors.forEach(editor -> ((TabView) editor).applyTheme(newTheme));
         empty.setBackground(EditorTheme.background(newTheme));
         emptyTitle.setForeground(EditorTheme.dimForeground(newTheme));
         emptyHint.setForeground(EditorTheme.dimForeground(newTheme));
