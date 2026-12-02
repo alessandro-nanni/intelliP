@@ -6,6 +6,9 @@ package net.minecraft.core.component;
 
 import com.mojang.serialization.Codec;
 import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.util.ExtraCodecs;
+import net.minecraft.world.item.Rarity;
+import net.minecraft.world.item.component.UseCooldown;
 
 import java.util.function.UnaryOperator;
 
@@ -19,6 +22,12 @@ public class DataComponents {
             builder -> builder.persistent(ComponentSerialization.CODEC.listOf()));
     public static final DataComponentType<Integer> DAMAGE = register("damage",
             builder -> builder.persistent(Codec.INT).networkSynchronized(null));
+    public static final DataComponentType<Integer> MAX_STACK_SIZE = register("max_stack_size",
+            builder -> builder.persistent(ExtraCodecs.intRange(1, 99)).networkSynchronized(null));
+    public static final DataComponentType<Rarity> RARITY = register("rarity",
+            builder -> builder.persistent(Rarity.CODEC).networkSynchronized(null));
+    public static final DataComponentType<UseCooldown> USE_COOLDOWN = register("use_cooldown",
+            builder -> builder.persistent(UseCooldown.CODEC).networkSynchronized(null));
     public static final DataComponentType<Object> GLIDER = register("glider",
             builder -> builder.networkSynchronized(null));
 

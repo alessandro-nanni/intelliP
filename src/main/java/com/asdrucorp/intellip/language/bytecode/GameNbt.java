@@ -816,7 +816,7 @@ public final class GameNbt {
             case CodecType.ListOf(CodecType element) -> new NbtType.ListOf(convert(element, depth + 1), false);
             case CodecType.MapOf(CodecType value) -> new NbtType.MapOf(convert(value, depth + 1));
             case CodecType.KeyedMap _ -> new NbtType.MapOf(NbtType.ANY);
-            case CodecType.Plain(int types, boolean _) -> switch (types) {
+            case CodecType.Plain plain -> switch (plain.types()) {
                 case Shape.NUMBER -> new NbtType.Scalar(NbtType.Kind.NUMBER, false);
                 case Shape.BOOLEAN -> new NbtType.Scalar(NbtType.Kind.BOOLEAN, false);
                 case Shape.STRING -> new NbtType.Scalar(NbtType.Kind.STRING, false);

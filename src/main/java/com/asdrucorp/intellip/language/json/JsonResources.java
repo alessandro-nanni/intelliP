@@ -24,6 +24,7 @@ public final class JsonResources {
     private final JsonSchema schema;
     private final DataPackContents vanillaAssets;
     private final BlockStates blocks;
+    private final SchemaHistory history;
     private final ConcurrentMap<String, Set<String>> entrySets = new ConcurrentHashMap<>();
 
     public JsonResources(RegistryData registries, JsonSchema schema) {
@@ -37,6 +38,13 @@ public final class JsonResources {
 
     /** @param blocks the properties of every block, to complete and check block states; empty without the report */
     public JsonResources(RegistryData registries, JsonSchema schema, DataPackContents vanillaAssets, BlockStates blocks) {
+        this(registries, schema, vanillaAssets, blocks, SchemaHistory.NONE);
+    }
+
+    /** @param history what changed since an older cached version; {@link SchemaHistory#NONE} without one */
+    public JsonResources(RegistryData registries, JsonSchema schema, DataPackContents vanillaAssets, BlockStates blocks,
+                         SchemaHistory history) {
+        this.history = history;
         this.blocks = blocks;
         this.registries = registries;
         this.schema = schema;
@@ -59,6 +67,11 @@ public final class JsonResources {
         }
         Map<String, Shape> table = schema.tables().get(registry);
         return table == null ? List.of() : table.keySet().stream().sorted().toList();
+    }
+
+    /** What changed since an older version, for completion details and removed keys. */
+    public SchemaHistory history() {
+        return history;
     }
 
     public BlockStates blocks() {

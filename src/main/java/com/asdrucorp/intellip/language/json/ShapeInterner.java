@@ -18,7 +18,8 @@ final class ShapeInterner {
 
     private record Key(int count, int types, List<String> strings, boolean manyStrings, boolean defaults,
                        Map<String, Shape> fields, Map<String, Shape> variants, Shape items, Shape any,
-                       Reference reference, String dispatchKey, String dispatchRegistry) {
+                       Reference reference, String dispatchKey, String dispatchRegistry, NumberRange range,
+                       List<String> allowed) {
     }
 
     private final Map<Key, Shape> canonical = new HashMap<>();
@@ -53,7 +54,7 @@ final class ShapeInterner {
         }
         Key key = new Key(shape.count, shape.types, shape.strings == null ? null : List.copyOf(shape.strings),
                 shape.manyStrings, shape.defaults, shape.fields, shape.variants, shape.items, shape.any,
-                shape.reference, shape.dispatchKey, shape.dispatchRegistry);
+                shape.reference, shape.dispatchKey, shape.dispatchRegistry, shape.range, shape.allowed);
         Shape result = canonical.putIfAbsent(key, shape);
         result = result == null ? shape : result;
         done.put(shape, result);

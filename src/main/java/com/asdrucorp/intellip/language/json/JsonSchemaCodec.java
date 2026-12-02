@@ -24,14 +24,15 @@ import java.util.TreeMap;
  * Reads and writes a {@link JsonSchema}, so it is learned once per Minecraft version and cached next to the version's
  * reports. Compact keys: {@code n} count, {@code t} types, {@code s} strings, {@code m} many strings, {@code f} fields,
  * {@code v} variants, {@code i} items, {@code a} any value of a map, {@code r} reference as
- * {@code [id, registry, tags, strict]}. A shape reached from several places (shared by {@link ShapeInterner}) is written
+ * {@code [id, registry, tags, strict]}, {@code g} number range as
+ * {@code [integer, min, minExclusive, max, maxExclusive]} (null bounds), {@code e} the names an enum allows. A shape reached from several places (shared by {@link ShapeInterner}) is written
  * once in {@code shared} and elsewhere as {@code {"@": index}}, so the copies learning makes are neither written nor
  * read back more than once.
  */
 public final class JsonSchemaCodec {
 
     /** Bumped whenever learning changes, so caches of older builds are learned again. */
-    public static final int FORMAT = 11;
+    public static final int FORMAT = 12;
 
     private JsonSchemaCodec() {
     }
@@ -165,7 +166,38 @@ public final class JsonSchemaCodec {
             writer.name("r").beginArray().value(reference.id()).value(reference.registry()).value(reference.tags())
                     .value(reference.strict()).endArray();
         }
+        if (shape.range != null) {
+            NumberRange range = shape.range;
+            writer.name("g").beginArray().value(range.integer());
+            if (range.min() == null) {
+                writer.nullValue();
+            } else {
+                writer.value(range.min());
+            }
+            writer.value(range.minExclusive());
+            if (range.max() == null) {
+                writer.nullValue();
+            } else {
+                writer.value(range.max());
+            }
+            writer.value(range.maxExclusive()).endArray();
+        }
+        if (shape.allowed != null) {
+            writer.name("e").beginArray();
+            for (String name : shape.allowed) {
+                writer.value(name);
+            }
+            writer.endArray();
+        }
         writer.endObject();
+    }
+
+    private static Double nullableDouble(JsonReader reader) throws IOException {
+        if (reader.peek() == JsonToken.NULL) {
+            reader.nextNull();
+            return null;
+        }
+        return reader.nextDouble();
     }
 
     private static void writeMap(Map<String, Shape> shapes, JsonWriter writer, Map<Shape, Integer> ids)
@@ -270,6 +302,25 @@ public final class JsonSchemaCodec {
                     }
                     reader.endArray();
                     shape.reference = new Reference(id, registry, tags, strict);
+                }
+                case "g" -> {
+                    reader.beginArray();
+                    boolean integer = reader.nextBoolean();
+                    Double min = nullableDouble(reader);
+                    boolean minExclusive = reader.nextBoolean();
+                    Double max = nullableDouble(reader);
+                    boolean maxExclusive = reader.nextBoolean();
+                    reader.endArray();
+                    shape.range = new NumberRange(integer, min, minExclusive, max, maxExclusive);
+                }
+                case "e" -> {
+                    List<String> names = new ArrayList<>();
+                    reader.beginArray();
+                    while (reader.hasNext()) {
+                        names.add(reader.nextString());
+                    }
+                    reader.endArray();
+                    shape.allowed = List.copyOf(names);
                 }
                 default -> reader.skipValue();
             }

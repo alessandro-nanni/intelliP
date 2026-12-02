@@ -80,6 +80,8 @@ Codecs give field names and kinds, not ranges or documentation.
 - Docs: Mojang ships none. Show what is known instead (kind, range, allowed values, referenced registry) as hover or
   completion detail. Do not copy community documentation.
 - Done when ranges and enums warn in JSON and SNBT, and completion shows ranges and since-versions.
+- Done, see CLAUDE.md (Ranges and enum names, Version history). Not covered yet: ranges of entity NBT keys read with
+  getters (`getIntOr`) and of text component fields, hover (the editor has no hover port; details show in completion).
 
 ## 6. Tracking across files `Opus`
 

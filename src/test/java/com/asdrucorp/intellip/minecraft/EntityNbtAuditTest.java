@@ -94,6 +94,20 @@ class EntityNbtAuditTest {
         }
     }
 
+    /** Item components: numbers and names their codecs accept, read from the game's code. */
+    @Test
+    void itemComponentRangesAndNamesComeFromTheGame() throws IOException {
+        for (Path version : cachedVersions()) {
+            LanguageSupport support = support(version, read(version));
+            assertThat(support.diagnose("give @s diamond_sword[max_stack_size=1,rarity=epic,max_damage=100,damage=5]"))
+                    .isEmpty();
+            assertThat(support.diagnose("give @s diamond[max_stack_size=100]")).extracting(Diagnostic::message)
+                    .containsExactly("Value 100 is out of range: expected int 1..99");
+            assertThat(support.diagnose("give @s diamond[rarity=epik]").getFirst().message())
+                    .contains("did you mean 'epic'");
+        }
+    }
+
     @Test
     void keysAreCompleted() throws IOException {
         for (Path version : cachedVersions()) {

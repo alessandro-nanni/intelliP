@@ -137,6 +137,26 @@ final class CodecAligner {
                 shape.reference = reference(ref);
             }
         }
+        constrain(shape, codec);
+    }
+
+    /**
+     * The numbers and names the codec accepts at a learned position. Names only where vanilla wrote nothing else: what
+     * vanilla writes is valid, so a learned string outside the names means the names were misread.
+     */
+    private static void constrain(Shape shape, CodecType codec) {
+        if (codec == null) {
+            return;
+        }
+        if (shape.range == null && shape.has(Shape.NUMBER)) {
+            shape.range = CodecType.rangeOf(codec);
+        }
+        if (shape.allowed == null && shape.reference == null && shape.has(Shape.STRING) && !shape.manyStrings) {
+            List<String> names = CodecType.namesOf(codec);
+            if (names != null && (shape.strings == null || names.containsAll(shape.strings))) {
+                shape.allowed = names;
+            }
+        }
     }
 
     private void applyObject(Shape object, CodecType.Record record, String typeKey, int depth) {
@@ -305,7 +325,7 @@ final class CodecAligner {
      * read references as bare ids ({@code Identifier.CODEC.fieldOf("function")}).
      */
     private CodecType named(CodecType type, String fieldName) {
-        if (type instanceof CodecType.Plain(int types, boolean identifier) && identifier && (types & Shape.STRING) != 0) {
+        if (type instanceof CodecType.Plain plain && plain.identifier() && (plain.types() & Shape.STRING) != 0) {
             String kind = kindsByName.get(fieldName);
             if (kind != null) {
                 return new CodecType.Ref(kind, false);
@@ -346,7 +366,11 @@ final class CodecAligner {
         CodecType type = named(codec, name);
         Shape shape = new Shape();
         switch (type) {
-            case CodecType.Plain(int types, boolean _) -> shape.types = types;
+            case CodecType.Plain plain -> {
+                shape.types = plain.types();
+                shape.range = plain.range();
+                shape.allowed = plain.values().isEmpty() ? null : plain.values();
+            }
             case CodecType.Ref ref -> {
                 shape.types = Shape.STRING;
                 shape.reference = reference(ref);
@@ -404,6 +428,8 @@ final class CodecAligner {
                 if (shape.types == 0) {
                     return null;
                 }
+                shape.range = shape.has(Shape.NUMBER) ? CodecType.rangeOf(type) : null;
+                shape.allowed = shape.reference == null && shape.has(Shape.STRING) ? CodecType.namesOf(type) : null;
             }
             default -> {
                 return null;

@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.language;
 import com.asdrucorp.intellip.language.argument.ArgumentTypeFactory;
 import com.asdrucorp.intellip.language.component.ComponentFixtures;
 import com.asdrucorp.intellip.language.json.CodecType;
+import com.asdrucorp.intellip.language.json.NumberRange;
 import com.asdrucorp.intellip.language.json.Shape;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -19,9 +20,16 @@ class ItemComponentArgumentTest {
     private static final JsonObject REPORT = JsonParser.parseString("""
             {"minecraft:item": {"entries": {"minecraft:diamond": {}}},
              "minecraft:data_component_type": {"entries": {"minecraft:custom_name": {}, "minecraft:item_name": {},
-               "minecraft:lore": {}, "minecraft:damage": {}, "minecraft:glider": {}}},
+               "minecraft:lore": {}, "minecraft:damage": {}, "minecraft:glider": {}, "minecraft:max_stack_size": {},
+               "minecraft:rarity": {}, "minecraft:use_cooldown": {}}},
              "minecraft:data_component_predicate_type": {"entries": {"minecraft:enchantments": {}}}}
             """).getAsJsonObject();
+
+    private static final CodecType.Record USE_COOLDOWN = new CodecType.Record("use_cooldown");
+
+    static {
+        USE_COOLDOWN.fields().put("seconds", CodecType.Plain.number(new NumberRange(false, 0.0, true, null, false)));
+    }
 
     private final McFunctionLanguageSupport support = commands(true);
 
@@ -30,7 +38,10 @@ class ItemComponentArgumentTest {
         var info = ComponentFixtures.info();
         if (withItems) {
             info = info.withItems(Map.of("custom_name", CodecType.TEXT, "item_name", CodecType.TEXT,
-                    "lore", new CodecType.ListOf(CodecType.TEXT), "damage", new CodecType.Plain(Shape.NUMBER, false)));
+                    "lore", new CodecType.ListOf(CodecType.TEXT), "damage", new CodecType.Plain(Shape.NUMBER, false),
+                    "max_stack_size", CodecType.Plain.number(new NumberRange(true, 1.0, false, 99.0, false)),
+                    "rarity", CodecType.Plain.names(List.of("common", "uncommon", "rare", "epic")),
+                    "use_cooldown", USE_COOLDOWN));
         }
         ArgumentTypeFactory factory = new ArgumentTypeFactory(registries, Map.of(), BlockStates.EMPTY, info);
         CommandGrammar grammar = new CommandTreeLoader(factory)
@@ -73,11 +84,33 @@ class ItemComponentArgumentTest {
     }
 
     @Test
+    void numbersOutOfTheCodecRangeWarn() {
+        String line = line("diamond[max_stack_size=100]");
+        List<Diagnostic> problems = support.diagnose(line);
+
+        assertThat(problems).extracting(Diagnostic::message)
+                .containsExactly("Value 100 is out of range: expected int 1..99");
+        assertThat(problems.getFirst().severity()).isEqualTo(Diagnostic.Severity.WARNING);
+        assertThat(line.substring(problems.getFirst().start(), problems.getFirst().end())).isEqualTo("100");
+        // inside an object, by the codec's fields
+        assertThat(support.diagnose(line("diamond[use_cooldown={seconds:0f}]"))).extracting(Diagnostic::message)
+                .containsExactly("Value 0f is out of range: expected float > 0");
+    }
+
+    @Test
+    void namesOutsideTheEnumWarn() {
+        assertThat(support.diagnose(line("diamond[rarity=epik]"))).extracting(Diagnostic::message).containsExactly(
+                "Unknown value 'epik', expected one of common, uncommon, rare, epic; did you mean 'epic'?");
+    }
+
+    @Test
     void validItemsGiveNothing() {
         for (String item : List.of(
                 "diamond",
                 "diamond[custom_name={text:\"Sword\",color:\"gold\"}]",
                 "diamond[custom_name=\"plain, with comma\",damage=3]",
+                "diamond[max_stack_size=99,rarity=epic,use_cooldown={seconds:0.5f}]",
+                "diamond[max_stack_size=0x10]",
                 "diamond[!lore,item_name='{\"text\":\"x\"}']",
                 "diamond[minecraft:glider={}]",
                 "diamond[mod:thing=1]",

@@ -2,8 +2,11 @@ package com.asdrucorp.intellip.language.bytecode;
 
 import com.asdrucorp.intellip.language.component.ComponentInfo;
 import com.asdrucorp.intellip.language.json.CodecType;
+import com.asdrucorp.intellip.language.json.NumberRange;
 import com.asdrucorp.intellip.language.json.Shape;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,9 +64,14 @@ class GameComponentsTest {
 
     @Test
     void itemComponentsAreReadFromTheirRegistrations() {
-        assertThat(info.items()).containsOnlyKeys("custom_name", "item_name", "lore", "damage");
+        assertThat(info.items()).containsOnlyKeys("custom_name", "item_name", "lore", "damage", "max_stack_size",
+                "rarity", "use_cooldown");
         assertThat(info.items().get("custom_name")).isEqualTo(CodecType.TEXT);
         assertThat(info.items().get("lore")).isEqualTo(new CodecType.ListOf(CodecType.TEXT));
-        assertThat(info.items().get("damage")).isEqualTo(new CodecType.Plain(Shape.NUMBER, false));
+        assertThat(info.items().get("damage")).isEqualTo(CodecType.Plain.number(NumberRange.INTEGER));
+        assertThat(info.items().get("max_stack_size"))
+                .isEqualTo(CodecType.Plain.number(new NumberRange(true, 1.0, false, 99.0, false)));
+        // StringRepresentable.fromEnum(Rarity::values): the enum's serialized names
+        assertThat(info.items().get("rarity")).isEqualTo(CodecType.Plain.names(List.of("common", "uncommon", "rare", "epic")));
     }
 }

@@ -1,6 +1,7 @@
 package com.asdrucorp.intellip.language.argument;
 
 import com.asdrucorp.intellip.language.Typos;
+import com.asdrucorp.intellip.language.component.CodecValueChecker;
 import com.asdrucorp.intellip.language.component.ComponentChecker;
 import com.asdrucorp.intellip.language.json.CodecType;
 import com.asdrucorp.intellip.language.snbt.SnbtDocument;
@@ -16,7 +17,8 @@ import java.util.Set;
  * completes component names and warns about what the game would ignore or reject. Names come from the registry
  * {@code minecraft:data_component_type}, text-valued components ({@code custom_name}, {@code item_name}, {@code lore}:
  * what {@code DataComponents} registers with the text component codec) are checked like a {@code tellraw} component.
- * Everything here is a warning: values are SNBT whose other component codecs are not read, so a false error is worse
+ * Other values are checked for the numbers and names their codec accepts ({@code CodecValueChecker}). Everything here
+ * is a warning: component codecs are read from the game's code and may miss a form, so a false error is worse
  * than a missed one.
  *
  * @param names     the registry's component names, without namespace
@@ -56,7 +58,18 @@ record ItemComponents(List<String> names, Map<String, CodecType> types, Componen
                 continue;
             }
             CodecType type = types.get(name);
-            if (checker == null || entry.removed || entry.valueStart < 0 || !isText(type)) {
+            if (type == null || entry.removed || entry.valueStart < 0) {
+                continue;
+            }
+            if (!isText(type)) {
+                // numbers and names the component's codec rejects (max_stack_size=100, rarity=legendary)
+                SnbtDocument document = SnbtDocument.parse(line, entry.valueStart, entry.valueEnd);
+                if (document.firstProblem() == null && document.root() != null) {
+                    problems.addAll(CodecValueChecker.check(document.root(), type));
+                }
+                continue;
+            }
+            if (checker == null) {
                 continue;
             }
             SnbtDocument document = SnbtDocument.parse(line, entry.valueStart, entry.valueEnd);

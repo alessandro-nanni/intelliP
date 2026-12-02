@@ -24,6 +24,7 @@ import com.asdrucorp.intellip.language.json.JsonResources;
 import com.asdrucorp.intellip.language.json.JsonSchema;
 import com.asdrucorp.intellip.language.json.JsonSchemaBuilder;
 import com.asdrucorp.intellip.language.json.JsonSchemaCodec;
+import com.asdrucorp.intellip.language.json.SchemaHistory;
 import com.asdrucorp.intellip.language.nbt.NbtSchemaCodec;
 import com.asdrucorp.intellip.language.nbt.NbtSchemas;
 import com.asdrucorp.intellip.project.PackFormats;
@@ -123,8 +124,9 @@ public class MinecraftDataService implements LanguageSupportProvider {
             BlockStates blocks = blockStates(reports);
             ComponentInfo components = textComponents(classes, version);
             NbtSchemas nbt = entityNbt(versionDir, classes);
+            SchemaHistory history = schemaHistory(versionDir, schema);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
-                    schema, arguments, vanillaAssets, blocks, components, nbt, "Minecraft " + version);
+                    schema, arguments, vanillaAssets, blocks, components, nbt, history, "Minecraft " + version);
             current = generated;
             events.publishEvent(new MinecraftDataChangedEvent(generated, version));
             status("Loaded command grammar for Minecraft " + version, false);
@@ -265,14 +267,22 @@ public class MinecraftDataService implements LanguageSupportProvider {
     static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
                                 Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
                                 BlockStates blocks, ComponentInfo components, NbtSchemas nbt, String description) {
+        return load(commands, registries, resources, schema, arguments, vanillaAssets, blocks, components, nbt,
+                SchemaHistory.NONE, description);
+    }
+
+    static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
+                                Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
+                                BlockStates blocks, ComponentInfo components, NbtSchemas nbt, SchemaHistory history,
+                                String description) {
         CommandGrammar grammar = new CommandTreeLoader(
                 new ArgumentTypeFactory(registries, arguments, blocks, components, nbt)).load(commands, description);
         return new McFunctionLanguageSupport(grammar, resources,
-                new JsonResources(registries, schema, vanillaAssets, blocks));
+                new JsonResources(registries, schema, vanillaAssets, blocks, history));
     }
 
     /** The properties of every block from {@code reports/blocks.json}; none when the report is missing or unreadable. */
-    private static BlockStates blockStates(Path reports) {
+    static BlockStates blockStates(Path reports) {
         Path file = reports.resolve("blocks.json");
         if (!Files.isRegularFile(file)) {
             return BlockStates.EMPTY;
@@ -286,7 +296,7 @@ public class MinecraftDataService implements LanguageSupportProvider {
     }
 
     /** The client jar's resource pack files (relative to {@code assets/}), or nothing without a client jar. */
-    private static DataPackContents vanillaAssets(Path versionDir) {
+    static DataPackContents vanillaAssets(Path versionDir) {
         try {
             List<String> files = VanillaDataPack.assetFiles(versionDir);
             if (!files.isEmpty()) {
@@ -303,7 +313,7 @@ public class MinecraftDataService implements LanguageSupportProvider {
      * The game's classes, to read what its argument parsers and codecs accept. Only bytes are read; nothing is loaded
      * into this JVM. Empty (the IDE keeps its defaults) when the jar is missing or unreadable.
      */
-    private static ClassIndex gameClasses(Path versionDir) {
+    static ClassIndex gameClasses(Path versionDir) {
         try {
             long started = System.nanoTime();
             ClassIndex classes = new ClassIndex(VanillaDataPack.gameClasses(versionDir));
@@ -376,6 +386,32 @@ public class MinecraftDataService implements LanguageSupportProvider {
     }
 
     /**
+     * What changed in the JSON schema since the newest older version cached next to this one, learned with the same
+     * {@link JsonSchemaCodec#FORMAT}; none when there is no such version.
+     */
+    private static SchemaHistory schemaHistory(Path versionDir, JsonSchema schema) {
+        Optional<Path> older = CachedVersions.previous(versionDir, SCHEMA_CACHE);
+        if (older.isEmpty() || schema.isEmpty()) {
+            return SchemaHistory.NONE;
+        }
+        try (Reader reader = Files.newBufferedReader(older.get().resolve(SCHEMA_CACHE), StandardCharsets.UTF_8)) {
+            Optional<JsonSchema> previous = JsonSchemaCodec.read(reader);
+            if (previous.isEmpty()) {
+                log.info("The JSON schema of {} was learned by another build: no version history",
+                        older.get().getFileName());
+                return SchemaHistory.NONE;
+            }
+            SchemaHistory history = SchemaHistory.compare(schema, versionDir.getFileName().toString(), previous.get(),
+                    older.get().getFileName().toString());
+            log.info("Compared the JSON schema of {} with {}", versionDir.getFileName(), older.get().getFileName());
+            return history;
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot compare the JSON schema with {}", older.get(), e);
+            return SchemaHistory.NONE;
+        }
+    }
+
+    /**
      * The shapes of the version's JSON files, learned from its vanilla data pack once and cached. Failing degrades to
      * JSON support without a schema (syntax, tags and links still work).
      */
@@ -397,36 +433,7 @@ public class MinecraftDataService implements LanguageSupportProvider {
         }
         try {
             status("Learning data pack JSON from the vanilla data of " + versionDir.getFileName() + "…", true);
-            long started = System.nanoTime();
-            JsonSchemaBuilder builder = new JsonSchemaBuilder(resources.layout());
-            VanillaDataPack.readJsonFiles(versionDir, (path, content) -> {
-                try {
-                    builder.add(path, JsonParser.parseReader(new InputStreamReader(content, StandardCharsets.UTF_8)));
-                } catch (RuntimeException e) {
-                    log.debug("Skipping unreadable vanilla file {}", path, e);
-                }
-            });
-            addItemComponents(versionDir.resolve("generated/reports/minecraft/components/item"), builder);
-            VanillaDataPack.readAssetJsonFiles(versionDir, (path, content) -> {
-                try {
-                    builder.addAsset(path, JsonParser.parseReader(new InputStreamReader(content, StandardCharsets.UTF_8)));
-                } catch (RuntimeException e) {
-                    log.debug("Skipping unreadable vanilla asset {}", path, e);
-                }
-            });
-            GameCodecs.Result codecs = GameCodecs.read(classes);
-            builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants(), codecs.folders());
-            try {
-                builder.addItemComponentCodecs(GameComponents.itemComponents(classes));
-            } catch (RuntimeException | StackOverflowError e) {
-                log.warn("Cannot read the item data components of {}: only their names are known",
-                        versionDir.getFileName(), e);
-            }
-            log.info("Read {} record codecs and {} data pack root codecs from the code of {}", codecs.records().size(),
-                    codecs.roots().size(), versionDir.getFileName());
-            JsonSchema schema = builder.build(registries, resources, vanillaAssets);
-            log.info("Learned {} shapes from {} vanilla JSON files of {} in {} ms", schema.size(), builder.files(),
-                    versionDir.getFileName(), (System.nanoTime() - started) / 1_000_000);
+            JsonSchema schema = learnJsonSchema(versionDir, registries, resources, classes, vanillaAssets);
             try (Writer writer = Files.newBufferedWriter(cache, StandardCharsets.UTF_8)) {
                 JsonSchemaCodec.write(schema, writer);
             }
@@ -437,8 +444,47 @@ public class MinecraftDataService implements LanguageSupportProvider {
         }
     }
 
+    /**
+     * Learns the version's JSON schema: its vanilla data and asset files, the item components report, then the game's
+     * codecs laid over them.
+     */
+    static JsonSchema learnJsonSchema(Path versionDir, RegistryData registries, DataResources resources,
+                                      ClassIndex classes, DataPackContents vanillaAssets) throws IOException {
+        long started = System.nanoTime();
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(resources.layout());
+        VanillaDataPack.readJsonFiles(versionDir, (path, content) -> {
+            try {
+                builder.add(path, JsonParser.parseReader(new InputStreamReader(content, StandardCharsets.UTF_8)));
+            } catch (RuntimeException e) {
+                log.debug("Skipping unreadable vanilla file {}", path, e);
+            }
+        });
+        addItemComponents(versionDir.resolve("generated/reports/minecraft/components/item"), builder);
+        VanillaDataPack.readAssetJsonFiles(versionDir, (path, content) -> {
+            try {
+                builder.addAsset(path, JsonParser.parseReader(new InputStreamReader(content, StandardCharsets.UTF_8)));
+            } catch (RuntimeException e) {
+                log.debug("Skipping unreadable vanilla asset {}", path, e);
+            }
+        });
+        GameCodecs.Result codecs = GameCodecs.read(classes);
+        builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants(), codecs.folders());
+        try {
+            builder.addItemComponentCodecs(GameComponents.itemComponents(classes));
+        } catch (RuntimeException | StackOverflowError e) {
+            log.warn("Cannot read the item data components of {}: only their names are known",
+                    versionDir.getFileName(), e);
+        }
+        log.info("Read {} record codecs and {} data pack root codecs from the code of {}", codecs.records().size(),
+                codecs.roots().size(), versionDir.getFileName());
+        JsonSchema schema = builder.build(registries, resources, vanillaAssets);
+        log.info("Learned {} shapes from {} vanilla JSON files of {} in {} ms", schema.size(), builder.files(),
+                versionDir.getFileName(), (System.nanoTime() - started) / 1_000_000);
+        return schema;
+    }
+
     /** The layout and vanilla data of the version in {@code versionDir}. Missing parts degrade, they never fail. */
-    private static DataResources dataResources(Path versionDir, Path reports) {
+    static DataResources dataResources(Path versionDir, Path reports) {
         DataPackLayout layout;
         Path report = reports.resolve("datapack.json");
         try {

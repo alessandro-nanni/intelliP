@@ -207,8 +207,8 @@ public final class ComponentChecker {
                     list.elements().forEach(item -> component(item, problems));
                 }
             }
-            case CodecType.Plain(int types, boolean _) -> {
-                if (types == Shape.BOOLEAN && !isBoolean(value)) {
+            case CodecType.Plain plain -> {
+                if (plain.types() == Shape.BOOLEAN && !isBoolean(value)) {
                     problems.add(new Problem(value.start(), value.end(), "Expected true or false for '" + key + "'", true));
                 }
             }

@@ -49,6 +49,10 @@ public final class Shape {
      */
     String dispatchKey;
     String dispatchRegistry;
+    /** For numbers: what the game's codec accepts here ({@code Codec.intRange(0, 255)}), or null. */
+    NumberRange range;
+    /** For strings: every name the game's codec accepts here (an enum's serialized names), or null when any string goes. */
+    List<String> allowed;
 
     Shape() {
     }
@@ -116,6 +120,16 @@ public final class Shape {
         return dispatchRegistry;
     }
 
+    /** The numbers the game's codec accepts here, or null when unknown. */
+    public NumberRange range() {
+        return range;
+    }
+
+    /** Every string the game's codec accepts here (an enum's names), or an empty list when any string goes. */
+    public List<String> allowed() {
+        return allowed == null ? List.of() : allowed;
+    }
+
     /** The registry or data pack resource the strings here name, or null. */
     public Reference reference() {
         return reference;
@@ -158,6 +172,16 @@ public final class Shape {
         }
         manyStrings |= other.manyStrings;
         defaults |= other.defaults;
+        if (range == null) {
+            range = other.range;
+        }
+        if (allowed == null) {
+            allowed = other.allowed;
+        } else if (other.allowed != null && !allowed.equals(other.allowed)) {
+            Set<String> both = new LinkedHashSet<>(allowed);
+            both.addAll(other.allowed);
+            allowed = List.copyOf(both);
+        }
         if (dispatchRegistry == null) {
             dispatchKey = other.dispatchKey;
             dispatchRegistry = other.dispatchRegistry;

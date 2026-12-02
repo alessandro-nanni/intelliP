@@ -14,6 +14,20 @@ public interface Codec<A> {
     Codec<Integer> INT = new Codec<>() { };
     Codec<String> STRING = new Codec<>() { };
     Codec<Boolean> BOOL = new Codec<>() { };
+    Codec<Float> FLOAT = new Codec<>() { };
+    Codec<Long> LONG = new Codec<>() { };
+
+    static Codec<Integer> intRange(int min, int max) {
+        return INT;
+    }
+
+    static Codec<Float> floatRange(float min, float max) {
+        return FLOAT;
+    }
+
+    default Codec<A> validate(Function<A, DataResult<A>> check) {
+        return this;
+    }
 
     default MapCodec<A> fieldOf(String name) {
         return new MapCodec<>();

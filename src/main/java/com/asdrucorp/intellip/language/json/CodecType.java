@@ -34,8 +34,27 @@ public sealed interface CodecType {
      *
      * @param types      a bit set of {@link Shape#STRING}, {@link Shape#NUMBER}, {@link Shape#BOOLEAN}
      * @param identifier whether the value is a namespaced id with no registry behind it ({@code Identifier.CODEC})
+     * @param range      for numbers, which ones the codec accepts ({@code Codec.intRange(0, 255)}); null when unknown
+     * @param values     for strings, every name the codec accepts ({@code StringRepresentable.fromEnum(Rarity::values)});
+     *                   empty when any string goes
      */
-    record Plain(int types, boolean identifier) implements CodecType {
+    record Plain(int types, boolean identifier, NumberRange range, List<String> values) implements CodecType {
+
+        public Plain {
+            values = values == null ? List.of() : List.copyOf(values);
+        }
+
+        public Plain(int types, boolean identifier) {
+            this(types, identifier, null, List.of());
+        }
+
+        public static Plain number(NumberRange range) {
+            return new Plain(Shape.NUMBER, false, range, List.of());
+        }
+
+        public static Plain names(List<String> values) {
+            return new Plain(Shape.STRING, false, null, values);
+        }
     }
 
     /**
@@ -112,6 +131,58 @@ public sealed interface CodecType {
         public String toString() {
             return "Record[" + name + " " + fields.keySet() + "]";
         }
+    }
+
+    /** The numbers a codec reads: one range shared by every form that reads a number, else null. */
+    static NumberRange rangeOf(CodecType codec) {
+        List<CodecType> forms = codec instanceof CodecType.Union(List<CodecType> members) ? members : List.of(codec);
+        NumberRange found = null;
+        for (CodecType form : forms) {
+            if (form instanceof CodecType.Plain plain && (plain.types() & Shape.NUMBER) != 0) {
+                if (plain.range() == null || (found != null && !found.equals(plain.range()))) {
+                    return null;
+                }
+                found = plain.range();
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The only strings a codec reads: the names of every form that reads a string, when each of them is an enum.
+     * Null when some form takes any string or an id.
+     */
+    static List<String> namesOf(CodecType codec) {
+        List<CodecType> forms = codec instanceof CodecType.Union(List<CodecType> members) ? members : List.of(codec);
+        Set<String> found = new LinkedHashSet<>();
+        for (CodecType form : forms) {
+            switch (form) {
+                case CodecType.Plain plain when (plain.types() & Shape.STRING) != 0 -> {
+                    if (plain.values().isEmpty()) {
+                        return null;
+                    }
+                    found.addAll(plain.values());
+                }
+                case CodecType.Plain _, CodecType.ListOf _, CodecType.MapOf _, CodecType.Record _,
+                     CodecType.KeyedMap _, CodecType.Dispatch _, CodecType.Variants _ -> {
+                }
+                default -> {
+                    // an id, a text component (a plain string is one) or something unread
+                    return null;
+                }
+            }
+        }
+        return found.isEmpty() ? null : List.copyOf(found);
+    }
+
+    /** {@code Unknown value 'epik', expected one of common, uncommon, rare, epic; did you mean 'epic'?} */
+    static String unknownName(String value, List<String> allowed) {
+        StringBuilder message = new StringBuilder("Unknown value '").append(value).append("', expected ");
+        message.append(allowed.size() == 1 ? "'" + allowed.getFirst() + "'"
+                : allowed.size() <= 8 ? "one of " + String.join(", ", allowed) : "one of " + allowed.size() + " names");
+        com.asdrucorp.intellip.language.Typos.closest(value, allowed)
+                .ifPresent(best -> message.append("; did you mean '").append(best).append("'?"));
+        return message.toString();
     }
 
     /** {@code a | b}, flattening unions and dropping unknowns; {@link #UNKNOWN} when nothing is left. */

@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.language.bytecode;
 import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.json.CodecType;
+import com.asdrucorp.intellip.language.json.NumberRange;
 import com.asdrucorp.intellip.language.json.Shape;
 
 import java.lang.classfile.MethodModel;
@@ -393,7 +394,8 @@ public final class GameCodecs {
     private CodecType describeStatic(Value.Static field, int depth) {
         if (field.owner().equals(CODEC)) {
             return switch (field.name()) {
-                case "INT", "LONG", "SHORT", "BYTE", "FLOAT", "DOUBLE" -> new CodecType.Plain(Shape.NUMBER, false);
+                case "INT", "LONG", "SHORT", "BYTE" -> CodecType.Plain.number(NumberRange.INTEGER);
+                case "FLOAT", "DOUBLE" -> CodecType.Plain.number(NumberRange.DECIMAL);
                 case "BOOL" -> new CodecType.Plain(Shape.BOOLEAN, false);
                 case "STRING" -> new CodecType.Plain(Shape.STRING, false);
                 default -> CodecType.UNKNOWN;
@@ -492,6 +494,12 @@ public final class GameCodecs {
         if (call.owner().startsWith(DFU)) {
             return combinator(call, env, depth);
         }
+        if (returnsCodec(call)) {
+            CodecType names = enumCodec(call, env);
+            if (names != null) {
+                return names;
+            }
+        }
         if (classes.model(call.owner()).isPresent() && returnsCodec(call)) {
             List<Value> values = new ArrayList<>();
             if (receiver != null) {
@@ -552,7 +560,15 @@ public final class GameCodecs {
                 return codecArgs.size() < 2 ? CodecType.UNKNOWN : new CodecType.MapOf(codecArgs.get(1));
             }
             case "intRange", "floatRange", "doubleRange" -> {
-                return new CodecType.Plain(Shape.NUMBER, false);
+                // Codec.intRange(min, max): both inclusive
+                Double min = args.size() == 2 ? number(resolve(args.get(0), env)) : null;
+                Double max = args.size() == 2 ? number(resolve(args.get(1), env)) : null;
+                return CodecType.Plain.number(new NumberRange(call.name().equals("intRange"), min, false, max, false));
+            }
+            case "validate" -> {
+                if (call.receiver() != null && args.size() == 1) {
+                    return validated(describe(call.receiver(), env, depth + 1), resolve(args.getFirst(), env), env);
+                }
             }
             case "pair", "mapPair", "unit", "empty", "of" -> {
                 return CodecType.UNKNOWN;
@@ -572,6 +588,47 @@ public final class GameCodecs {
         }
         // either, withAlternative, xor, lazyInitialized, recursive …: any of the codecs it combines
         return CodecType.union(codecArgs);
+    }
+
+    /**
+     * {@code codec.validate(check)}: a number codec whose check compares the value with bounds gets those bounds
+     * ({@code ExtraCodecs.POSITIVE_INT}); anything else reads what the codec reads.
+     */
+    private CodecType validated(CodecType codec, Value check, Env env) {
+        if (codec instanceof CodecType.Plain plain && plain.range() != null && check instanceof Value.Lambda lambda) {
+            List<Value> captured = new ArrayList<>();
+            for (Value value : lambda.captured()) {
+                captured.add(resolve(value, env));
+            }
+            NumberRange range = Bounds.read(classes, lambda, captured, plain.range().integer());
+            if (range != null) {
+                return new CodecType.Plain(plain.types(), plain.identifier(), range, plain.values());
+            }
+        }
+        return codec;
+    }
+
+    /**
+     * A codec of the constants of an enum ({@code StringRepresentable.fromEnum(Rarity::values)}): a string that is one of
+     * their serialized names. A codec that also maps the names ({@code fromEnumWithMapping}) reads some string. Null when
+     * the call is not given an enum's {@code values}.
+     */
+    private CodecType enumCodec(Value.Call call, Env env) {
+        for (Value arg : call.args()) {
+            if (resolve(arg, env) instanceof Value.Lambda lambda && lambda.name().equals("values")
+                    && lambda.captured().isEmpty() && classes.isEnum(lambda.owner())) {
+                List<String> names = code.enumNames(lambda.owner());
+                if (names.isEmpty()) {
+                    return null;
+                }
+                return call.args().size() == 1 ? CodecType.Plain.names(names) : new CodecType.Plain(Shape.STRING, false);
+            }
+        }
+        return null;
+    }
+
+    private static Double number(Value value) {
+        return value instanceof Value.Const(Number n) ? n.doubleValue() : null;
     }
 
     private CodecType lambdaResult(Value.Lambda lambda, Env env, int depth) {

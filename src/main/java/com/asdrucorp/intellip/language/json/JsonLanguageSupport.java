@@ -154,7 +154,7 @@ public final class JsonLanguageSupport implements LanguageSupport {
                     Diagnostic.Severity.ERROR));
         }
         if (document.root() != null) {
-            check(document.root(), rootShapes(), true, lineStarts, diagnostics);
+            check(text, document.root(), rootShapes(), true, lineStarts, diagnostics);
         }
         diagnostics.sort(Comparator.comparingInt(Diagnostic::start));
         return diagnostics;
@@ -164,7 +164,8 @@ public final class JsonLanguageSupport implements LanguageSupport {
      * @param known whether {@code shapes} describe this very position; shapes borrowed from another position (an object
      *              whose type its position does not know, looked up anywhere) never warn
      */
-    private void check(JsonNode node, List<Shape> shapes, boolean known, int[] lineStarts, List<Diagnostic> diagnostics) {
+    private void check(String text, JsonNode node, List<Shape> shapes, boolean known, int[] lineStarts,
+                       List<Diagnostic> diagnostics) {
         switch (node) {
             case ObjectNode object -> {
                 List<Shape> objects = objectShapes(shapes, object, false);
@@ -179,20 +180,30 @@ public final class JsonLanguageSupport implements LanguageSupport {
                     if (member.value() instanceof ObjectNode states && blockProperties(object, key.value()) != null) {
                         checkBlockStates(states, blockProperties(object, key.value()), lineStarts, diagnostics);
                     }
+                    List<Shape> values = fields(objects, key.value());
+                    if (stillKnown && values.isEmpty()) {
+                        checkRemoved(key, objects, lineStarts, diagnostics);
+                    }
                     if (member.value() != null) {
-                        check(member.value(), fields(objects, key.value()), stillKnown, lineStarts, diagnostics);
+                        check(text, member.value(), values, stillKnown, lineStarts, diagnostics);
                     }
                 }
             }
             case ArrayNode array -> {
                 List<Shape> items = items(shapes);
                 for (JsonNode item : array.items()) {
-                    check(item, items, known, lineStarts, diagnostics);
+                    check(text, item, items, known, lineStarts, diagnostics);
                 }
             }
             case StringNode string -> {
                 if (known) {
                     checkReference(string, shapes, lineStarts, diagnostics);
+                    checkName(string, shapes, lineStarts, diagnostics);
+                }
+            }
+            case JsonNode.NumberNode number -> {
+                if (known) {
+                    checkRange(text.substring(number.start(), number.end()), number, shapes, lineStarts, diagnostics);
                 }
             }
             default -> {
@@ -271,6 +282,71 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 .ifPresent(best -> message.append(", did you mean '").append(best).append("'?"));
         diagnostics.add(diagnostic(lineStarts, string.start(), string.end(), message.toString(),
                 Diagnostic.Severity.WARNING));
+    }
+
+    /** Warns about a number outside the range every shape at its position gives. */
+    private static void checkRange(String written, JsonNode number, List<Shape> shapes, int[] lineStarts,
+                                   List<Diagnostic> diagnostics) {
+        NumberRange range = commonRange(shapes);
+        if (range == null || !range.bounded()) {
+            return;
+        }
+        double value;
+        try {
+            value = Double.parseDouble(written);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (!range.contains(value)) {
+            diagnostics.add(diagnostic(lineStarts, number.start(), number.end(), range.outOfRange(written),
+                    Diagnostic.Severity.WARNING));
+        }
+    }
+
+    /** The range every shape agrees on, or null when one has none or two disagree. */
+    private static NumberRange commonRange(List<Shape> shapes) {
+        NumberRange range = null;
+        for (Shape shape : shapes) {
+            if (shape.range == null || (range != null && !range.equals(shape.range))) {
+                return null;
+            }
+            range = shape.range;
+        }
+        return range;
+    }
+
+    /** Warns about a string that is none of the names every shape at its position allows (an enum's names). */
+    private static void checkName(StringNode string, List<Shape> shapes, int[] lineStarts,
+                                  List<Diagnostic> diagnostics) {
+        if (shapes.isEmpty()) {
+            return;
+        }
+        Set<String> allowed = new LinkedHashSet<>();
+        for (Shape shape : shapes) {
+            if (shape.allowed == null) {
+                return;
+            }
+            allowed.addAll(shape.allowed);
+        }
+        if (!allowed.contains(string.value())) {
+            diagnostics.add(diagnostic(lineStarts, string.start(), string.end(),
+                    CodecType.unknownName(string.value(), List.copyOf(allowed)), Diagnostic.Severity.WARNING));
+        }
+    }
+
+    /** Warns about a key the objects here had in the older version compared with, and no longer have. */
+    private void checkRemoved(StringNode key, List<Shape> objects, int[] lineStarts, List<Diagnostic> diagnostics) {
+        SchemaHistory history = json.history();
+        if (history.isEmpty() || objects.isEmpty()) {
+            return;
+        }
+        for (Shape object : objects) {
+            if (object.any() != null || !history.isRemoved(object, key.value())) {
+                return;
+            }
+        }
+        diagnostics.add(diagnostic(lineStarts, key.start(), key.end(), "'" + key.value() + "' was read in "
+                + history.previous() + " but is not in " + history.version(), Diagnostic.Severity.WARNING));
     }
 
     /** The entry closest to {@code id} by edit distance, if it is close enough to be a typo. */
@@ -375,14 +451,21 @@ public final class JsonLanguageSupport implements LanguageSupport {
         List<Shape> objects = objectShapes(shapesAt(context.path(), false), context.object(), false);
         Map<String, Integer> types = new LinkedHashMap<>();
         Map<String, Reference> references = new LinkedHashMap<>();
+        Map<String, Shape> firsts = new LinkedHashMap<>();
+        Set<String> added = new HashSet<>();
+        Set<String> old = new HashSet<>();
+        SchemaHistory history = json.history();
         for (Shape object : objects) {
             object.fields().forEach((key, field) -> {
                 types.merge(key, field.types, (a, b) -> a | b);
+                firsts.putIfAbsent(key, field);
                 if (field.reference != null) {
                     references.putIfAbsent(key, field.reference);
                 }
+                (history.isAdded(object, key) ? added : old).add(key);
             });
         }
+        added.removeAll(old);
         Set<String> present = new HashSet<>();
         for (Member member : context.object().members()) {
             if (member.key() != context.node()) {
@@ -396,12 +479,29 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 continue;
             }
             String insert = quoted ? (closed ? key : key + "\": ") : "\"" + key + "\": ";
-            Reference reference = references.get(key);
-            String detail = Shape.describe(entry.getValue()) + (reference == null ? "" : " · " + reference.shortName());
+            String detail = detail(entry.getValue(), firsts.get(key), references.get(key))
+                    + (added.contains(key) ? " · since " + history.version() : "");
             items.add(new CompletionItem(key, insert, detail, CompletionItem.Kind.LITERAL));
         }
         items.sort(Comparator.comparing(CompletionItem::label, String.CASE_INSENSITIVE_ORDER));
         return items;
+    }
+
+    /**
+     * What a key's value is, for its completion item: {@code number} as its range ({@code int 0..255}), a string as its
+     * names when it has a few ({@code common | uncommon | rare | epic}), then the registry or kind it names.
+     */
+    static String detail(int types, Shape field, Reference reference) {
+        String described = Shape.describe(types);
+        if (field != null && field.range != null && (types & Shape.NUMBER) != 0) {
+            described = described.replace("number", field.range.describe());
+        }
+        if (field != null && field.allowed != null && (types & Shape.STRING) != 0) {
+            String names = field.allowed.size() <= 4 ? String.join(" | ", field.allowed)
+                    : "one of " + field.allowed.size() + " names";
+            described = described.replace("string", names);
+        }
+        return described + (reference == null ? "" : " · " + reference.shortName());
     }
 
     private List<CompletionItem> valueItems(Context context, String typed, boolean quoted, boolean closed) {
@@ -415,6 +515,8 @@ public final class JsonLanguageSupport implements LanguageSupport {
         for (Shape shape : shapes) {
             if (shape.reference != null) {
                 references.add(shape.reference);
+            } else if (shape.allowed != null) {
+                strings.addAll(shape.allowed);
             } else if (shape.strings != null && !shape.manyStrings) {
                 strings.addAll(shape.strings);
             }

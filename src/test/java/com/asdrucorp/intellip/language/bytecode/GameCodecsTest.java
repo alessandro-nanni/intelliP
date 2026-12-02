@@ -1,6 +1,7 @@
 package com.asdrucorp.intellip.language.bytecode;
 
 import com.asdrucorp.intellip.language.json.CodecType;
+import com.asdrucorp.intellip.language.json.NumberRange;
 import com.asdrucorp.intellip.language.json.Shape;
 import org.junit.jupiter.api.Test;
 
@@ -21,10 +22,28 @@ class GameCodecsTest {
         Map<String, CodecType> rewards = record("net/minecraft/advancements/AdvancementRewards").fields();
 
         assertThat(rewards).containsOnlyKeys("experience", "loot", "recipes", "function");
-        assertThat(rewards.get("experience")).isEqualTo(new CodecType.Plain(Shape.NUMBER, false));
+        assertThat(rewards.get("experience")).isEqualTo(CodecType.Plain.number(NumberRange.INTEGER));
         assertThat(rewards.get("loot")).isEqualTo(new CodecType.ListOf(new CodecType.Ref("minecraft:loot_table", false)));
         assertThat(rewards.get("recipes")).isEqualTo(new CodecType.ListOf(new CodecType.Ref("minecraft:recipe", false)));
         assertThat(rewards.get("function")).isEqualTo(new CodecType.Ref("function", false));
+    }
+
+    @Test
+    void rangesComeFromValidatingCodecs() {
+        Map<String, CodecType> cooldown = record("net/minecraft/world/item/component/UseCooldown").fields();
+
+        // ExtraCodecs.POSITIVE_FLOAT: compareTo(0) > 0, the upper bound is Float.MAX_VALUE (no bound)
+        assertThat(cooldown.get("seconds")).isEqualTo(CodecType.Plain.number(new NumberRange(false, 0.0, true, null, false)));
+        assertThat(cooldown.get("uses")).isEqualTo(CodecType.Plain.number(new NumberRange(true, 0.0, false, null, false)));
+        // Codec.floatRange(0, 1): a DataFixerUpper method, known by name
+        assertThat(cooldown.get("chance")).isEqualTo(CodecType.Plain.number(new NumberRange(false, 0.0, false, 1.0, false)));
+    }
+
+    @Test
+    void checksWrittenAsIfStatementsGiveTheirBounds() {
+        CodecType type = GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/util/ExtraCodecs", "AT_MOST_TEN");
+
+        assertThat(type).isEqualTo(CodecType.Plain.number(new NumberRange(true, null, false, 10.0, false)));
     }
 
     @Test
