@@ -1,5 +1,7 @@
 package com.asdrucorp.intellip.ui.editor;
 
+import com.asdrucorp.intellip.settings.KeyAction;
+import com.asdrucorp.intellip.ui.KeyBindings;
 import com.formdev.flatlaf.FlatClientProperties;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.SearchContext;
@@ -97,8 +99,8 @@ final class FindBar extends JPanel {
         bind(replace, KeyEvent.VK_ENTER, 0, this::replaceCurrent);
         for (JComponent field : new JComponent[]{find, replace}) {
             bind(field, KeyEvent.VK_ESCAPE, 0, this::close);
-            bind(field, KeyEvent.VK_F3, 0, () -> step(true));
-            bind(field, KeyEvent.VK_F3, InputEvent.SHIFT_DOWN_MASK, () -> step(false));
+            KeyBindings.bind(field, JComponent.WHEN_FOCUSED, KeyAction.FIND_NEXT, () -> step(true));
+            KeyBindings.bind(field, JComponent.WHEN_FOCUSED, KeyAction.FIND_PREVIOUS, () -> step(false));
         }
     }
 

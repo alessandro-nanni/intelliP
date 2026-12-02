@@ -14,6 +14,7 @@ import com.asdrucorp.intellip.project.ProjectGenerator;
 import com.asdrucorp.intellip.project.ProjectSearch;
 import com.asdrucorp.intellip.project.ProjectService;
 import com.asdrucorp.intellip.project.RecentFolders;
+import com.asdrucorp.intellip.project.WorldLinker;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -26,6 +27,11 @@ public class ProjectConfiguration {
     @Bean
     public ProjectCreator projectCreator() {
         return new ProjectService(new ProjectGenerator(), new GitInitializer(), new PackLinker());
+    }
+
+    @Bean
+    public WorldLinker worldLinker() {
+        return new WorldLinker(new PackLinker());
     }
 
     @Bean

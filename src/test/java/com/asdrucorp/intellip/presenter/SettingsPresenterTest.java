@@ -1,6 +1,9 @@
 package com.asdrucorp.intellip.presenter;
 
+import com.asdrucorp.intellip.settings.KeyAction;
+import com.asdrucorp.intellip.settings.Keymap;
 import com.asdrucorp.intellip.settings.SettingsStore;
+import com.asdrucorp.intellip.settings.Shortcut;
 import com.asdrucorp.intellip.settings.UserSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -20,6 +23,8 @@ class SettingsPresenterTest {
         int min;
         int max;
         int opened;
+        SettingsView.Page page;
+        List<KeymapRow> keymap = List.of();
 
         @Override
         public void setListener(Listener listener) {
@@ -38,8 +43,18 @@ class SettingsPresenterTest {
         }
 
         @Override
-        public void open() {
+        public void showKeymap(List<KeymapRow> rows) {
+            keymap = rows;
+        }
+
+        @Override
+        public void open(Page page) {
             opened++;
+            this.page = page;
+        }
+
+        KeymapRow row(KeyAction action) {
+            return keymap.stream().filter(row -> row.action() == action).findFirst().orElseThrow();
         }
     }
 
@@ -59,6 +74,13 @@ class SettingsPresenterTest {
         @Override
         public void setWordWrap(boolean wordWrap) {
             calls.add("wrap " + wordWrap);
+        }
+
+        Keymap keymap;
+
+        @Override
+        public void applyKeymap(Keymap keymap) {
+            this.keymap = keymap;
         }
     }
 
@@ -143,6 +165,82 @@ class SettingsPresenterTest {
     void openShowsTheTab() {
         attached().open();
         assertThat(view.opened).isEqualTo(1);
+        assertThat(view.page).isEqualTo(SettingsView.Page.GENERAL);
+    }
+
+    private static Shortcut shortcut(String text) {
+        return Shortcut.parse(text).orElseThrow();
+    }
+
+    @Test
+    void theKeymapStartsOnTheDefaults() {
+        attached();
+        assertThat(host.keymap).isEqualTo(Keymap.DEFAULT);
+        assertThat(view.keymap).hasSize(KeyAction.values().length);
+        assertThat(view.row(KeyAction.FIND_IN_FILES).shortcuts()).containsExactly("Ctrl+Shift+F");
+        assertThat(view.row(KeyAction.REDO).shortcuts()).containsExactly("Ctrl+Y", "Ctrl+Shift+Z");
+        assertThat(view.keymap).allSatisfy(row -> {
+            assertThat(row.modified()).isFalse();
+            assertThat(row.conflicts()).as(row.name()).isEmpty();
+        });
+    }
+
+    @Test
+    void addedShortcutsApplyAtOnceAndSurviveARestart() {
+        attached();
+        view.listener.onShortcutAdded(KeyAction.SAVE, shortcut("ctrl shift S"), false);
+        assertThat(host.keymap.shortcuts(KeyAction.SAVE)).containsExactly(shortcut("ctrl S"), shortcut("ctrl shift S"));
+        assertThat(view.row(KeyAction.SAVE).modified()).isTrue();
+        view.listener.onShortcutsRemoved(KeyAction.EXIT);
+        assertThat(view.row(KeyAction.EXIT).shortcuts()).isEmpty();
+
+        SettingsPresenter restarted = new SettingsPresenter(new SettingsStore(dir.resolve("settings.json")), defaults);
+        assertThat(restarted.keymap().shortcuts(KeyAction.SAVE)).containsExactly(shortcut("ctrl S"), shortcut("ctrl shift S"));
+        assertThat(restarted.keymap().shortcuts(KeyAction.EXIT)).isEmpty();
+        assertThat(restarted.keymap().isModified(KeyAction.FIND)).isFalse();
+    }
+
+    @Test
+    void conflictsAreReportedAndCanBeTakenOffTheOtherAction() {
+        attached();
+        assertThat(view.listener.onShortcutProbed(KeyAction.SAVE, shortcut("ctrl shift F")))
+                .containsExactly("Find in Files… (Main menu)");
+        // Image editor and project tree keys are never read at the same time: no conflict.
+        assertThat(view.listener.onShortcutProbed(KeyAction.COPY_PATH, shortcut("ctrl Z"))).isEmpty();
+
+        view.listener.onShortcutAdded(KeyAction.SAVE, shortcut("ctrl shift F"), false);
+        assertThat(view.row(KeyAction.SAVE).conflicts()).containsExactly("Find in Files… (Main menu)");
+        assertThat(view.row(KeyAction.FIND_IN_FILES).conflicts()).containsExactly("Save (Main menu)");
+
+        view.listener.onShortcutAdded(KeyAction.SAVE, shortcut("ctrl shift F"), true);
+        assertThat(view.row(KeyAction.FIND_IN_FILES).shortcuts()).isEmpty();
+        assertThat(view.row(KeyAction.SAVE).conflicts()).isEmpty();
+    }
+
+    @Test
+    void resetPutsActionsBackOnTheirDefaults() {
+        attached();
+        view.listener.onShortcutsRemoved(KeyAction.FIND);
+        view.listener.onShortcutsRemoved(KeyAction.REPLACE);
+        view.listener.onShortcutReset(KeyAction.FIND);
+        assertThat(view.row(KeyAction.FIND).shortcuts()).containsExactly("Ctrl+F");
+        assertThat(view.row(KeyAction.REPLACE).shortcuts()).isEmpty();
+        view.listener.onKeymapReset();
+        assertThat(host.keymap).isEqualTo(Keymap.DEFAULT);
+        // The first page's Restore Defaults leaves the keymap alone.
+        view.listener.onShortcutsRemoved(KeyAction.FIND);
+        view.listener.onResetRequested();
+        assertThat(host.keymap.shortcuts(KeyAction.FIND)).isEmpty();
+    }
+
+    @Test
+    void unknownActionsAndUnreadableKeysInTheFileAreSkipped() throws Exception {
+        Files.writeString(dir.resolve("settings.json"), """
+                {"keymap": {"NO_SUCH_ACTION": ["ctrl K"], "SAVE": ["ctrl shift S", "not a key!", 3], "EXIT": "ctrl Q"}}
+                """);
+        attached();
+        assertThat(host.keymap.shortcuts(KeyAction.SAVE)).containsExactly(shortcut("ctrl shift S"));
+        assertThat(host.keymap.isModified(KeyAction.EXIT)).isFalse();
     }
 
     @Test

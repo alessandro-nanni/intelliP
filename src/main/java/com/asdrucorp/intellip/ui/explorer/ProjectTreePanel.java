@@ -2,6 +2,8 @@ package com.asdrucorp.intellip.ui.explorer;
 
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.project.FileEntry;
+import com.asdrucorp.intellip.settings.KeyAction;
+import com.asdrucorp.intellip.ui.KeyBindings;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.ui.FlatTreeUI;
 import com.formdev.flatlaf.util.UIScale;
@@ -426,12 +428,12 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
             });
 
             bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "intellip.open", this::openSelection);
-            bind(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "intellip.rename", this::renameSelection);
-            bind(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "intellip.delete", this::deleteSelection);
-            bind(KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
-                    "intellip.copyPath", () -> fire(l -> l.onCopyPathRequested(selectedPaths(), false)));
-            bind(KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
-                    "intellip.copyRelativePath", () -> fire(l -> l.onCopyPathRequested(selectedPaths(), true)));
+            KeyBindings.bind(tree, JComponent.WHEN_FOCUSED, KeyAction.TREE_RENAME, this::renameSelection);
+            KeyBindings.bind(tree, JComponent.WHEN_FOCUSED, KeyAction.TREE_DELETE, this::deleteSelection);
+            KeyBindings.bind(tree, JComponent.WHEN_FOCUSED, KeyAction.COPY_PATH,
+                    () -> fire(l -> l.onCopyPathRequested(selectedPaths(), false)));
+            KeyBindings.bind(tree, JComponent.WHEN_FOCUSED, KeyAction.COPY_RELATIVE_PATH,
+                    () -> fire(l -> l.onCopyPathRequested(selectedPaths(), true)));
 
             tree.addMouseListener(new MouseAdapter() {
                 @Override
@@ -657,16 +659,15 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
             menu.add(item("New Folder…", null, () -> fire(l -> l.onNewFolderRequested(target))));
             menu.addSeparator();
             if (entry && selected.size() <= 1) {
-                menu.add(item("Rename…", KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), () -> fire(l -> l.onRenameRequested(target))));
+                menu.add(item("Rename…", KeyBindings.stroke(KeyAction.TREE_RENAME), () -> fire(l -> l.onRenameRequested(target))));
             }
             if (entry) {
-                menu.add(item("Delete", KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), this::deleteSelection));
+                menu.add(item("Delete", KeyBindings.stroke(KeyAction.TREE_DELETE), this::deleteSelection));
                 menu.addSeparator();
             }
-            menu.add(item("Copy Path", KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
+            menu.add(item("Copy Path", KeyBindings.stroke(KeyAction.COPY_PATH),
                     () -> fire(l -> l.onCopyPathRequested(selected, false))));
-            menu.add(item("Copy Relative Path", KeyStroke.getKeyStroke(KeyEvent.VK_C,
-                            InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
+            menu.add(item("Copy Relative Path", KeyBindings.stroke(KeyAction.COPY_RELATIVE_PATH),
                     () -> fire(l -> l.onCopyPathRequested(selected, true))));
             menu.addSeparator();
             menu.add(item(revealLabel, null, () -> fire(l -> l.onRevealRequested(target))));

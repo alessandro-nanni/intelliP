@@ -6,11 +6,14 @@ import com.asdrucorp.intellip.presenter.EditorTabsView;
 import com.asdrucorp.intellip.presenter.MainView;
 import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
+import com.asdrucorp.intellip.presenter.ProjectSettingsView;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.presenter.SearchView;
 import com.asdrucorp.intellip.presenter.SettingsView;
 import com.asdrucorp.intellip.presenter.Theme;
 import com.asdrucorp.intellip.presenter.TranslationView;
+import com.asdrucorp.intellip.settings.KeyAction;
+import com.asdrucorp.intellip.settings.Keymap;
 import com.asdrucorp.intellip.ui.blockbench.BlockbenchPanel;
 import com.asdrucorp.intellip.ui.console.ConsolePanel;
 import com.asdrucorp.intellip.ui.editor.EditorTabsPanel;
@@ -59,7 +62,9 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.IntStream;
@@ -114,7 +119,10 @@ public class MainFrame extends JFrame implements MainView {
     private final JLabel caret = new JLabel();
     private final JRadioButtonMenuItem darculaItem = new JRadioButtonMenuItem("Darcula");
     private final JRadioButtonMenuItem intellijDarkItem = new JRadioButtonMenuItem("IntelliJ Dark");
-    private final JRadioButtonMenuItem intellijItem =new JRadioButtonMenuItem("IntelliJ Light");
+    private final JRadioButtonMenuItem intellijItem = new JRadioButtonMenuItem("IntelliJ Light");
+    /** The menu items whose accelerator comes from the keymap. */
+    private final Map<KeyAction, JMenuItem> keyedItems = new EnumMap<>(KeyAction.class);
+    private JButton gear;
 
     private SearchDialog searchDialog;
     private Listener listener;
@@ -178,6 +186,9 @@ public class MainFrame extends JFrame implements MainView {
         editorCardPanel.add(translations, TranslationView.Mode.TABLE.name());
         editorCardPanel.add(settings, SETTINGS_PAGE);
         settings.setOpenHandler(() -> editors.openPage(SETTINGS_PAGE, "Settings", SettingsIcons.gear()));
+        // A menu item holds one accelerator: an action's other shortcuts work anywhere in the window.
+        keyedItems.forEach((action, item) -> KeyBindings.bindAllButFirst(getRootPane(),
+                JComponent.WHEN_IN_FOCUSED_WINDOW, action, item::doClick));
         editors.setPageHandler(this::showPage);
         JPanel editorArea = new JPanel(new BorderLayout());
         editorArea.add(tabStrip, BorderLayout.NORTH);
@@ -210,43 +221,24 @@ public class MainFrame extends JFrame implements MainView {
 
         JMenu file = new JMenu("File");
         file.setMnemonic('F');
-        JMenuItem newProject = new JMenuItem("New Project…");
-        newProject.setMnemonic('P');
-        newProject.addActionListener(_ -> listener.onNewProjectRequested());
-        file.add(newProject);
-        JMenuItem openFolder = new JMenuItem("Open Folder…");
-        openFolder.setMnemonic('O');
-        openFolder.addActionListener(_ -> listener.onOpenFolderRequested());
-        file.add(openFolder);
-        JMenuItem save = new JMenuItem("Save");
-        save.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK));
-        save.addActionListener(_ -> listener.onSaveRequested());
-        file.add(save);
+        file.add(keyed(new JMenuItem("New Project…"), KeyAction.NEW_PROJECT, () -> listener.onNewProjectRequested()))
+                .setMnemonic('P');
+        file.add(keyed(new JMenuItem("Open Folder…"), KeyAction.OPEN_FOLDER, () -> listener.onOpenFolderRequested()))
+                .setMnemonic('O');
+        file.add(keyed(new JMenuItem("Save"), KeyAction.SAVE, () -> listener.onSaveRequested()));
         file.addSeparator();
-        JMenuItem settingsItem = new JMenuItem("Settings…", SettingsIcons.gear());
-        settingsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK));
-        settingsItem.addActionListener(_ -> listener.onSettingsRequested());
-        file.add(settingsItem);
+        file.add(keyed(new JMenuItem("Settings…", SettingsIcons.gear()), KeyAction.SETTINGS,
+                () -> listener.onSettingsRequested()));
+        file.add(keyed(new JMenuItem("Project Settings…"), KeyAction.PROJECT_SETTINGS,
+                () -> listener.onProjectSettingsRequested()));
         file.addSeparator();
-        JMenuItem exit = new JMenuItem("Exit");
-        exit.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q, InputEvent.CTRL_DOWN_MASK));
-        exit.addActionListener(_ -> listener.onExitRequested());
-        file.add(exit);
+        file.add(keyed(new JMenuItem("Exit"), KeyAction.EXIT, () -> listener.onExitRequested()));
 
         JMenu edit = new JMenu("Edit");
         edit.setMnemonic('E');
-        JMenuItem findInFiles = new JMenuItem("Find in Files…");
-        findInFiles.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
-        findInFiles.addActionListener(_ -> listener.onFindInFilesRequested());
-        edit.add(findInFiles);
-        JMenuItem goToFile = new JMenuItem("Go to File…");
-        goToFile.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
-        goToFile.addActionListener(_ -> listener.onGoToFileRequested());
-        edit.add(goToFile);
-        JMenuItem findUsages = new JMenuItem("Find Usages");
-        findUsages.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F7, InputEvent.ALT_DOWN_MASK));
-        findUsages.addActionListener(_ -> listener.onFindUsagesRequested());
-        edit.add(findUsages);
+        edit.add(keyed(new JMenuItem("Find in Files…"), KeyAction.FIND_IN_FILES, () -> listener.onFindInFilesRequested()));
+        edit.add(keyed(new JMenuItem("Go to File…"), KeyAction.GO_TO_FILE, () -> listener.onGoToFileRequested()));
+        edit.add(keyed(new JMenuItem("Find Usages"), KeyAction.FIND_USAGES, () -> listener.onFindUsagesRequested()));
 
         JMenu view = new JMenu("View");
         view.setMnemonic('V');
@@ -261,29 +253,16 @@ public class MainFrame extends JFrame implements MainView {
         themeMenu.add(darculaItem);
         themeMenu.add(intellijDarkItem);
         themeMenu.add(intellijItem);
-        projectItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_1, InputEvent.ALT_DOWN_MASK));
-        projectItem.addActionListener(_ -> setSidebarVisible(projectItem.isSelected()));
-        view.add(projectItem);
-        consoleItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_4, InputEvent.ALT_DOWN_MASK));
-        consoleItem.addActionListener(_ -> setConsoleVisible(consoleItem.isSelected()));
-        view.add(consoleItem);
+        view.add(keyed(projectItem, KeyAction.TOGGLE_PROJECT, () -> setSidebarVisible(projectItem.isSelected())));
+        view.add(keyed(consoleItem, KeyAction.TOGGLE_LOG, () -> setConsoleVisible(consoleItem.isSelected())));
         view.addSeparator();
         view.add(themeMenu);
 
         JMenu window = new JMenu("Window");
         window.setMnemonic('W');
-        JMenuItem closeTab = new JMenuItem("Close Tab");
-        closeTab.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F4, InputEvent.CTRL_DOWN_MASK));
-        closeTab.addActionListener(_ -> editors.closeSelected());
-        window.add(closeTab);
-        JMenuItem nextTab = new JMenuItem("Select Next Tab");
-        nextTab.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, InputEvent.ALT_DOWN_MASK));
-        nextTab.addActionListener(_ -> editors.selectAdjacent(1));
-        window.add(nextTab);
-        JMenuItem previousTab = new JMenuItem("Select Previous Tab");
-        previousTab.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK));
-        previousTab.addActionListener(_ -> editors.selectAdjacent(-1));
-        window.add(previousTab);
+        window.add(keyed(new JMenuItem("Close Tab"), KeyAction.CLOSE_TAB, editors::closeSelected));
+        window.add(keyed(new JMenuItem("Select Next Tab"), KeyAction.NEXT_TAB, () -> editors.selectAdjacent(1)));
+        window.add(keyed(new JMenuItem("Select Previous Tab"), KeyAction.PREVIOUS_TAB, () -> editors.selectAdjacent(-1)));
 
         JMenu code = new JMenu("Code");
         code.setMnemonic('C');
@@ -303,13 +282,19 @@ public class MainFrame extends JFrame implements MainView {
         bar.add(window);
         // Glue makes the embedded menu bar fill the title bar: what follows sits at the right, next to the window buttons.
         bar.add(Box.createGlue());
-        JButton gear = new JButton(SettingsIcons.gear());
-        gear.setToolTipText("Settings (Ctrl+Alt+S)");
+        gear = new JButton(SettingsIcons.gear());
         gear.setFocusable(false);
         gear.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         gear.addActionListener(_ -> listener.onSettingsRequested());
         bar.add(gear);
         return bar;
+    }
+
+    /** {@code item} running {@code action}, its accelerator taken from the keymap ({@link #applyKeymap}). */
+    private <T extends JMenuItem> T keyed(T item, KeyAction key, Runnable action) {
+        item.addActionListener(_ -> action.run());
+        keyedItems.put(key, item);
+        return item;
     }
 
     private JPanel createStatusBar() {
@@ -320,7 +305,6 @@ public class MainFrame extends JFrame implements MainView {
 
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         left.setOpaque(false);
-        consoleButton.setToolTipText("Minecraft Log (Alt+4)");
         consoleButton.setFocusable(false);
         consoleButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         consoleButton.addActionListener(_ -> setConsoleVisible(consoleButton.isSelected()));
@@ -392,6 +376,11 @@ public class MainFrame extends JFrame implements MainView {
     @Override
     public SettingsView settings() {
         return settings;
+    }
+
+    @Override
+    public ProjectSettingsView projectSettings() {
+        return settings.projectPage();
     }
 
     @Override
@@ -591,6 +580,14 @@ public class MainFrame extends JFrame implements MainView {
             case INTELLIJ_DARK -> intellijDarkItem;
             case DARCULA -> darculaItem;
         }).setSelected(true);
+    }
+
+    @Override
+    public void applyKeymap(Keymap keymap) {
+        KeyBindings.apply(keymap);
+        keyedItems.forEach((action, item) -> item.setAccelerator(KeyBindings.stroke(action)));
+        gear.setToolTipText(KeyBindings.withShortcut("Settings", KeyAction.SETTINGS));
+        consoleButton.setToolTipText(KeyBindings.withShortcut("Minecraft Log", KeyAction.TOGGLE_LOG));
     }
 
     @Override

@@ -5,6 +5,8 @@ import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.presenter.EditorView;
 import com.asdrucorp.intellip.presenter.Theme;
+import com.asdrucorp.intellip.settings.KeyAction;
+import com.asdrucorp.intellip.ui.KeyBindings;
 import org.fife.ui.autocomplete.AutoCompletion;
 import org.fife.ui.autocomplete.DescWindowVisibility;
 import org.fife.ui.rsyntaxtextarea.ErrorStrip;
@@ -16,8 +18,9 @@ import org.fife.ui.rtextarea.RTextScrollPane;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.BorderFactory;
-import javax.swing.KeyStroke;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -31,9 +34,9 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Shape;
-import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.util.List;
@@ -136,12 +139,12 @@ public class EditorPanel extends JPanel implements EditorView {
                 area.getCaretOffsetFromLineStart() + 1));
     }
 
-    /** Ctrl+F finds, Ctrl+R finds and replaces, F3 / Shift+F3 step through the matches. */
+    /** Ctrl+F finds, Ctrl+R finds and replaces, F3 / Shift+F3 step through the matches (keys from the keymap). */
     private void installFindKeys() {
-        bindKey("find", KeyEvent.VK_F, KeyEvent.CTRL_DOWN_MASK, () -> findBar.open(false));
-        bindKey("replace", KeyEvent.VK_R, KeyEvent.CTRL_DOWN_MASK, () -> findBar.open(true));
-        bindKey("find-next", KeyEvent.VK_F3, 0, () -> findBar.step(true));
-        bindKey("find-previous", KeyEvent.VK_F3, KeyEvent.SHIFT_DOWN_MASK, () -> findBar.step(false));
+        KeyBindings.bind(area, JComponent.WHEN_FOCUSED, KeyAction.FIND, () -> findBar.open(false));
+        KeyBindings.bind(area, JComponent.WHEN_FOCUSED, KeyAction.REPLACE, () -> findBar.open(true));
+        KeyBindings.bind(area, JComponent.WHEN_FOCUSED, KeyAction.FIND_NEXT, () -> findBar.step(true));
+        KeyBindings.bind(area, JComponent.WHEN_FOCUSED, KeyAction.FIND_PREVIOUS, () -> findBar.step(false));
         bindKey("find-close", KeyEvent.VK_ESCAPE, 0, findBar::close);
     }
 

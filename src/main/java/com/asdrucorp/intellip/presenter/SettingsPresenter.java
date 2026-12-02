@@ -1,14 +1,22 @@
 package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.IntelliPProperties;
+import com.asdrucorp.intellip.settings.KeyAction;
+import com.asdrucorp.intellip.settings.Keymap;
 import com.asdrucorp.intellip.settings.SettingsStore;
+import com.asdrucorp.intellip.settings.Shortcut;
 import com.asdrucorp.intellip.settings.UserSettings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Drives the Settings tab: the theme, the project tree's indent and word wrap. Values come from the settings file, else
- * from the {@code intellip.ui.*} configuration; every change is applied through the {@link Host} at once and saved.
+ * Drives the Settings tab: the theme, the project tree's indent, word wrap and the keymap. Values come from the
+ * settings file, else from the {@code intellip.ui.*} configuration (the keymap from {@link KeyAction}'s defaults);
+ * every change is applied through the {@link Host} at once and saved. The tab's Project page has a presenter of its
+ * own ({@link ProjectSettingsPresenter}).
  */
 @Component
 public class SettingsPresenter implements SettingsView.Listener {
@@ -20,6 +28,8 @@ public class SettingsPresenter implements SettingsView.Listener {
         void setTreeIndent(int treeIndent);
 
         void setWordWrap(boolean wordWrap);
+
+        void applyKeymap(Keymap keymap);
     }
 
     private final SettingsStore store;
@@ -45,6 +55,11 @@ public class SettingsPresenter implements SettingsView.Listener {
         return Theme.fromConfig(settings.theme());
     }
 
+    /** The keymap in use. */
+    public Keymap keymap() {
+        return settings.keymap();
+    }
+
     /** Binds the view and applies every setting through {@code host}. Must be called on the UI thread. */
     public void attach(SettingsView view, Host host) {
         this.view = view;
@@ -52,14 +67,20 @@ public class SettingsPresenter implements SettingsView.Listener {
         view.setListener(this);
         view.setTreeIndentRange(UserSettings.MIN_TREE_INDENT, UserSettings.MAX_TREE_INDENT);
         view.showValues(values());
+        view.showKeymap(keymapRows());
         host.applyTheme(theme());
         host.setTreeIndent(settings.treeIndent());
         host.setWordWrap(settings.wordWrap());
+        host.applyKeymap(settings.keymap());
     }
 
-    /** Opens the Settings tab. */
+    /** Opens the Settings tab on its first page. */
     public void open() {
-        view.open();
+        open(SettingsView.Page.GENERAL);
+    }
+
+    public void open(SettingsView.Page page) {
+        view.open(page);
     }
 
     @Override
@@ -95,6 +116,56 @@ public class SettingsPresenter implements SettingsView.Listener {
         onThemeChanged(Theme.fromConfig(defaults.theme()));
         onTreeIndentChanged(defaults.treeIndent());
         onWordWrapChanged(defaults.wordWrap());
+    }
+
+    @Override
+    public List<String> onShortcutProbed(KeyAction action, Shortcut shortcut) {
+        return settings.keymap().conflicts(action, shortcut).stream().map(SettingsPresenter::describe).toList();
+    }
+
+    @Override
+    public void onShortcutAdded(KeyAction action, Shortcut shortcut, boolean removeConflicts) {
+        Keymap keymap = settings.keymap().adding(action, shortcut);
+        changeKeymap(removeConflicts ? keymap.removingConflicts(action, shortcut) : keymap);
+    }
+
+    @Override
+    public void onShortcutsRemoved(KeyAction action) {
+        changeKeymap(settings.keymap().with(action, List.of()));
+    }
+
+    @Override
+    public void onShortcutReset(KeyAction action) {
+        changeKeymap(settings.keymap().reset(action));
+    }
+
+    @Override
+    public void onKeymapReset() {
+        changeKeymap(Keymap.DEFAULT);
+    }
+
+    private void changeKeymap(Keymap keymap) {
+        if (!keymap.equals(settings.keymap())) {
+            update(settings.withKeymap(keymap));
+            host.applyKeymap(keymap);
+        }
+        view.showKeymap(keymapRows());
+    }
+
+    private List<SettingsView.KeymapRow> keymapRows() {
+        Keymap keymap = settings.keymap();
+        List<SettingsView.KeymapRow> rows = new ArrayList<>();
+        for (KeyAction action : KeyAction.values()) {
+            rows.add(new SettingsView.KeymapRow(action, action.scope().label(), action.label(),
+                    keymap.shortcuts(action).stream().map(Shortcut::display).toList(), keymap.isModified(action),
+                    keymap.conflicts(action).stream().map(SettingsPresenter::describe).toList()));
+        }
+        return rows;
+    }
+
+    /** "Find (Editor)". */
+    private static String describe(KeyAction action) {
+        return action.label() + " (" + action.scope().label() + ")";
     }
 
     private void update(UserSettings changed) {

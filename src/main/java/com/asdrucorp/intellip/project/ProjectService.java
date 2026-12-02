@@ -6,17 +6,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/** Creates a project: files first, then the optional git repository and links into the test world. */
+/**
+ * Creates a project: files first (with its {@link ProjectSettings}: version and test world), then the optional git
+ * repository and links into the test world.
+ */
 public final class ProjectService implements ProjectCreator {
 
     private final ProjectGenerator generator;
     private final GitInitializer git;
-    private final PackLinker linker;
+    private final WorldLinker links;
 
     public ProjectService(ProjectGenerator generator, GitInitializer git, PackLinker linker) {
         this.generator = generator;
         this.git = git;
-        this.linker = linker;
+        this.links = new WorldLinker(linker);
     }
 
     @Override
@@ -42,39 +45,13 @@ public final class ProjectService implements ProjectCreator {
 
     private void link(ProjectSpec spec, Path world, List<String> notes, List<String> warnings)
             throws InterruptedException {
-        Optional<Path> gameDirectory = MinecraftWorlds.gameDirectoryOf(world);
-        List<PackLinker.Link> links = new ArrayList<>();
-        links.add(new PackLinker.Link(MinecraftWorlds.datapacksDirectory(world).resolve(spec.name()), spec.datapackDir()));
-        Optional<Path> resourcepacks = MinecraftWorlds.resourcepacksDirectory(world);
+        List<PackFolder> packs = new ArrayList<>();
+        packs.add(new PackFolder(spec.datapackDir(), PackFolder.Kind.DATA));
         if (spec.resourcePack()) {
-            if (resourcepacks.isPresent()) {
-                links.add(new PackLinker.Link(resourcepacks.get().resolve(spec.name()), spec.resourcepackDir()));
-            } else {
-                warnings.add("Resource pack link: " + world
-                        + " is not inside a saves folder, so the resourcepacks folder is unknown");
-            }
+            packs.add(new PackFolder(spec.resourcepackDir(), PackFolder.Kind.RESOURCE));
         }
-
-        PackLinker.Method method;
-        try {
-            method = linker.link(links);
-        } catch (IOException e) {
-            warnings.add("Links: " + e.getMessage());
-            return;
-        }
-        notes.add("linked the data pack into world '" + world.getFileName() + "' (" + method + ")");
-        if (links.size() > 1) {
-            notes.add("linked the resource pack into " + resourcepacks.orElseThrow());
-        }
-        if (gameDirectory.isEmpty()) {
-            return;
-        }
-        try {
-            for (PackLinker.Link link : links) {
-                linker.allowSymlinkTarget(gameDirectory.get(), link.target());
-            }
-        } catch (IOException e) {
-            warnings.add("allowed_symlinks.txt: " + e.getMessage());
-        }
+        WorldLinker.Outcome outcome = links.link(WorldLinker.plan(spec.name(), packs, world), world);
+        notes.addAll(outcome.notes());
+        warnings.addAll(outcome.warnings());
     }
 }

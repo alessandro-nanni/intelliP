@@ -5,6 +5,8 @@ import com.asdrucorp.intellip.pixelart.Pixels;
 import com.asdrucorp.intellip.pixelart.Selection;
 import com.asdrucorp.intellip.presenter.PixelEditorView;
 import com.asdrucorp.intellip.presenter.Theme;
+import com.asdrucorp.intellip.settings.KeyAction;
+import com.asdrucorp.intellip.ui.KeyBindings;
 import com.asdrucorp.intellip.ui.editor.EditorTheme;
 import com.formdev.flatlaf.FlatClientProperties;
 
@@ -12,7 +14,6 @@ import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.Icon;
-import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -22,7 +23,6 @@ import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JToggleButton;
 import javax.swing.JToolBar;
-import javax.swing.KeyStroke;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -41,8 +41,6 @@ import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
 import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.event.ActionEvent;
-import java.awt.event.InputEvent;
-import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.util.EnumMap;
@@ -59,10 +57,16 @@ import java.util.Set;
 public final class PixelEditorPanel extends JPanel implements PixelEditorView {
 
     private static final Map<Tool, String> TOOL_NAMES = Map.of(
-            Tool.PENCIL, "Pencil (B)", Tool.ERASER, "Eraser (E)", Tool.FILL, "Fill bucket (G)",
-            Tool.EYEDROPPER, "Eyedropper (I, or hold Alt)", Tool.LINE, "Line (L)",
-            Tool.SELECT, "Rectangle select (M): Shift adds, Ctrl subtracts, click deselects",
-            Tool.WAND, "Magic wand (W): Shift adds, Ctrl subtracts", Tool.MOVE, "Move selection or layer (V)");
+            Tool.PENCIL, "Pencil", Tool.ERASER, "Eraser", Tool.FILL, "Fill bucket",
+            Tool.EYEDROPPER, "Eyedropper", Tool.LINE, "Line", Tool.SELECT, "Rectangle select",
+            Tool.WAND, "Magic wand", Tool.MOVE, "Move selection or layer");
+    private static final Map<Tool, KeyAction> TOOL_KEYS = Map.of(
+            Tool.PENCIL, KeyAction.PENCIL, Tool.ERASER, KeyAction.ERASER, Tool.FILL, KeyAction.FILL,
+            Tool.EYEDROPPER, KeyAction.EYEDROPPER, Tool.LINE, KeyAction.LINE, Tool.SELECT, KeyAction.RECTANGLE_SELECT,
+            Tool.WAND, KeyAction.MAGIC_WAND, Tool.MOVE, KeyAction.MOVE);
+    private static final Map<Tool, String> TOOL_HINTS = Map.of(
+            Tool.EYEDROPPER, ", or hold Alt", Tool.SELECT, ": Shift adds, Ctrl subtracts, click deselects",
+            Tool.WAND, ": Shift adds, Ctrl subtracts");
     private static final Map<Option, String> OPTION_NAMES = Map.of(
             Option.PIXEL_PERFECT, "Pixel-perfect strokes", Option.MIRROR_X, "Mirror left to right",
             Option.MIRROR_Y, "Mirror top to bottom", Option.CONTIGUOUS, "Fill and wand take only connected pixels");
@@ -75,8 +79,8 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
     private final Map<Tool, JToggleButton> toolButtons = new EnumMap<>(Tool.class);
     private final Map<Option, JToggleButton> optionButtons = new EnumMap<>(Option.class);
     private final SpinnerNumberModel brush = new SpinnerNumberModel(1, 1, 8, 1);
-    private final JButton undo = toolbarButton(PixelArtIcons.undo(), "Undo (Ctrl+Z)");
-    private final JButton redo = toolbarButton(PixelArtIcons.redo(), "Redo (Ctrl+Y)");
+    private final JButton undo = toolbarButton(PixelArtIcons.undo(), KeyBindings.withShortcut("Undo", KeyAction.UNDO));
+    private final JButton redo = toolbarButton(PixelArtIcons.redo(), KeyBindings.withShortcut("Redo", KeyAction.REDO));
     private final JLabel position = new JLabel(" ");
     private final JLabel info = new JLabel(" ");
     private ToolState tool = new ToolState(Tool.PENCIL, 1, Set.of());
@@ -243,7 +247,8 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         ButtonGroup group = new ButtonGroup();
         for (Tool each : Tool.values()) {
             JToggleButton button = new JToggleButton(PixelArtIcons.tool(each));
-            button.setToolTipText(TOOL_NAMES.get(each));
+            button.setToolTipText(KeyBindings.withShortcut(TOOL_NAMES.get(each), TOOL_KEYS.get(each))
+                    + TOOL_HINTS.getOrDefault(each, ""));
             button.setFocusable(false);
             button.addActionListener(_ -> listener.onToolSelected(each));
             group.add(button);
@@ -397,52 +402,36 @@ public final class PixelEditorPanel extends JPanel implements PixelEditorView {
         }
     }
 
-    private void bind(String key, Runnable action) {
-        InputMap keys = getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
-        keys.put(KeyStroke.getKeyStroke(key), key);
-        getActionMap().put(key, new Shortcut() {
+    /** Binds a keymap action to this editor's keys; it stays out of the way while a text field has the focus. */
+    private void bind(KeyAction action, Runnable handler) {
+        KeyBindings.bind(this, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, action, new Shortcut() {
             @Override
             public void actionPerformed(ActionEvent e) {
-                action.run();
-            }
-        });
-    }
-
-    private void bind(int keyCode, int modifiers, Runnable action) {
-        KeyStroke stroke = KeyStroke.getKeyStroke(keyCode, modifiers);
-        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(stroke, stroke.toString());
-        getActionMap().put(stroke.toString(), new Shortcut() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                action.run();
+                handler.run();
             }
         });
     }
 
     private void installShortcuts() {
-        bind("B", () -> listener.onToolSelected(Tool.PENCIL));
-        bind("E", () -> listener.onToolSelected(Tool.ERASER));
-        bind("G", () -> listener.onToolSelected(Tool.FILL));
-        bind("I", () -> listener.onToolSelected(Tool.EYEDROPPER));
-        bind("L", () -> listener.onToolSelected(Tool.LINE));
-        bind("M", () -> listener.onToolSelected(Tool.SELECT));
-        bind("W", () -> listener.onToolSelected(Tool.WAND));
-        bind("V", () -> listener.onToolSelected(Tool.MOVE));
-        bind("X", () -> listener.onColorsSwapped());
-        bind("OPEN_BRACKET", () -> listener.onBrushSizeChanged(tool.brushSize() - 1));
-        bind("CLOSE_BRACKET", () -> listener.onBrushSizeChanged(tool.brushSize() + 1));
-        bind("DELETE", () -> listener.onDeleteSelection());
-        bind("BACK_SPACE", () -> listener.onDeleteSelection());
-        int ctrl = InputEvent.CTRL_DOWN_MASK;
-        bind(KeyEvent.VK_Z, ctrl, () -> listener.onUndo());
-        bind(KeyEvent.VK_Y, ctrl, () -> listener.onRedo());
-        bind(KeyEvent.VK_Z, ctrl | InputEvent.SHIFT_DOWN_MASK, () -> listener.onRedo());
-        bind(KeyEvent.VK_A, ctrl, () -> listener.onSelectAll());
-        bind(KeyEvent.VK_D, ctrl, () -> listener.onDeselect());
-        bind(KeyEvent.VK_C, ctrl, () -> listener.onCopy());
-        bind(KeyEvent.VK_X, ctrl, () -> listener.onCut());
-        bind(KeyEvent.VK_V, ctrl, this::paste);
-        bind(KeyEvent.VK_ESCAPE, 0, () -> listener.onDeselect());
+        bind(KeyAction.PENCIL, () -> listener.onToolSelected(Tool.PENCIL));
+        bind(KeyAction.ERASER, () -> listener.onToolSelected(Tool.ERASER));
+        bind(KeyAction.FILL, () -> listener.onToolSelected(Tool.FILL));
+        bind(KeyAction.EYEDROPPER, () -> listener.onToolSelected(Tool.EYEDROPPER));
+        bind(KeyAction.LINE, () -> listener.onToolSelected(Tool.LINE));
+        bind(KeyAction.RECTANGLE_SELECT, () -> listener.onToolSelected(Tool.SELECT));
+        bind(KeyAction.MAGIC_WAND, () -> listener.onToolSelected(Tool.WAND));
+        bind(KeyAction.MOVE, () -> listener.onToolSelected(Tool.MOVE));
+        bind(KeyAction.SWAP_COLORS, () -> listener.onColorsSwapped());
+        bind(KeyAction.BRUSH_SMALLER, () -> listener.onBrushSizeChanged(tool.brushSize() - 1));
+        bind(KeyAction.BRUSH_LARGER, () -> listener.onBrushSizeChanged(tool.brushSize() + 1));
+        bind(KeyAction.DELETE_SELECTION, () -> listener.onDeleteSelection());
+        bind(KeyAction.UNDO, () -> listener.onUndo());
+        bind(KeyAction.REDO, () -> listener.onRedo());
+        bind(KeyAction.SELECT_ALL, () -> listener.onSelectAll());
+        bind(KeyAction.DESELECT, () -> listener.onDeselect());
+        bind(KeyAction.COPY, () -> listener.onCopy());
+        bind(KeyAction.CUT, () -> listener.onCut());
+        bind(KeyAction.PASTE, this::paste);
     }
 
     // ---------------------------------------------------------------------------------------------------- clipboard

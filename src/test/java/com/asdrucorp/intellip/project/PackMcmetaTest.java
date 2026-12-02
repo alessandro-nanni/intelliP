@@ -59,6 +59,31 @@ class PackMcmetaTest {
         assertThat(pack.getAsJsonArray("description").get(0).getAsString()).isEqualTo(tricky);
     }
 
+    @Test
+    void readsEitherFormatShape() {
+        assertThat(PackMcmeta.formatOf(PackMcmeta.dataPack(MODERN, "x"))).contains(new PackVersion(120, 0));
+        assertThat(PackMcmeta.formatOf(PackMcmeta.dataPack(LEGACY, "x"))).contains(PackVersion.of(48));
+        assertThat(PackMcmeta.formatOf("{\"pack\": {\"min_format\": 81, \"max_format\": 90}}")).contains(PackVersion.of(81));
+        assertThat(PackMcmeta.formatOf("{\"pack\": {}}")).isEmpty();
+        assertThat(PackMcmeta.formatOf("not json {")).isEmpty();
+    }
+
+    @Test
+    void movingToAnotherFormatReplacesEveryFormatKeyAndKeepsTheRest() {
+        String old = """
+                {"pack": {"description": "Old", "pack_format": 48, "supported_formats": [40, 48]}, "filter": {"block": []}}
+                """;
+        String moved = PackMcmeta.withFormat(old, new PackVersion(121, 0), PackFormats.DATA_MIN_MAX_FORMAT_SINCE);
+        JsonObject pack = parse(moved);
+        assertThat(pack.keySet()).containsExactly("min_format", "max_format", "description");
+        assertThat(pack.getAsJsonArray("max_format").toString()).isEqualTo("[121,0]");
+        assertThat(JsonParser.parseString(moved).getAsJsonObject().has("filter")).isTrue();
+
+        JsonObject back = parse(PackMcmeta.withFormat(moved, PackVersion.of(48), PackFormats.DATA_MIN_MAX_FORMAT_SINCE));
+        assertThat(back.keySet()).containsExactly("pack_format", "description");
+        assertThat(back.get("pack_format").getAsInt()).isEqualTo(48);
+    }
+
     private static JsonObject parse(String mcmeta) {
         return JsonParser.parseString(mcmeta).getAsJsonObject().getAsJsonObject("pack");
     }

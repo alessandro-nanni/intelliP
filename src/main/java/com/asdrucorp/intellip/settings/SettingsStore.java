@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.settings;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -13,9 +14,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
 
 /**
- * Keeps the {@link UserSettings} in a small JSON file ({@code {"theme": "darcula", "treeIndent": 18, "wordWrap": false}}).
+ * Keeps the {@link UserSettings} in a small JSON file ({@code {"theme": "darcula", "treeIndent": 18, "wordWrap": false,
+ * "keymap": {"SAVE": ["ctrl S", "ctrl shift S"], "EXIT": []}}}; the keymap holds only the actions the user changed).
  * Values missing from the file, or of the wrong type, take the defaults given to {@link #load} (the {@code intellip.ui.*}
  * configuration). Failing to read or write the file is never an error: the defaults are then used, or the change is not
  * kept.
@@ -38,7 +44,8 @@ public final class SettingsStore {
         return new UserSettings(
                 string(json, "theme", defaults.theme()),
                 integer(json, "treeIndent", defaults.treeIndent()),
-                bool(json, "wordWrap", defaults.wordWrap()));
+                bool(json, "wordWrap", defaults.wordWrap()),
+                keymap(json.get("keymap")));
     }
 
     public synchronized void save(UserSettings settings) {
@@ -46,6 +53,13 @@ public final class SettingsStore {
         json.addProperty("theme", settings.theme());
         json.addProperty("treeIndent", settings.treeIndent());
         json.addProperty("wordWrap", settings.wordWrap());
+        JsonObject keymap = new JsonObject();
+        settings.keymap().overrides().forEach((action, shortcuts) -> {
+            JsonArray keys = new JsonArray();
+            shortcuts.forEach(shortcut -> keys.add(shortcut.toString()));
+            keymap.add(action.name(), keys);
+        });
+        json.add("keymap", keymap);
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
             Files.writeString(file, GSON.toJson(json), StandardCharsets.UTF_8);
@@ -66,6 +80,26 @@ public final class SettingsStore {
             log.warn("Cannot read the settings from {}", file, e);
             return new JsonObject();
         }
+    }
+
+    /** The stored keymap changes; unknown actions and unreadable shortcuts are skipped. */
+    private static Keymap keymap(JsonElement element) {
+        if (element == null || !element.isJsonObject()) {
+            return Keymap.DEFAULT;
+        }
+        Map<KeyAction, List<Shortcut>> overrides = new EnumMap<>(KeyAction.class);
+        for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+            if (KeyAction.byId(entry.getKey()).orElse(null) instanceof KeyAction action && entry.getValue().isJsonArray()) {
+                List<Shortcut> shortcuts = new ArrayList<>();
+                for (JsonElement key : entry.getValue().getAsJsonArray()) {
+                    if (key.isJsonPrimitive() && key.getAsJsonPrimitive().isString()) {
+                        Shortcut.parse(key.getAsString()).filter(s -> !shortcuts.contains(s)).ifPresent(shortcuts::add);
+                    }
+                }
+                overrides.put(action, shortcuts);
+            }
+        }
+        return Keymap.of(overrides);
     }
 
     private static String string(JsonObject json, String key, String fallback) {

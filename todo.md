@@ -25,8 +25,8 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ### Settings
 
-- [ ] Project settings (change version, link world, ...), editable and settable after project creation. `Opus`
-- [ ] Settings for keyboard shortcuts/custom mapping
+- [x] Project settings (change version, link world, ...), editable and settable after project creation. `Opus`
+- [x] Settings to see all keyboard shortcuts and customize them
 
 ### Window and UI
 

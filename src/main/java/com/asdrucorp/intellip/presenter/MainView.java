@@ -1,5 +1,7 @@
 package com.asdrucorp.intellip.presenter;
 
+import com.asdrucorp.intellip.settings.Keymap;
+
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -19,6 +21,9 @@ public interface MainView {
 
         /** The gear icon in the title bar or File → Settings… was used. */
         void onSettingsRequested();
+
+        /** File > Project Settings... (Ctrl+Alt+Shift+S): the Settings tab's Project page. */
+        void onProjectSettingsRequested();
 
         /** Edit → Find in Files… (Ctrl+Shift+F). */
         void onFindInFilesRequested();
@@ -52,6 +57,9 @@ public interface MainView {
     /** The Settings tab. */
     SettingsView settings();
 
+    /** The Settings tab's Project page. */
+    ProjectSettingsView projectSettings();
+
     /** The project search window (created on first use). */
     SearchView search();
 
@@ -83,6 +91,9 @@ public interface MainView {
     void setProblemCount(int count);
 
     void applyTheme(Theme theme);
+
+    /** Puts the keymap's shortcuts on the menus and every view's keys. */
+    void applyKeymap(Keymap keymap);
 
     void open();
 }

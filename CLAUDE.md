@@ -74,7 +74,8 @@ com.asdrucorp.intellip
 ├── app/                      IdeLauncher (opens the UI on the EDT), SwingUiExecutor, SpringAppLifecycle
 ├── minecraft/                MODEL: VersionManifestClient, DataGeneratorRunner, MinecraftDataService, events
 ├── project/                  MODEL: ProjectSearch, ProjectGenerator, PackMcmeta, PackFormats, MinecraftWorlds, PackLinker,
-│                             GitInitializer, ProjectService, ProjectFiles, DirectoryWatcher
+│                             GitInitializer, ProjectService, ProjectFiles, DirectoryWatcher, ProjectSettings(Store),
+│                             WorldLinker, GameVersionSelector
 │                             (plain Java, wired in app/ProjectConfiguration)
 ├── misode/                   MODEL: MisodeGenerators (misode's config.json → generator per file), MisodeCatalog, JsonSync
 │                             (plain Java, wired in app/MisodeConfiguration)
@@ -85,7 +86,8 @@ com.asdrucorp.intellip
 │                             (plain Java, wired in app/PixelArtConfiguration with app/ImageIoPngCodec)
 ├── gamelog/                  MODEL: LogTailer (PollingLogTailer), GameLogParser, LogEntry, GameSession, LogReference, GameOptions
 │                             (plain Java, wired in app/GameLogConfiguration)
-├── settings/                 MODEL: UserSettings, SettingsStore (~/.intellip/settings.json; plain Java, wired in app/SettingsConfiguration)
+├── settings/                 MODEL: UserSettings, SettingsStore (~/.intellip/settings.json), KeyAction, Keymap, Shortcut
+│                             (plain Java, wired in app/SettingsConfiguration)
 ├── language/                 MODEL: CommandTreeLoader, McFunctionLanguageSupport, FallbackLexer (no Swing, no Spring)
 │   ├── argument/             ArgumentTypeFactory + ArgumentType implementations for minecraft:* parsers, GameArgumentInfo
 │   ├── bytecode/             ClassIndex, Interpreter (symbolic bytecode), GameArguments, GameCodecs, GameComponents, GameNbt: what the game jar's code says
@@ -104,7 +106,7 @@ com.asdrucorp.intellip
     ├── console/              ConsolePanel (the Minecraft log tool window), ConsoleIcons
     ├── lang/                 TranslationPanel (the translation table of a lang/ folder)
     ├── search/               SearchDialog (Find in Files / Go to File window)
-    ├── settings/             SettingsPanel (the Settings tab), SettingsIcons
+    ├── settings/             SettingsPanel (the Settings tab), KeymapPanel, ProjectSettingsPanel, SettingsForm, SettingsIcons
     ├── browser/              BrowserPane (JCEF page + setup/message cards + focus handshake), ModeSwitch
     ├── pixelart/             PixelEditorPanel (the PNG editor tab): PixelCanvas, ColorPanel (ColorWheel, GradientSlider),
     │                         PalettePanel, LayersPanel, PixelArtIcons
@@ -133,6 +135,9 @@ Rules. Hard constraints; check every change against them:
 
 - Gear at right of title bar (after glue in embedded menu bar, so sits next to window buttons), File → Settings… or Ctrl+Alt+S opens **Settings tab**. `SettingsPresenter` drives passive `SettingsPanel`; changes apply at once (no Apply button) through `SettingsPresenter.Host`, saved by `SettingsStore` to `intellip.ui.settings-file` (`~/.intellip/settings.json`). `intellip.ui.*` (theme, tree-indent, word-wrap) are only defaults, also used by Restore Defaults. View → Theme goes through same presenter, so saved too.
 - Settings: theme (installed before frame exists: `IdeLauncher` asks `SettingsPresenter.theme()`), project tree indent (pixels per level, `ProjectTreeView.setTreeIndent`, split over tree UI's left/right child indents) and soft wrap (`EditorView.setWordWrap`, applied by `EditorPresenter` to every tab and new ones).
+- Settings tab has JetBrains-style page list on left (`SettingsView.Page`: Appearance & Editor, Keymap, Project); `SettingsPanel.open(Page)`. Page layout shared through `SettingsForm`.
+- **Keymap**: every shortcut-able action is a `settings/KeyAction` (scope + label + default `Shortcut`s; stored id is constant name, never rename). `Keymap` keeps only changes from defaults, saved under `keymap` in settings file (`{"SAVE": ["ctrl shift S"]}`, `[]` = none). `Shortcut` is AWT-free: key is `VK_` name without prefix, `toString()` is `KeyStroke.getKeyStroke(String)` form, `display()` is `Ctrl+Shift+F`. Conflict = same shortcut in same scope, or either action in `MAIN_MENU` (works everywhere); Keymap page shows changed rows blue, conflicts red, asks "Remove from Others / Keep Both". Views never hard-code keys: `ui/KeyBindings.bind(component, condition, KeyAction, handler)` registers once and rebinds on `MainView.applyKeymap` → `KeyBindings.apply`; menu items get first shortcut as accelerator (`MainFrame.keyed`), others bound on root pane. New shortcut = new `KeyAction` constant + `KeyBindings.bind`.
+- **Project settings** (`project/ProjectSettings`, `<project>/.intellip/project.json`: `minecraftVersion`, `testWorld`; written by `ProjectGenerator`, read by `ProjectSettingsStore`). `ProjectSettingsPresenter` drives Project page (`ProjectSettingsView`, File → Project Settings…, Ctrl+Alt+Shift+S). Opening folder (`MainPresenter.openFolder`/`openProject`) calls `projectOpened`, which asks `GameVersionSelector` (= `MinecraftDataService.select`) for project's version, `null` = `intellip.minecraft.version`. `MinecraftDataService` no longer loads on `ApplicationReadyEvent`: `MainPresenter.attach` triggers first load after reopening last folder, so startup loads one version only. Requests queue on worker; superseded one publishes nothing; already-loaded version not reloaded; offline prefers that version's cached reports. Page compares each pack's `pack.mcmeta` format (`PackMcmeta.formatOf`) with version's (`VersionCatalog.packFormats`); Update pack.mcmeta rewrites via `PackMcmeta.withFormat` (open files through their tab). Test world links via `project/WorldLinker` (shared with `ProjectService`): plan per pack (`LINKED`/`MISSING`/`TAKEN`/`NO_FOLDER`; junctions count as linked), link all-or-nothing when something is in the way, unlink removes only links pointing at pack.
 - Settings tab is a **page** of `EditorTabsPanel`: page tabs follow editors in strip, never reported to `EditorTabsView.Listener` (presenter's active tab stays last editor), and `MainFrame` swaps its editor card for page's content (and hides misode / Raw-Table switches) through `setPageHandler`. Selecting a file shows editors again; closing page shows last editor.
 
 ## Project tree (explorer sidebar)

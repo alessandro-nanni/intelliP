@@ -9,9 +9,9 @@ import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.minecraft.MinecraftDataStatusEvent;
 import com.asdrucorp.intellip.project.CreatedProject;
 import com.asdrucorp.intellip.project.RecentFolders;
+import com.asdrucorp.intellip.settings.Keymap;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,6 +34,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final BlockbenchPresenter blockbenchPresenter;
     private final TranslationPresenter translationPresenter;
     private final SettingsPresenter settingsPresenter;
+    private final ProjectSettingsPresenter projectSettingsPresenter;
     private final SearchPresenter searchPresenter;
     private final DataPackIndexer dataPackIndexer;
     private final SymbolIndexer symbolIndexer;
@@ -52,7 +53,8 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
                          ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
                          MisodePresenter misodePresenter, BlockbenchPresenter blockbenchPresenter,
                          TranslationPresenter translationPresenter,
-                         SettingsPresenter settingsPresenter, SearchPresenter searchPresenter, DataPackIndexer dataPackIndexer,
+                         SettingsPresenter settingsPresenter, ProjectSettingsPresenter projectSettingsPresenter,
+                         SearchPresenter searchPresenter, DataPackIndexer dataPackIndexer,
                          SymbolIndexer symbolIndexer, RecentFolders recentFolders, LanguageSupportProvider languages, UiExecutor ui,
                          AppLifecycle lifecycle, IntelliPProperties properties) {
         this.editorPresenter = editorPresenter;
@@ -63,6 +65,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         this.blockbenchPresenter = blockbenchPresenter;
         this.translationPresenter = translationPresenter;
         this.settingsPresenter = settingsPresenter;
+        this.projectSettingsPresenter = projectSettingsPresenter;
         this.searchPresenter = searchPresenter;
         this.dataPackIndexer = dataPackIndexer;
         this.symbolIndexer = symbolIndexer;
@@ -92,6 +95,22 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             @Override
             public void setWordWrap(boolean wordWrap) {
                 editorPresenter.setWordWrap(wordWrap);
+            }
+
+            @Override
+            public void applyKeymap(Keymap keymap) {
+                view.applyKeymap(keymap);
+            }
+        });
+        projectSettingsPresenter.attach(view.projectSettings(), new ProjectSettingsPresenter.Documents() {
+            @Override
+            public Optional<String> text(Path file) {
+                return editorPresenter.text(file);
+            }
+
+            @Override
+            public boolean replaceText(Path file, String text) {
+                return editorPresenter.replaceText(file, text);
             }
         });
         searchPresenter.attach(view.search(), new SearchPresenter.Host() {
@@ -244,6 +263,9 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         if (reopenLast) {
             recentFolders.list().stream().findFirst().ifPresent(this::openFolder);
         }
+        if (projectTreePresenter.root().isEmpty()) {
+            projectSettingsPresenter.projectOpened(null);
+        }
     }
 
     /** Remembers the editor's tabs as the open folder's, so the next startup or opening of the folder reopens them. */
@@ -281,6 +303,11 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     @Override
     public void onSettingsRequested() {
         settingsPresenter.open();
+    }
+
+    @Override
+    public void onProjectSettingsRequested() {
+        projectSettingsPresenter.open();
     }
 
     @Override
@@ -328,6 +355,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         projectTreePresenter.open(folder);
         dataPackIndexer.open(folder);
         misodePresenter.setProject(folder);
+        projectSettingsPresenter.projectOpened(folder);
         recentFolders.opened(folder);
         view.setBackgroundStatus("Opened " + folder, false);
         reopenFiles(folder);
@@ -482,6 +510,8 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         view.setProjectName(created.name());
         projectTreePresenter.open(created.root());
         dataPackIndexer.open(created.root());
+        misodePresenter.setProject(created.root());
+        projectSettingsPresenter.projectOpened(created.root());
         recentFolders.opened(created.root());
         try {
             editorPresenter.openFile(created.mainFunction());

@@ -27,6 +27,7 @@ import com.asdrucorp.intellip.language.json.JsonSchemaCodec;
 import com.asdrucorp.intellip.language.json.SchemaHistory;
 import com.asdrucorp.intellip.language.nbt.NbtSchemaCodec;
 import com.asdrucorp.intellip.language.nbt.NbtSchemas;
+import com.asdrucorp.intellip.project.GameVersionSelector;
 import com.asdrucorp.intellip.project.PackFormats;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -67,7 +68,7 @@ import java.util.stream.Stream;
  * {@code <cacheDir>/<version>/vanilla-data.txt}, {@code <cacheDir>/<version>/vanilla-json-schema.json}.
  */
 @Service
-public class MinecraftDataService implements LanguageSupportProvider {
+public class MinecraftDataService implements LanguageSupportProvider, GameVersionSelector {
 
     private static final Logger log = LoggerFactory.getLogger(MinecraftDataService.class);
     private static final String FALLBACK = "/minecraft/fallback/";
@@ -82,8 +83,12 @@ public class MinecraftDataService implements LanguageSupportProvider {
             .name("minecraft-data").daemon(true).factory());
 
     private volatile LanguageSupport current;
-    /** The version resolved online at startup; null when offline. */
+    /** The version resolved online for the load in progress; null when offline. */
     private volatile VersionManifestClient.VersionInfo resolved;
+    /** The version asked for last ({@code latest-release}, {@code 26.3} …); null until the first {@link #select}. */
+    private volatile String requested;
+    /** The id of the version whose grammar is loaded; null for the bundled grammar. Touched by the worker only. */
+    private String loaded;
 
     public MinecraftDataService(IntelliPProperties properties, VersionManifestClient manifest,
                                 DataGeneratorRunner generator, ApplicationEventPublisher events) {
@@ -102,18 +107,37 @@ public class MinecraftDataService implements LanguageSupportProvider {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
-        if (config.autoGenerate()) {
-            worker.submit(this::generateAndLoad);
-        } else {
+        if (!config.autoGenerate()) {
             status("Using bundled grammar (data generation disabled)", false);
         }
     }
 
-    private void generateAndLoad() {
+    /**
+     * Loads the grammar of {@code versionId} ({@code null}: {@code intellip.minecraft.version}) on the worker. Requests
+     * run one after another; one that a newer request replaced before it finished publishes nothing, and a version
+     * already loaded is not loaded again.
+     */
+    @Override
+    public void select(String versionId) {
+        String version = versionId == null || versionId.isBlank() ? config.version() : versionId;
+        requested = version;
+        if (config.autoGenerate()) {
+            worker.submit(() -> generateAndLoad(version));
+        }
+    }
+
+    private void generateAndLoad(String requestedVersion) {
+        if (!requestedVersion.equals(requested)) {
+            return;
+        }
         try {
-            Path reports = obtainReports();
+            Path reports = obtainReports(requestedVersion);
             Path versionDir = reports.getParent().getParent();
             String version = versionDir.getFileName().toString();
+            if (version.equals(loaded)) {
+                status("Using the command grammar for Minecraft " + version, false);
+                return;
+            }
             RegistryData registries = RegistryData.fromReport(readJson(reports.resolve("registries.json")));
             DataResources resources = dataResources(versionDir, reports);
             clientJar(versionDir);
@@ -127,14 +151,20 @@ public class MinecraftDataService implements LanguageSupportProvider {
             SchemaHistory history = schemaHistory(versionDir, schema);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
                     schema, arguments, vanillaAssets, blocks, components, nbt, history, "Minecraft " + version);
+            if (!requestedVersion.equals(requested)) {
+                log.info("Minecraft {} loaded, but another version was asked for meanwhile", version);
+                return;
+            }
             current = generated;
+            loaded = version;
             events.publishEvent(new MinecraftDataChangedEvent(generated, version));
             status("Loaded command grammar for Minecraft " + version, false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
-            log.warn("Could not generate Minecraft data, staying on the bundled grammar", e);
-            status("Using bundled grammar: " + e.getMessage(), false);
+            log.warn("Could not generate Minecraft data for {}, keeping the current grammar", requestedVersion, e);
+            status("Cannot load Minecraft " + requestedVersion + ", using " + current.description() + ": "
+                    + e.getMessage(), false);
         }
     }
 
@@ -168,16 +198,22 @@ public class MinecraftDataService implements LanguageSupportProvider {
         }
     }
 
-    /** Returns the {@code reports} directory for the configured version, generating it if needed. */
-    private Path obtainReports() throws IOException, InterruptedException {
+    /**
+     * Returns the {@code reports} directory for {@code requestedVersion}, generating it if needed. Offline, the cached
+     * reports of that version, else the newest cached ones.
+     */
+    private Path obtainReports(String requestedVersion) throws IOException, InterruptedException {
         Path cacheDir = config.resolvedCacheDir();
         VersionManifestClient.VersionInfo version;
+        resolved = null;
         try {
-            status("Resolving Minecraft version '" + config.version() + "'…", true);
-            version = manifest.resolve(config.version());
+            status("Resolving Minecraft version '" + requestedVersion + "'…", true);
+            version = manifest.resolve(requestedVersion);
             resolved = version;
         } catch (IOException e) {
-            Optional<Path> cached = newestCachedReports(cacheDir);
+            Path exact = cacheDir.resolve(requestedVersion).resolve("generated").resolve("reports");
+            Optional<Path> cached = Files.isRegularFile(exact.resolve("commands.json")) ? Optional.of(exact)
+                    : newestCachedReports(cacheDir);
             if (cached.isPresent()) {
                 log.info("Offline ({}), using cached reports {}", e.getMessage(), cached.get());
                 return cached.get();
