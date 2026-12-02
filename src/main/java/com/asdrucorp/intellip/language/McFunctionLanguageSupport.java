@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.language;
 import com.asdrucorp.intellip.language.argument.HighlightingArgumentType;
 import com.asdrucorp.intellip.language.argument.Readers;
 import com.asdrucorp.intellip.language.argument.ResourceArgument;
+import com.asdrucorp.intellip.language.argument.TokenSpanException;
 import com.asdrucorp.intellip.language.json.JsonLanguageSupport;
 import com.asdrucorp.intellip.language.json.JsonResources;
 import com.mojang.brigadier.CommandDispatcher;
@@ -301,6 +302,9 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                         .max(Comparator.comparingInt(CommandSyntaxException::getCursor))
                         .orElseThrow();
                 int position = best.getCursor() < 0 ? reader.getCursor() : best.getCursor();
+                if (best instanceof TokenSpanException span && span.end() > position) {
+                    return new Problem(position, Math.min(span.end(), command.length()), best.getRawMessage().getString());
+                }
                 return problemAt(command, position, best.getRawMessage().getString());
             }
             if (parse.getContext().getRange().isEmpty()) {

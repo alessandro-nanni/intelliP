@@ -1,7 +1,9 @@
 package com.asdrucorp.intellip.language.argument;
 
+import com.asdrucorp.intellip.language.BlockStates;
 import com.asdrucorp.intellip.language.DataResources;
 import com.asdrucorp.intellip.language.ParseSource;
+import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.TokenKind;
 import com.asdrucorp.intellip.language.TokenSink;
 import com.mojang.brigadier.StringReader;
@@ -12,7 +14,9 @@ import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
@@ -39,9 +43,13 @@ public final class ResourceArgument extends TextArgument {
     private final boolean inline;
     /** Words that are not ids ({@code container.*}): any token is read, words highlight as identifiers. */
     private final Set<String> words;
+    /** The properties of the blocks whose {@code [states]} are completed and checked; null for items and others. */
+    private final BlockStates blocks;
 
     private ResourceArgument(boolean allowTag, boolean allowWildcard, boolean allowStates, boolean allowNbt,
-                             Collection<String> candidates, String resourceKind, boolean inline, Set<String> words) {
+                             Collection<String> candidates, String resourceKind, boolean inline, Set<String> words,
+                             BlockStates blocks) {
+        this.blocks = blocks == null || blocks.isEmpty() ? null : blocks;
         this.allowTag = allowTag;
         this.allowWildcard = allowWildcard;
         this.allowStates = allowStates;
@@ -62,7 +70,7 @@ public final class ResourceArgument extends TextArgument {
      * {@code minecraft:advancement} …; null for none).
      */
     public static ResourceArgument id(boolean allowTag, Collection<String> candidates, String resourceKind) {
-        return new ResourceArgument(allowTag, false, false, false, candidates, resourceKind, false, null);
+        return new ResourceArgument(allowTag, false, false, false, candidates, resourceKind, false, null, null);
     }
 
     /**
@@ -71,7 +79,7 @@ public final class ResourceArgument extends TextArgument {
      * {@code {pools: […]}}.
      */
     public static ResourceArgument idOrInline(Collection<String> candidates, String resourceKind) {
-        return new ResourceArgument(false, false, false, false, candidates, resourceKind, true, null);
+        return new ResourceArgument(false, false, false, false, candidates, resourceKind, true, null, null);
     }
 
     /**
@@ -82,7 +90,7 @@ public final class ResourceArgument extends TextArgument {
         Set<String> all = new LinkedHashSet<>(words);
         all.addAll(candidates);
         return new ResourceArgument(resourceKind != null, false, false, false, List.copyOf(all), resourceKind, true,
-                Set.copyOf(words));
+                Set.copyOf(words), null);
     }
 
     /** An id with optional {@code [...]} and {@code {...}}, e.g. {@code item_stack}, {@code block_state}. */
@@ -94,7 +102,18 @@ public final class ResourceArgument extends TextArgument {
     /** Like {@link #withData(boolean, boolean, boolean, boolean, Collection)}, with tags of {@code resourceKind}. */
     public static ResourceArgument withData(boolean allowTag, boolean allowWildcard, boolean allowStates,
                                             boolean allowNbt, Collection<String> candidates, String resourceKind) {
-        return new ResourceArgument(allowTag, allowWildcard, allowStates, allowNbt, candidates, resourceKind, false, null);
+        return withData(allowTag, allowWildcard, allowStates, allowNbt, candidates, resourceKind, null);
+    }
+
+    /**
+     * Like {@link #withData(boolean, boolean, boolean, boolean, Collection, String)} for blocks: the {@code [states]}
+     * are completed and checked against {@code blocks}.
+     */
+    public static ResourceArgument withData(boolean allowTag, boolean allowWildcard, boolean allowStates,
+                                            boolean allowNbt, Collection<String> candidates, String resourceKind,
+                                            BlockStates blocks) {
+        return new ResourceArgument(allowTag, allowWildcard, allowStates, allowNbt, candidates, resourceKind, false,
+                null, blocks);
     }
 
     /** The data pack resource kind this argument refers to, or null. */
@@ -116,20 +135,25 @@ public final class ResourceArgument extends TextArgument {
             Readers.readBalancedToken(reader);
             return;
         }
+        String id = "";
         if (allowWildcard && reader.peek() == '*') {
             reader.skip();
         } else {
-            readId(reader);
+            id = readId(reader);
         }
         if (allowStates && reader.canRead() && reader.peek() == '[') {
+            int open = reader.getCursor();
             skipGroup(reader);
+            if (blocks != null) {
+                checkStates(reader.getString(), open, reader.getCursor() - 1, id);
+            }
         }
         if (allowNbt && reader.canRead() && reader.peek() == '{') {
             skipGroup(reader);
         }
     }
 
-    private void readId(StringReader reader) throws CommandSyntaxException {
+    private String readId(StringReader reader) throws CommandSyntaxException {
         int start = reader.getCursor();
         if (allowTag && reader.peek() == '#') {
             reader.skip();
@@ -150,6 +174,75 @@ public final class ResourceArgument extends TextArgument {
             reader.setCursor(start);
             throw Readers.error(reader, "Invalid resource location: " + id);
         }
+        return (allowTag && reader.getString().charAt(start) == '#' ? "#" : "") + id;
+    }
+
+    /**
+     * Checks the {@code name=value} pairs between {@code open} (the {@code [}) and {@code close} (the {@code ]}) against
+     * the block's properties; tags accept any property some block has. An id the report does not know is not checked.
+     */
+    private void checkStates(String s, int open, int close, String written) throws CommandSyntaxException {
+        boolean tag = written.startsWith("#");
+        String block = tag ? null : RegistryData.normalize(written);
+        if (!tag && !blocks.knows(block)) {
+            return;
+        }
+        Map<String, List<String>> allowed = tag ? blocks.anyBlock() : blocks.properties(block);
+        Set<String> seen = new HashSet<>();
+        int i = open + 1;
+        while (i < close) {
+            int entryEnd = s.indexOf(',', i);
+            if (entryEnd < 0 || entryEnd > close) {
+                entryEnd = close;
+            }
+            int equals = s.indexOf('=', i);
+            int nameEnd = equals < 0 || equals > entryEnd ? entryEnd : equals;
+            int nameStart = skipSpaces(s, i, nameEnd);
+            String name = s.substring(nameStart, trimEnd(s, nameStart, nameEnd));
+            int nameStop = nameStart + name.length();
+            if (name.isEmpty()) {
+                if (entryEnd == close && i >= close) {
+                    return;
+                }
+                throw new TokenSpanException("Expected a property name", s, i, Math.max(i + 1, entryEnd));
+            }
+            List<String> values = allowed.get(name);
+            if (values == null) {
+                throw new TokenSpanException(BlockStates.unknownProperty(block, allowed, name), s, nameStart, nameStop);
+            }
+            if (!seen.add(name)) {
+                throw new TokenSpanException("Property '" + name + "' can only be set once", s, nameStart, nameStop);
+            }
+            if (equals < 0 || equals > entryEnd) {
+                throw new TokenSpanException("Expected '=' and a value for property '" + name + "'", s, nameStart, nameStop);
+            }
+            int valueStart = skipSpaces(s, equals + 1, entryEnd);
+            String value = s.substring(valueStart, trimEnd(s, valueStart, entryEnd));
+            if (value.isEmpty()) {
+                throw new TokenSpanException("Expected a value for property '" + name + "'", s, nameStart, equals + 1);
+            }
+            if (!values.contains(value)) {
+                throw new TokenSpanException(BlockStates.unknownValue(name, values, value), s, valueStart,
+                        valueStart + value.length());
+            }
+            i = entryEnd + 1;
+        }
+    }
+
+    private static int skipSpaces(String s, int from, int limit) {
+        int i = from;
+        while (i < limit && Character.isWhitespace(s.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static int trimEnd(String s, int from, int limit) {
+        int i = limit;
+        while (i > from && Character.isWhitespace(s.charAt(i - 1))) {
+            i--;
+        }
+        return i;
     }
 
     private static void skipGroup(StringReader reader) throws CommandSyntaxException {
@@ -193,10 +286,43 @@ public final class ResourceArgument extends TextArgument {
     @Override
     public <S> CompletableFuture<Suggestions> listSuggestions(CommandContext<S> context, SuggestionsBuilder builder) {
         String typed = builder.getRemaining();
+        if (blocks != null && allowStates) {
+            int bracket = typed.indexOf('[');
+            if (bracket > 0 && typed.indexOf('{') < 0 && typed.indexOf(']') < 0) {
+                return suggestStates(typed, bracket, builder);
+            }
+        }
         if (typed.indexOf('[') >= 0 || typed.indexOf('{') >= 0) {
             return builder.buildFuture();
         }
         return Readers.suggest(suggestionCandidates(context.getSource()), builder);
+    }
+
+    /** Property names (inserted with their {@code =}) or the values of the property being written, inside {@code [ ]}. */
+    private CompletableFuture<Suggestions> suggestStates(String typed, int bracket, SuggestionsBuilder builder) {
+        String written = typed.substring(0, bracket);
+        boolean tag = written.startsWith("#");
+        String block = RegistryData.normalize(tag ? written.substring(1) : written);
+        if (!tag && !blocks.knows(block)) {
+            return builder.buildFuture();
+        }
+        Map<String, List<String>> allowed = tag ? blocks.anyBlock() : blocks.properties(block);
+        int segment = Math.max(typed.lastIndexOf(',') + 1, bracket + 1);
+        int equals = typed.indexOf('=', segment);
+        if (equals >= 0) {
+            String property = typed.substring(segment, equals).trim();
+            int valueStart = skipSpaces(typed, equals + 1, typed.length());
+            return Readers.suggest(allowed.getOrDefault(property, List.of()),
+                    builder.createOffset(builder.getStart() + valueStart));
+        }
+        Set<String> present = new HashSet<>();
+        for (String entry : typed.substring(bracket + 1, segment).split(",")) {
+            present.add(entry.split("=", 2)[0].trim());
+        }
+        List<String> names = allowed.keySet().stream().filter(name -> !present.contains(name))
+                .map(name -> name + "=").toList();
+        int nameStart = skipSpaces(typed, segment, typed.length());
+        return Readers.suggest(names, builder.createOffset(builder.getStart() + nameStart));
     }
 
     private Collection<String> suggestionCandidates(Object source) {

@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.minecraft;
 import com.asdrucorp.intellip.IntelliPProperties;
 import com.asdrucorp.intellip.language.CommandGrammar;
 import com.asdrucorp.intellip.language.CommandTreeLoader;
+import com.asdrucorp.intellip.language.BlockStates;
 import com.asdrucorp.intellip.language.DataPackContents;
 import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.DataResources;
@@ -113,8 +114,9 @@ public class MinecraftDataService implements LanguageSupportProvider {
             ClassIndex classes = gameClasses(versionDir);
             Map<String, GameArgumentInfo> arguments = gameArguments(classes, version);
             JsonSchema schema = jsonSchema(versionDir, registries, resources, classes, vanillaAssets);
+            BlockStates blocks = blockStates(reports);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
-                    schema, arguments, vanillaAssets, "Minecraft " + version);
+                    schema, arguments, vanillaAssets, blocks, "Minecraft " + version);
             current = generated;
             events.publishEvent(new MinecraftDataChangedEvent(generated, version));
             status("Loaded command grammar for Minecraft " + version, false);
@@ -235,9 +237,30 @@ public class MinecraftDataService implements LanguageSupportProvider {
     static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
                                 Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
                                 String description) {
-        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries, arguments))
+        return load(commands, registries, resources, schema, arguments, vanillaAssets, BlockStates.EMPTY, description);
+    }
+
+    static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
+                                Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
+                                BlockStates blocks, String description) {
+        CommandGrammar grammar = new CommandTreeLoader(new ArgumentTypeFactory(registries, arguments, blocks))
                 .load(commands, description);
-        return new McFunctionLanguageSupport(grammar, resources, new JsonResources(registries, schema, vanillaAssets));
+        return new McFunctionLanguageSupport(grammar, resources,
+                new JsonResources(registries, schema, vanillaAssets, blocks));
+    }
+
+    /** The properties of every block from {@code reports/blocks.json}; none when the report is missing or unreadable. */
+    private static BlockStates blockStates(Path reports) {
+        Path file = reports.resolve("blocks.json");
+        if (!Files.isRegularFile(file)) {
+            return BlockStates.EMPTY;
+        }
+        try {
+            return BlockStates.fromReport(readJson(file));
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot read {}: block states are not completed or checked", file, e);
+            return BlockStates.EMPTY;
+        }
     }
 
     /** The client jar's resource pack files (relative to {@code assets/}), or nothing without a client jar. */

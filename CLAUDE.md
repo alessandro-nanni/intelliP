@@ -325,6 +325,12 @@ Rules. These are hard constraints; check every change against them:
   `ResourceArgument` (any token, never a false error); one nobody describes stays a `GreedyTokenArgument`.
 - `ResourceOrIdArgument` parsers (`loot_table`, `loot_predicate`, `loot_modifier`, `dialog`, `feature`, `*_provider`, the
   registry half of `slot_source`) take an id or the value inline (`{…}`, `[…]`, a quoted string).
+- **Block states** come from the data generator's `reports/blocks.json` (`BlockStates`: block → property → values, loaded by
+  `MinecraftDataService`, absent in the bundled grammar). `block_state` / `block_predicate` arguments
+  (`ResourceArgument.checkStates` / `suggestStates`) complete `name=` then values inside `[ ]` and reject an unknown property or
+  value (`TokenSpanException` underlines just that word, "did you mean" via `Typos`). Tags accept any property some block has;
+  unknown blocks are not checked. JSON (`JsonLanguageSupport.blockProperties`) does the same, as warnings, for `Name` +
+  `Properties`, `block` + `properties` and `blocks` + `state`.
 - Macro functions take their arguments inline (`function ns:macro {id: 1}`, the `arguments` node); `nbt_compound_tag`
   suggests `{` so that form shows next to `with`.
 - Auto-popup triggers: letters, space, `@`, `:`, `#`, `~`, `^`, `[`, `,`, `"`. Ctrl+Space always works. Typing `"` or `[`

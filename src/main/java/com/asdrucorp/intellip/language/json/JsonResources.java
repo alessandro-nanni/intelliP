@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.language.json;
 
+import com.asdrucorp.intellip.language.BlockStates;
 import com.asdrucorp.intellip.language.DataPackContents;
 import com.asdrucorp.intellip.language.RegistryData;
 
@@ -22,6 +23,7 @@ public final class JsonResources {
     private final RegistryData registries;
     private final JsonSchema schema;
     private final DataPackContents vanillaAssets;
+    private final BlockStates blocks;
     private final ConcurrentMap<String, Set<String>> entrySets = new ConcurrentHashMap<>();
 
     public JsonResources(RegistryData registries, JsonSchema schema) {
@@ -30,6 +32,12 @@ public final class JsonResources {
 
     /** @param vanillaAssets the client jar's resource pack files, relative to {@code assets/}; empty without it */
     public JsonResources(RegistryData registries, JsonSchema schema, DataPackContents vanillaAssets) {
+        this(registries, schema, vanillaAssets, BlockStates.EMPTY);
+    }
+
+    /** @param blocks the properties of every block, to complete and check block states; empty without the report */
+    public JsonResources(RegistryData registries, JsonSchema schema, DataPackContents vanillaAssets, BlockStates blocks) {
+        this.blocks = blocks;
         this.registries = registries;
         this.schema = schema;
         this.vanillaAssets = vanillaAssets;
@@ -51,6 +59,10 @@ public final class JsonResources {
         }
         Map<String, Shape> table = schema.tables().get(registry);
         return table == null ? List.of() : table.keySet().stream().sorted().toList();
+    }
+
+    public BlockStates blocks() {
+        return blocks;
     }
 
     public RegistryData registries() {

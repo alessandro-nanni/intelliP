@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.language.argument;
 
+import com.asdrucorp.intellip.language.BlockStates;
 import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.TokenKind;
@@ -61,6 +62,7 @@ public final class ArgumentTypeFactory {
 
     private final RegistryData registries;
     private final Map<String, GameArgumentInfo> game;
+    private final BlockStates blocks;
 
     public ArgumentTypeFactory(RegistryData registries) {
         this(registries, Map.of());
@@ -70,8 +72,17 @@ public final class ArgumentTypeFactory {
      * @param game what the game's code says about each parser, by parser id; empty when the jar could not be read
      */
     public ArgumentTypeFactory(RegistryData registries, Map<String, GameArgumentInfo> game) {
+        this(registries, game, BlockStates.EMPTY);
+    }
+
+    /**
+     * @param blocks the properties of every block ({@code blocks.json}); block {@code [states]} are completed and checked
+     *               against them, and left alone when empty
+     */
+    public ArgumentTypeFactory(RegistryData registries, Map<String, GameArgumentInfo> game, BlockStates blocks) {
         this.registries = registries;
         this.game = Map.copyOf(game);
+        this.blocks = blocks;
     }
 
     public boolean isKnown(ArgumentType<?> type) {
@@ -143,9 +154,9 @@ public final class ArgumentTypeFactory {
             case "minecraft:item_predicate" ->
                     ResourceArgument.withData(true, true, true, true, registries.entries("minecraft:item"), "minecraft:item");
             case "minecraft:block_state" ->
-                    ResourceArgument.withData(false, false, true, true, registries.entries("minecraft:block"));
+                    ResourceArgument.withData(false, false, true, true, registries.entries("minecraft:block"), null, blocks);
             case "minecraft:block_predicate" ->
-                    ResourceArgument.withData(true, false, true, true, registries.entries("minecraft:block"), "minecraft:block");
+                    ResourceArgument.withData(true, false, true, true, registries.entries("minecraft:block"), "minecraft:block", blocks);
             case "minecraft:particle" ->
                     ResourceArgument.withData(false, false, false, true, registries.entries("minecraft:particle_type"));
 

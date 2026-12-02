@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.language.json;
 
+import com.asdrucorp.intellip.language.BlockStates;
 import com.asdrucorp.intellip.language.CompletionItem;
 import com.asdrucorp.intellip.language.CompletionResult;
 import com.asdrucorp.intellip.language.DataPackContents;
@@ -10,6 +11,7 @@ import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.SemanticToken;
+import com.asdrucorp.intellip.language.Typos;
 import com.asdrucorp.intellip.language.json.JsonNode.ArrayNode;
 import com.asdrucorp.intellip.language.json.JsonNode.LiteralNode;
 import com.asdrucorp.intellip.language.json.JsonNode.Member;
@@ -174,6 +176,9 @@ public final class JsonLanguageSupport implements LanguageSupport {
                         diagnostics.add(diagnostic(lineStarts, key.start(), key.end(),
                                 "Duplicate key '" + key.value() + "'", Diagnostic.Severity.WARNING));
                     }
+                    if (member.value() instanceof ObjectNode states && blockProperties(object, key.value()) != null) {
+                        checkBlockStates(states, blockProperties(object, key.value()), lineStarts, diagnostics);
+                    }
                     if (member.value() != null) {
                         check(member.value(), fields(objects, key.value()), stillKnown, lineStarts, diagnostics);
                     }
@@ -191,6 +196,55 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 }
             }
             default -> {
+            }
+        }
+    }
+
+    /** The properties a block may have, for {@code block} (null: a tag, any property some block has). */
+    record BlockProps(String block, Map<String, List<String>> allowed) {
+    }
+
+    /**
+     * The block states that the object {@code parent} holds in its member {@code key}, if {@code key} is one of the
+     * places the game keeps them: {@code Name} + {@code Properties} (a block state), {@code block} + {@code properties}
+     * (a loot table condition) or {@code blocks} + {@code state} (a block predicate); null otherwise or for an unknown block.
+     */
+    private BlockProps blockProperties(ObjectNode parent, String key) {
+        BlockStates blocks = json.blocks();
+        String nameKey = switch (key) {
+            case "Properties" -> "Name";
+            case "properties" -> "block";
+            case "state" -> "blocks";
+            default -> null;
+        };
+        if (blocks.isEmpty() || nameKey == null) {
+            return null;
+        }
+        for (Member member : parent.members()) {
+            if (member.key().value().equals(nameKey) && member.value() instanceof StringNode name) {
+                String id = name.value();
+                if (id.startsWith("#")) {
+                    return new BlockProps(null, blocks.anyBlock());
+                }
+                return blocks.knows(id) ? new BlockProps(RegistryData.normalize(id), blocks.properties(id)) : null;
+            }
+        }
+        return null;
+    }
+
+    /** Warns about a property the block does not have and about a value the property does not take. */
+    private static void checkBlockStates(ObjectNode states, BlockProps props, int[] lineStarts,
+                                         List<Diagnostic> diagnostics) {
+        for (Member member : states.members()) {
+            StringNode key = member.key();
+            List<String> values = props.allowed().get(key.value());
+            if (values == null) {
+                diagnostics.add(diagnostic(lineStarts, key.start(), key.end(),
+                        BlockStates.unknownProperty(props.block(), props.allowed(), key.value()),
+                        Diagnostic.Severity.WARNING));
+            } else if (member.value() instanceof StringNode value && !values.contains(value.value())) {
+                diagnostics.add(diagnostic(lineStarts, value.start(), value.end(),
+                        BlockStates.unknownValue(key.value(), values, value.value()), Diagnostic.Severity.WARNING));
             }
         }
     }
@@ -221,55 +275,7 @@ public final class JsonLanguageSupport implements LanguageSupport {
 
     /** The entry closest to {@code id} by edit distance, if it is close enough to be a typo. */
     static Optional<String> closest(String id, List<String> entries) {
-        String target = id.substring(id.indexOf(':') + 1);
-        int limit = Math.max(1, (target.length() + 2) / 4);
-        String best = null;
-        int bestDistance = limit + 1;
-        for (String entry : entries) {
-            String candidate = entry.substring(entry.indexOf(':') + 1);
-            if (Math.abs(candidate.length() - target.length()) >= bestDistance) {
-                continue;
-            }
-            int distance = distance(target, candidate, bestDistance);
-            if (distance < bestDistance) {
-                best = entry;
-                bestDistance = distance;
-            }
-        }
-        return Optional.ofNullable(best);
-    }
-
-    /**
-     * Edit distance where swapping two neighbouring letters is one typo (optimal string alignment), or something
-     * {@code >= limit} once it is known to be at least that.
-     */
-    private static int distance(String a, String b, int limit) {
-        int[] beforePrevious = new int[b.length() + 1];
-        int[] previous = new int[b.length() + 1];
-        int[] current = new int[b.length() + 1];
-        for (int j = 0; j <= b.length(); j++) {
-            previous[j] = j;
-        }
-        for (int i = 1; i <= a.length(); i++) {
-            current[0] = i;
-            int rowMin = current[0];
-            for (int j = 1; j <= b.length(); j++) {
-                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
-                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
-                if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) {
-                    current[j] = Math.min(current[j], beforePrevious[j - 2] + 1);
-                }
-                rowMin = Math.min(rowMin, current[j]);
-            }
-            if (rowMin >= limit) {
-                return limit;
-            }
-            int[] recycled = beforePrevious;
-            beforePrevious = previous;
-            previous = current;
-            current = recycled;
-        }
-        return previous[b.length()];
+        return Typos.closest(id, entries);
     }
 
     // ---- completion ----
@@ -301,9 +307,12 @@ public final class JsonLanguageSupport implements LanguageSupport {
         String typed = text.substring(Math.min(replaceStart, caret), caret);
         boolean quoted = context.node() instanceof StringNode string && string.quoted();
         boolean closed = quoted && ((StringNode) context.node()).closed();
-        List<CompletionItem> items = context.key()
-                ? keyItems(context, typed, quoted, closed)
-                : valueItems(context, typed, quoted, closed);
+        List<CompletionItem> items = blockStateItems(context, typed, quoted, closed);
+        if (items == null) {
+            items = context.key()
+                    ? keyItems(context, typed, quoted, closed)
+                    : valueItems(context, typed, quoted, closed);
+        }
         return items.isEmpty() ? CompletionResult.empty(caret) : new CompletionResult(replaceStart, items);
     }
 
@@ -322,6 +331,44 @@ public final class JsonLanguageSupport implements LanguageSupport {
             return before == '{' || before == ',';
         }
         return context.object() != null ? before == ':' : before == '[' || before == ',';
+    }
+
+    /** Property names or values inside the block states of a block, or null when the caret is not in one. */
+    private List<CompletionItem> blockStateItems(Context context, String typed, boolean quoted, boolean closed) {
+        List<Step> path = context.path();
+        // a key: the path ends at the states object; a value: it ends at the states' member
+        int statesStep = context.key() ? path.size() - 1 : path.size() - 2;
+        if (statesStep < 0 || !(path.get(statesStep).container() instanceof ObjectNode parent)
+                || path.get(statesStep).key() == null || context.object() == null) {
+            return null;
+        }
+        BlockProps props = blockProperties(parent, path.get(statesStep).key());
+        if (props == null) {
+            return null;
+        }
+        List<CompletionItem> items = new ArrayList<>();
+        if (context.key()) {
+            Set<String> present = new HashSet<>();
+            for (Member member : context.object().members()) {
+                if (member.key() != context.node()) {
+                    present.add(member.key().value());
+                }
+            }
+            props.allowed().forEach((name, values) -> {
+                if (!present.contains(name) && matches(name, typed)) {
+                    String insert = quoted ? (closed ? name : name + "\": ") : "\"" + name + "\": ";
+                    items.add(new CompletionItem(name, insert, "block property", CompletionItem.Kind.LITERAL));
+                }
+            });
+        } else {
+            Map<String, CompletionItem> values = new LinkedHashMap<>();
+            for (String value : props.allowed().getOrDefault(path.getLast().key(), List.of())) {
+                addValue(values, value, "block state", typed, quoted, closed);
+            }
+            items.addAll(values.values());
+        }
+        items.sort(Comparator.comparing(CompletionItem::label, String.CASE_INSENSITIVE_ORDER));
+        return items;
     }
 
     private List<CompletionItem> keyItems(Context context, String typed, boolean quoted, boolean closed) {
