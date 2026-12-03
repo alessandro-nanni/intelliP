@@ -164,10 +164,10 @@ public final class ArgumentTypeFactory {
             case "minecraft:resource_or_tag", "minecraft:resource_or_tag_key", "minecraft:resource_selector" ->
                     ResourceArgument.id(true, registries.entries(registry), registryKind(registry));
             case "minecraft:resource_location" -> ResourceArgument.id(false, List.of(), LEGACY_NAMED_KINDS.get(name));
-            case "minecraft:loot_table" -> idOrInline(info, "minecraft:loot_table");
-            case "minecraft:loot_predicate" -> idOrInline(info, "minecraft:predicate");
-            case "minecraft:loot_modifier" -> idOrInline(info, "minecraft:item_modifier");
-            case "minecraft:dialog" -> idOrInline(info, "minecraft:dialog");
+            case "minecraft:loot_table" -> idOrInline(parser, info, "minecraft:loot_table");
+            case "minecraft:loot_predicate" -> idOrInline(parser, info, "minecraft:predicate");
+            case "minecraft:loot_modifier" -> idOrInline(parser, info, "minecraft:item_modifier");
+            case "minecraft:dialog" -> idOrInline(parser, info, "minecraft:dialog");
             case "minecraft:function" -> ResourceArgument.id(true, List.of(), DataPackLayout.FUNCTION);
             case "minecraft:dimension" -> ResourceArgument.id(false, DIMENSIONS, "minecraft:dimension");
             case "minecraft:entity_summon" ->
@@ -245,13 +245,14 @@ public final class ArgumentTypeFactory {
         if (kind == null && words.isEmpty()) {
             return new GreedyTokenArgument();
         }
-        return ResourceArgument.lenient(words, kind == null ? List.of() : registries.entries(kind), kind);
+        return ResourceArgument.lenient(words, kind == null ? List.of() : registries.entries(kind), kind)
+                .withParser(parser);
     }
 
     /** An id or inline value of the registry the game names for this parser, else of {@code fallbackKind}. */
-    private ResourceArgument idOrInline(GameArgumentInfo info, String fallbackKind) {
+    private ResourceArgument idOrInline(String parser, GameArgumentInfo info, String fallbackKind) {
         String kind = info != null && info.registry() != null ? info.registry() : fallbackKind;
-        return ResourceArgument.idOrInline(registries.entries(kind), kind);
+        return ResourceArgument.idOrInline(registries.entries(kind), kind).withParser(parser);
     }
 
     /** The words the game suggests for a parser, or {@code fallback} when the jar could not tell. */

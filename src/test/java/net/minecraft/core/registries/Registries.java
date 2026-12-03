@@ -10,6 +10,7 @@ public final class Registries {
 
     public static final ResourceKey<Object> ADVANCEMENT = ResourceKey.createRegistryKey("advancement");
     public static final ResourceKey<Object> LOOT_TABLE = ResourceKey.createRegistryKey("loot_table");
+    public static final ResourceKey<Object> ITEM_MODIFIER = ResourceKey.createRegistryKey("item_modifier");
     public static final ResourceKey<Object> RECIPE = ResourceKey.createRegistryKey("recipe");
     public static final ResourceKey<Object> SLOT_SOURCE = ResourceKey.createRegistryKey("slot_source");
     public static final ResourceKey<Object> PROVIDER_TYPE = ResourceKey.createRegistryKey("float_provider_type");

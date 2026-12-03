@@ -94,6 +94,118 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 : AssetKinds.ofFile(path).map(kind -> json.schema().root(kind)).orElse(null);
     }
 
+    private JsonLanguageSupport(LanguageSupport home, JsonResources json, DataResources resources,
+                                DataPackContents project, DataPackContents assets, Shape root) {
+        this.home = home;
+        this.path = "";
+        this.json = json;
+        this.resources = resources;
+        this.project = project;
+        this.assets = assets;
+        this.file = null;
+        this.root = root;
+    }
+
+    /**
+     * The value of a data pack file of {@code kind} written inline in a command ({@code item modify … {type:…}}: the
+     * game's {@code ResourceOrIdArgument}), completed and checked by the schema of the kind's files, learned from vanilla
+     * files and codecs. Where the parser's own codec takes a form the files do not ({@code loot_modifier}: a list of
+     * functions), that form comes from the parser's shape ({@link JsonSchema#argumentKind}). Null when neither has one.
+     *
+     * @param parser the argument's parser id ({@code minecraft:loot_modifier}), or null
+     * @param snbt   the value as written, for its form ({@code {…}}, {@code […]})
+     */
+    public static JsonLanguageSupport inline(LanguageSupport home, String kind, String parser, JsonResources json,
+                                             DataResources resources, DataPackContents project,
+                                             DataPackContents assets, String snbt) {
+        Shape root = kind == null ? null : json.schema().root(kind);
+        Shape argument = parser == null ? null : json.schema().root(JsonSchema.argumentKind(parser));
+        int form = snbt.isEmpty() ? Shape.OBJECT : switch (snbt.charAt(0)) {
+            case '[' -> Shape.ARRAY;
+            case '"', '\'' -> Shape.STRING;
+            default -> Shape.OBJECT;
+        };
+        if (root == null || argument != null && !root.has(form) && argument.has(form)) {
+            root = argument;
+        }
+        return root == null ? null : new JsonLanguageSupport(home, json, resources, project, assets, root);
+    }
+
+    /**
+     * Completion in SNBT ({@code {function:"set_count", count:}}) by this support's schema: the SNBT is read as the
+     * tolerant JSON parser reads it (bare keys and words), single quotes as double ones. Keys are inserted the SNBT way
+     * ({@code count:}), string values keep the quote typed before them.
+     */
+    public CompletionResult completeSnbt(String snbt, int caret) {
+        SnbtAsJson json = SnbtAsJson.of(snbt.substring(0, caret));
+        CompletionResult result = complete(json.text(), json.text().length());
+        int start = json.back()[result.replaceStart()];
+        char typedQuote = start > 0 && start <= snbt.length() ? snbt.charAt(start - 1) : 0;
+        List<CompletionItem> items = new ArrayList<>(result.items().size());
+        for (CompletionItem item : result.items()) {
+            String insert = item.insertText();
+            if (insert.equals("\"" + item.label() + "\": ") && SNBT_WORD.matcher(item.label()).matches()) {
+                insert = item.label() + ":";
+            } else if (typedQuote == '\'' && insert.endsWith("\"")) {
+                insert = insert.substring(0, insert.length() - 1) + "'";
+            }
+            items.add(new CompletionItem(item.label(), insert, item.detail(), item.kind()));
+        }
+        items.addAll(containerItems(json.text()));
+        return new CompletionResult(start, items);
+    }
+
+    /**
+     * {@code {} and {@code [} where a value goes and nothing is typed yet ({@code [}, {@code count:}), when the schema
+     * takes a compound or list there: the SNBT way to start one, as an argument's empty value offers {@code {}.
+     */
+    private List<CompletionItem> containerItems(String text) {
+        JsonDocument document = parse(text);
+        Context context = document.root() == null ? null : locate(document.root(), text.length(), List.of());
+        if (context == null || context.key() || context.node() != null || !expectsInput(text, text.length(), context)) {
+            return List.of();
+        }
+        int types = 0;
+        for (Shape shape : shapesAt(context.path(), false)) {
+            types |= shape.types();
+        }
+        List<CompletionItem> items = new ArrayList<>(2);
+        if ((types & Shape.OBJECT) != 0) {
+            items.add(new CompletionItem("{", "{", "compound", CompletionItem.Kind.VALUE));
+        }
+        if ((types & Shape.ARRAY) != 0) {
+            items.add(new CompletionItem("[", "[", "list", CompletionItem.Kind.VALUE));
+        }
+        return items;
+    }
+
+    /**
+     * What this support's schema finds wrong in SNBT written inline, at offsets of {@code snbt}: ids that name no registry
+     * entry, names and numbers the codec does not take, duplicate keys, block states. All warnings, like those of JSON
+     * files; syntax is the SNBT parser's business.
+     */
+    public List<Diagnostic> diagnoseSnbt(String snbt) {
+        SnbtAsJson converted = SnbtAsJson.of(snbt);
+        JsonDocument document = JsonDocument.parse(converted.text());
+        if (document.root() == null) {
+            return List.of();
+        }
+        List<Diagnostic> found = new ArrayList<>();
+        check(converted.text(), document.root(), rootShapes(), true, new int[]{0}, found);
+        int[] back = converted.back();
+        List<Diagnostic> mapped = new ArrayList<>(found.size());
+        for (Diagnostic diagnostic : found) {
+            int start = back[diagnostic.start()];
+            int end = diagnostic.end() > diagnostic.start() ? back[diagnostic.end() - 1] + 1 : start;
+            mapped.add(new Diagnostic(0, start, Math.max(end, start), diagnostic.message(), diagnostic.severity()));
+        }
+        mapped.sort(Comparator.comparingInt(Diagnostic::start));
+        return mapped;
+    }
+
+    /** A key SNBT reads without quotes. */
+    private static final java.util.regex.Pattern SNBT_WORD = java.util.regex.Pattern.compile("[A-Za-z0-9._+-]+");
+
     /** What the file is in its data pack, if it is in one. */
     public Optional<DataPackLayout.ResourceFile> file() {
         return Optional.ofNullable(file);

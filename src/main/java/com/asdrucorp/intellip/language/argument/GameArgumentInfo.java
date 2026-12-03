@@ -10,10 +10,27 @@ import java.util.List;
  * @param parser   the parser id, e.g. {@code minecraft:slot_source}
  * @param registry the registry the parser's ids come from ({@code minecraft:slot_source}), or null
  * @param values   the words the game suggests ({@code container.0}, {@code weapon.mainhand} …), possibly empty
+ * @param codec    the static codec field the parser reads inline values with, as {@code owner.FIELD} with the owner's
+ *                 internal name ({@code net/minecraft/world/level/storage/loot/functions/LootItemFunctions.DIRECT_CODEC}),
+ *                 or null
  */
-public record GameArgumentInfo(String parser, String registry, List<String> values) {
+public record GameArgumentInfo(String parser, String registry, List<String> values, String codec) {
 
     public GameArgumentInfo {
         values = List.copyOf(values);
+    }
+
+    public GameArgumentInfo(String parser, String registry, List<String> values) {
+        this(parser, registry, values, null);
+    }
+
+    /** The class (internal name) of {@link #codec}, or null. */
+    public String codecOwner() {
+        return codec == null ? null : codec.substring(0, codec.lastIndexOf('.'));
+    }
+
+    /** The field name of {@link #codec}, or null. */
+    public String codecField() {
+        return codec == null ? null : codec.substring(codec.lastIndexOf('.') + 1);
     }
 }

@@ -491,7 +491,10 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
         JsonSchemaBuilder builder = new JsonSchemaBuilder(resources.layout());
         // codecs first: the keys their dispatches use split the vanilla objects learned below into types
         GameCodecs.Result codecs = GameCodecs.read(classes);
-        builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants(), codecs.folders());
+        Map<String, String> argumentKinds = new java.util.HashMap<>();
+        builder.addCodecs(codecs.records(), argumentRoots(classes, codecs.roots(), argumentKinds), codecs.variants(),
+                codecs.folders());
+        builder.addArgumentKinds(argumentKinds);
         VanillaDataPack.readJsonFiles(versionDir, (path, content) -> {
             try {
                 builder.add(path, JsonParser.parseReader(new InputStreamReader(content, StandardCharsets.UTF_8)));
@@ -523,6 +526,33 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
         log.info("Learned {} shapes from {} vanilla JSON files of {} in {} ms", schema.size(), builder.files(),
                 versionDir.getFileName(), (System.nanoTime() - started) / 1_000_000);
         return schema;
+    }
+
+    /**
+     * {@code roots} plus, for each argument parser that reads inline values with a codec of its own
+     * ({@code LootItemFunctions.DIRECT_CODEC}: one function or a list), that codec under
+     * {@link JsonSchema#argumentKind}.
+     */
+    static Map<String, com.asdrucorp.intellip.language.json.CodecType> argumentRoots(
+            ClassIndex classes, Map<String, com.asdrucorp.intellip.language.json.CodecType> roots,
+            Map<String, String> kinds) {
+        Map<String, com.asdrucorp.intellip.language.json.CodecType> all = new java.util.HashMap<>(roots);
+        try {
+            for (GameArgumentInfo info : GameArguments.read(classes).values()) {
+                // a parser with no registry reads no inline value of a kind (component, style: SNBT arguments)
+                if (info.codec() == null || info.registry() == null) {
+                    continue;
+                }
+                var codec = GameCodecs.describeField(classes, info.codecOwner(), info.codecField());
+                if (codec != null && !(codec instanceof com.asdrucorp.intellip.language.json.CodecType.Unknown)) {
+                    all.put(JsonSchema.argumentKind(info.parser()), codec);
+                    kinds.put(info.parser(), info.registry());
+                }
+            }
+        } catch (RuntimeException | StackOverflowError e) {
+            log.warn("Cannot read the codecs of inline command arguments", e);
+        }
+        return all;
     }
 
     /** The layout and vanilla data of the version in {@code versionDir}. Missing parts degrade, they never fail. */

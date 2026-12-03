@@ -14,8 +14,24 @@ public final class ParseSource {
 
     public static final ParseSource INSTANCE = new ParseSource(DataResources.EMPTY);
 
+    /**
+     * Completes a data pack file's value written inline ({@code item modify … {function:…}}) from the schema of its
+     * kind: what the game's {@code ResourceOrIdArgument} parsers read.
+     */
+    public interface InlineValues {
+
+        InlineValues NONE = (kind, parser, snbt, caret) -> null;
+
+        /**
+         * Completion at {@code caret} in {@code snbt}, a value of {@code kind} read by {@code parser}; null when neither
+         * has a schema.
+         */
+        CompletionResult complete(String kind, String parser, String snbt, int caret);
+    }
+
     private final DataResources resources;
     private final ProjectSymbols symbols;
+    private final InlineValues inline;
 
     public ParseSource(DataResources resources) {
         this(resources, ProjectSymbols.EMPTY);
@@ -23,8 +39,17 @@ public final class ParseSource {
 
     /** @param symbols the project's objectives, tags, storages and macro parameters, completed where they are read */
     public ParseSource(DataResources resources, ProjectSymbols symbols) {
+        this(resources, symbols, InlineValues.NONE);
+    }
+
+    public ParseSource(DataResources resources, ProjectSymbols symbols, InlineValues inline) {
         this.resources = resources;
         this.symbols = symbols;
+        this.inline = inline;
+    }
+
+    public InlineValues inline() {
+        return inline;
     }
 
     public DataResources resources() {

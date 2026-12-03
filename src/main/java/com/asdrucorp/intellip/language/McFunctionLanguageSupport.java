@@ -109,8 +109,31 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         this.assets = assets;
         this.symbols = symbols;
         this.ownFunction = ownFunction;
-        this.completionSource = new ParseSource(builtIn.plus(project), symbols);
+        this.completionSource = new ParseSource(builtIn.plus(project), symbols, this::completeInline);
         this.cache = cache;
+    }
+
+    /**
+     * What the schema of the kind finds wrong in a value written inline ({@code item modify … {type:"set_cout"}}), as
+     * warnings at offsets of {@code line}. Depends on the version's schema only, so it is part of the cached analysis.
+     */
+    private void inlineWarnings(ResourceArgument argument, String line, int start, int end, List<Problem> warnings) {
+        String snbt = line.substring(start, end);
+        JsonLanguageSupport inline = JsonLanguageSupport.inline(this, argument.resourceKind(), argument.parser(), json,
+                builtIn, DataPackContents.EMPTY, DataPackContents.EMPTY, snbt);
+        if (inline == null) {
+            return;
+        }
+        for (Diagnostic diagnostic : inline.diagnoseSnbt(snbt)) {
+            warnings.add(new Problem(start + diagnostic.start(), start + diagnostic.end(), diagnostic.message()));
+        }
+    }
+
+    /** {@link ParseSource.InlineValues}: a value of {@code kind} in SNBT, completed by the schema of its JSON files. */
+    private CompletionResult completeInline(String kind, String parser, String snbt, int caret) {
+        JsonLanguageSupport inline = JsonLanguageSupport.inline(this, kind, parser, json, completionSource.resources(),
+                project, assets, snbt);
+        return inline == null ? null : inline.completeSnbt(snbt, caret);
     }
 
     @Override
@@ -420,6 +443,9 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                     if (argument.getType() instanceof ResourceArgument item) {
                         item.warnings(line, start, end).forEach(warning -> warnings.add(
                                 new Problem(warning.start(), warning.end(), warning.message())));
+                        if (item.isInlineValue(line, start, end)) {
+                            inlineWarnings(item, line, start, end, warnings);
+                        }
                         item.references(line, start, end).forEach(found -> references.add(
                                 new Reference(found.start(), found.end(), found.kind(), found.value())));
                     }

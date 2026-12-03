@@ -31,6 +31,8 @@ public final class GameArguments {
     private static final Set<String> SUGGESTION_PROVIDERS = Set.of("net/minecraft/commands/SharedSuggestionProvider",
             "net/minecraft/commands/suggestions/SuggestionContext");
 
+    private static final String CODEC_DESCRIPTOR = "Lcom/mojang/serialization/Codec;";
+
     private GameArguments() {
     }
 
@@ -79,7 +81,8 @@ public final class GameArguments {
 
     private static GameArgumentInfo describe(GameCode code, String parser, String argumentClass) {
         Set<String> values = new LinkedHashSet<>();
-        String registry = constructors(code, argumentClass, values, 0);
+        String[] codec = new String[1];
+        String registry = constructors(code, argumentClass, values, codec, 0);
         String owner = argumentClass;
         for (int depth = 0; owner != null && depth < 4; depth++) {
             for (Interpreter.Facts suggestions : code.factsNamed(owner, "listSuggestions")) {
@@ -95,15 +98,18 @@ public final class GameArguments {
             }
             owner = code.classes().superclass(owner).filter(name -> name.startsWith("net/minecraft/")).orElse(null);
         }
-        return new GameArgumentInfo(parser, registry, List.copyOf(values));
+        return new GameArgumentInfo(parser, registry, List.copyOf(values), codec[0]);
     }
 
     /**
      * The registry {@code argumentClass}'s constructors pass on, adding the words of an enum they hand to
      * {@code StringRepresentableArgument} to {@code values}. An object a constructor creates is looked into too
-     * ({@code new RawArgument(context)} whose constructor passes {@code Registries.SLOT_SOURCE}, 26.4).
+     * ({@code new RawArgument(context)} whose constructor passes {@code Registries.SLOT_SOURCE}, 26.4). The first static
+     * codec field passed on ({@code new ResourceOrIdArgument(context, Registries.ITEM_MODIFIER,
+     * LootItemFunctions.DIRECT_CODEC)}: what inline values are read with) goes to {@code codec[0]}.
      */
-    private static String constructors(GameCode code, String argumentClass, Set<String> values, int depth) {
+    private static String constructors(GameCode code, String argumentClass, Set<String> values, String[] codec,
+                                       int depth) {
         String registry = null;
         List<String> created = new java.util.ArrayList<>();
         for (Interpreter.Facts constructor : code.factsNamed(argumentClass, "<init>")) {
@@ -120,6 +126,10 @@ public final class GameArguments {
                     if (registry == null) {
                         registry = code.registryOf(arg);
                     }
+                    if (codec[0] == null && arg instanceof Value.Static(String owner, String field, String descriptor)
+                            && CODEC_DESCRIPTOR.equals(descriptor)) {
+                        codec[0] = owner + "." + field;
+                    }
                     // StringRepresentableArgument(Codec, Supplier<E[]>): the values come from the supplier
                     if (call instanceof Value.Call c && c.name().equals("<init>") && arg instanceof Value.Lambda) {
                         values.addAll(code.strings(arg));
@@ -128,7 +138,7 @@ public final class GameArguments {
             }
         }
         for (int i = 0; registry == null && depth == 0 && i < created.size(); i++) {
-            registry = constructors(code, created.get(i), values, depth + 1);
+            registry = constructors(code, created.get(i), values, codec, depth + 1);
         }
         return registry;
     }

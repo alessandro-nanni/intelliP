@@ -76,6 +76,14 @@ public final class JsonSchema {
         this.size = nodes;
     }
 
+    /**
+     * The key of the shape of values a command argument parser reads inline ({@code argument:minecraft:loot_modifier}),
+     * from the codec the game hands its {@code ResourceOrIdArgument}; may take forms the kind's files do not (a list).
+     */
+    public static String argumentKind(String parser) {
+        return "argument:" + parser;
+    }
+
     /** The shape of whole files of a kind, or null when vanilla has none. */
     public Shape root(String kind) {
         return roots.get(kind);

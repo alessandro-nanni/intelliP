@@ -49,6 +49,8 @@ public final class ResourceArgument extends TextArgument {
     private final ItemComponents items;
     /** What a block's {@code {nbt}} (its block entity) is checked against and completed from; null for none. */
     private com.asdrucorp.intellip.language.nbt.NbtChecker nbt;
+    /** The parser id ({@code minecraft:loot_modifier}) whose own codec may take inline forms the kind's files do not. */
+    private String parser;
     /** The entries of a registry, for ids inside text components ({@code show_item}'s {@code id}). */
     private java.util.function.Function<String, List<String>> registries = kind -> List.of();
 
@@ -242,6 +244,27 @@ public final class ResourceArgument extends TextArgument {
         return i;
     }
 
+    /** Whether the value may also be written inline ({@code {…}}) instead of an id. */
+    public boolean inline() {
+        return inline;
+    }
+
+    /** The same, naming the parser that reads it, for the shape of its inline values ({@code JsonSchema.argumentKind}). */
+    public ResourceArgument withParser(String parser) {
+        this.parser = parser;
+        return this;
+    }
+
+    /** The parser id given by {@link #withParser}, or null. */
+    public String parser() {
+        return parser;
+    }
+
+    /** Whether {@code line[start, end)}, this argument's text, is a value written inline rather than an id. */
+    public boolean isInlineValue(String line, int start, int end) {
+        return inline && start < end && isInlineStart(line.charAt(start));
+    }
+
     /** The data pack resource kind this argument refers to, or null. */
     public String resourceKind() {
         return resourceKind;
@@ -258,7 +281,17 @@ public final class ResourceArgument extends TextArgument {
             throw Readers.error(reader, "Expected a resource location");
         }
         if (words != null || (inline && isInlineStart(reader.peek()))) {
+            int start = reader.getCursor();
             Readers.readBalancedToken(reader);
+            if (inline && isInlineStart(reader.getString().charAt(start))) {
+                // the game reads the value as SNBT first: a syntax error fails the command
+                com.asdrucorp.intellip.language.snbt.SnbtDocument document =
+                        com.asdrucorp.intellip.language.snbt.SnbtDocument.parse(reader.getString(), start, reader.getCursor());
+                com.asdrucorp.intellip.language.snbt.SnbtDocument.Problem problem = document.firstProblem();
+                if (problem != null) {
+                    throw new TokenSpanException(problem.message(), reader.getString(), problem.start(), problem.end());
+                }
+            }
             return;
         }
         String id = "";
@@ -409,6 +442,24 @@ public final class ResourceArgument extends TextArgument {
     @Override
     public <S> CompletableFuture<Suggestions> listSuggestions(CommandContext<S> context, SuggestionsBuilder builder) {
         String typed = builder.getRemaining();
+        if (inline && (resourceKind != null || parser != null) && context.getSource() instanceof ParseSource source) {
+            if (!typed.isEmpty() && (typed.charAt(0) == '{' || typed.charAt(0) == '[')) {
+                com.asdrucorp.intellip.language.CompletionResult found =
+                        source.inline().complete(resourceKind, parser, typed, typed.length());
+                if (found == null) {
+                    return builder.buildFuture();
+                }
+                SuggestionsBuilder at = builder.createOffset(builder.getStart() + found.replaceStart());
+                for (com.asdrucorp.intellip.language.CompletionItem item : found.items()) {
+                    at.suggest(item.insertText(), new com.mojang.brigadier.LiteralMessage(item.detail()));
+                }
+                return at.buildFuture();
+            }
+            if (typed.isEmpty() && source.inline().complete(resourceKind, parser, "{", 1) != null) {
+                // the inline form shows next to the ids, like a compound argument's brace
+                builder.suggest("{", new com.mojang.brigadier.LiteralMessage("inline " + resourceKind));
+            }
+        }
         if (blocks != null && allowStates) {
             int bracket = typed.indexOf('[');
             if (bracket > 0 && typed.indexOf('{') < 0 && typed.indexOf(']') < 0) {

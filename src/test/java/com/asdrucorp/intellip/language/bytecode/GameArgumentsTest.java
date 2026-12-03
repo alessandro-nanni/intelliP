@@ -14,7 +14,8 @@ class GameArgumentsTest {
     @Test
     void everyRegisteredParserIsFoundUnderItsId() {
         assertThat(arguments).containsOnlyKeys("brigadier:bool", "minecraft:swing_animation", "minecraft:slot_source",
-                "minecraft:item_slot", "minecraft:heightmap", "minecraft:context_int_provider");
+                "minecraft:item_slot", "minecraft:heightmap", "minecraft:context_int_provider",
+                "minecraft:loot_modifier");
         assertThat(arguments.get("brigadier:bool").values()).isEmpty();
         assertThat(arguments.get("brigadier:bool").registry()).isNull();
     }
@@ -52,6 +53,16 @@ class GameArgumentsTest {
     void registriesAreFoundInTheConstructorsOfCreatedObjects() {
         assertThat(arguments.get("minecraft:context_int_provider").registry())
                 .isEqualTo("minecraft:context_int_provider");
+    }
+
+    /** {@code new ResourceOrIdArgument(context, Registries.ITEM_MODIFIER, LootItemFunctions.DIRECT_CODEC)}. */
+    @Test
+    void theCodecInlineValuesAreReadWithIsTheStaticFieldPassedOn() {
+        GameArgumentInfo modifier = arguments.get("minecraft:loot_modifier");
+        assertThat(modifier.registry()).isEqualTo("minecraft:item_modifier");
+        assertThat(modifier.codecOwner()).isEqualTo("net/minecraft/world/level/storage/loot/functions/LootItemFunctions");
+        assertThat(modifier.codecField()).isEqualTo("DIRECT_CODEC");
+        assertThat(arguments.get("minecraft:slot_source").codec()).isNull();
     }
 
     @Test

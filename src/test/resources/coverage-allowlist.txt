@@ -39,7 +39,6 @@ command-completion: minecraft:resource_location | free-form | storage, bossbar, 
 command-completion: minecraft:nbt_path | free-form | storage paths come from the project's symbols; vanilla has none
 command-completion: minecraft:nbt_tag | free-form | the value after a probe path the audit made up ('x'), which names nothing
 command-completion: minecraft:function | by-design | vanilla ships no functions; project functions are offered
-command-completion: minecraft:loot_modifier | by-design | vanilla ships no item modifiers; project ones are offered (inline {…} is not suggested)
 command-completion: minecraft:entity | bug | 'teleport @a ' offers nothing: <destination> and <targets> both read '@a', the suggestion context ends at the childless <destination>
 command-completion: minecraft:vec3 | bug | same as teleport <targets>: nothing after 'teleport @a '
 command-completion: minecraft:rotation | bug | same as teleport <targets>: nothing after 'teleport @a ~ ~ ~ '

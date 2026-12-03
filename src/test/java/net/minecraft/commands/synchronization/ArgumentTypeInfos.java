@@ -5,6 +5,7 @@
 package net.minecraft.commands.synchronization;
 
 import com.mojang.brigadier.arguments.BoolArgumentType;
+import net.minecraft.commands.arguments.ResourceOrIdArgument;
 import net.minecraft.commands.arguments.SlotArgument;
 import net.minecraft.commands.arguments.SlotSourceArgument;
 import net.minecraft.commands.arguments.SwingAnimationArgument;
@@ -18,6 +19,7 @@ public final class ArgumentTypeInfos {
         register(registry, "swing_animation", SwingAnimationArgument.class);
         register(registry, "slot_source", SlotSourceArgument.class);
         register(registry, "item_slot", SlotArgument.class);
+        register(registry, "loot_modifier", ResourceOrIdArgument.LootModifierArgument.class);
     }
 
     private static void register(Map<String, Class<?>> registry, String name, Class<?> type) {

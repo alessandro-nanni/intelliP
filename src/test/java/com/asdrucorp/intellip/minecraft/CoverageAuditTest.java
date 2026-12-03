@@ -8,6 +8,7 @@ import com.asdrucorp.intellip.language.CompletionResult;
 import com.asdrucorp.intellip.language.DataPackContents;
 import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.DataResources;
+import com.asdrucorp.intellip.language.Diagnostic;
 import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.McFunctionLanguageSupport;
@@ -305,6 +306,10 @@ class CoverageAuditTest {
             if (document.root() == null) {
                 return;
             }
+            List<String> inlined = inlineSamples.computeIfAbsent(kind, k -> new ArrayList<>());
+            if (root.equals("data") && inlined.size() < INLINE_SAMPLES) {
+                inlined.add(JsonParser.parseString(text).toString());
+            }
             LanguageSupport file = support.forFile("/audit/" + root + "/" + path);
             visit(file, text, document.root(), kind, "");
         }
@@ -503,6 +508,7 @@ class CoverageAuditTest {
                     gap("command-completion", parser, here);
                 }
                 links(argument, prefix, mine, stats, here);
+                inline(argument, prefix, here);
                 String sample = sample(argument.getType(), mine);
                 if (sample == null) {
                     if (!argument.getChildren().isEmpty()) {
@@ -513,6 +519,49 @@ class CoverageAuditTest {
                 walk(argument, prefix + sample, here, depth + 1);
             }
         }
+
+        /**
+         * An argument that takes a data pack file's value inline ({@code item modify … {function:…}}): its keys complete
+         * after {@code {}, and one level down after the first key that holds an object or list.
+         */
+        void inline(ArgumentCommandNode<ParseSource, ?> argument, String prefix, String here) {
+            if (!(argument.getType() instanceof ResourceArgument resource) || !resource.inline()
+                    || resource.resourceKind() == null) {
+                return;
+            }
+            String parser = grammar.parserId(argument.getType());
+            Score score = score("3. Inline values ({…}) with key completion");
+            score.note = "`ResourceOrIdArgument` parsers: keys of the kind's schema after `{`";
+            score.checked++;
+            List<CompletionItem> keys = support.complete(prefix + "{", prefix.length() + 1).items();
+            if (keys.isEmpty()) {
+                gap("inline-value", parser + " " + resource.resourceKind(), here);
+            } else {
+                score.passed++;
+            }
+            // vanilla files of the kind, written inline (JSON is SNBT too), must give no problem
+            Score valid = score("3. Vanilla files written inline without a problem");
+            valid.note = "up to " + INLINE_SAMPLES + " vanilla files of the argument's kind per argument node, compact";
+            for (String sample : inlineSamples.getOrDefault(resource.resourceKind(), List.of())) {
+                valid.checked++;
+                String line = prefix + sample;
+                List<Diagnostic> problems = support.diagnose(line).stream()
+                        .filter(problem -> problem.end() > prefix.length())
+                        // the line stops at this argument: arguments after it are missing, not wrong
+                        .filter(problem -> !problem.message().startsWith("Incomplete command")).toList();
+                if (problems.isEmpty()) {
+                    valid.passed++;
+                } else {
+                    Diagnostic first = problems.getFirst();
+                    gap("inline-problem", parser + " " + first.message().replaceAll("'[^']*'", "'…'"),
+                            here + " " + line.substring(first.start(), Math.min(line.length(), first.end() + 20)));
+                }
+            }
+        }
+
+        /** Vanilla data files by kind, compact, for {@link #inline}. */
+        final Map<String, List<String>> inlineSamples = new HashMap<>();
+        static final int INLINE_SAMPLES = 10;
 
         void links(ArgumentCommandNode<ParseSource, ?> argument, String prefix, List<CompletionItem> items, int[] stats,
                    String here) {

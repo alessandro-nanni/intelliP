@@ -54,6 +54,7 @@ public final class JsonSchemaBuilder {
     private List<String> discriminators = Discriminators.KEYS;
     private List<CodecType.Record> codecRecords = List.of();
     private Map<String, CodecType> codecRoots = Map.of();
+    private Map<String, String> argumentKinds = Map.of();
     private Map<String, Map<String, CodecType>> codecVariants = Map.of();
     private Map<String, CodecType> codecFolders = Map.of();
     /** What each item data component reads, by name without namespace, from the game's {@code DataComponents}. */
@@ -148,6 +149,30 @@ public final class JsonSchemaBuilder {
         this.codecVariants = Map.copyOf(variants);
         this.codecFolders = Map.copyOf(folders);
         this.discriminators = discriminators(records, roots, variants, folders);
+    }
+
+    /**
+     * The kind each argument parser whose codec was added as root {@link JsonSchema#argumentKind} reads inline
+     * ({@code minecraft:loot_modifier} → {@code minecraft:item_modifier}). Such a root is kept only where it takes a form
+     * the kind's own root does not (a list of functions); otherwise the kind's root, learned from vanilla too, serves.
+     */
+    public void addArgumentKinds(Map<String, String> kinds) {
+        this.argumentKinds = Map.copyOf(kinds);
+    }
+
+    /** Drops the argument roots that add no form to their kind's root, and those of no known kind. */
+    private void pruneArgumentRoots() {
+        roots.keySet().removeIf(key -> {
+            if (!key.startsWith(JsonSchema.argumentKind(""))) {
+                return false;
+            }
+            String kind = argumentKinds.get(key.substring(JsonSchema.argumentKind("").length()));
+            if (kind == null) {
+                return true;
+            }
+            Shape own = roots.get(kind);
+            return own != null && (roots.get(key).types & ~own.types) == 0;
+        });
     }
 
     /**
@@ -267,6 +292,7 @@ public final class JsonSchemaBuilder {
                     textCodec);
             aligner.align(roots);
             aligner.addMissingRoots(roots);
+            pruneArgumentRoots();
             tables = aligner.tables();
             completeComponents(roots.values(), tables, componentTargets, resolver, done);
         }
