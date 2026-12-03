@@ -49,6 +49,8 @@ public final class ResourceArgument extends TextArgument {
     private final ItemComponents items;
     /** What a block's {@code {nbt}} (its block entity) is checked against and completed from; null for none. */
     private com.asdrucorp.intellip.language.nbt.NbtChecker nbt;
+    /** The entries of a registry, for ids inside text components ({@code show_item}'s {@code id}). */
+    private java.util.function.Function<String, List<String>> registries = kind -> List.of();
 
     private ResourceArgument(boolean allowTag, boolean allowWildcard, boolean allowStates, boolean allowNbt,
                              Collection<String> candidates, String resourceKind, boolean inline, Set<String> words,
@@ -147,6 +149,12 @@ public final class ResourceArgument extends TextArgument {
                                         com.asdrucorp.intellip.language.component.ComponentChecker checker) {
         return new ResourceArgument(predicate, predicate, true, true, candidates, resourceKind, false, null, null,
                 new ItemComponents(List.copyOf(components), types, checker, predicate));
+    }
+
+    /** The same, completing ids inside text components ({@code custom_name}, {@code CustomName}) from {@code registries}. */
+    public ResourceArgument withRegistries(java.util.function.Function<String, List<String>> registries) {
+        this.registries = registries;
+        return this;
     }
 
     /**
@@ -412,6 +420,14 @@ public final class ResourceArgument extends TextArgument {
             if (bracket > 0 && typed.indexOf('{') != 0) {
                 int firstBrace = typed.indexOf('{');
                 if (firstBrace < 0 || firstBrace > bracket) {
+                    int value = items.textValueStart(typed, bracket);
+                    var text = value < 0 ? null : TextCompletions.of(items.checker(), registries, context.getSource());
+                    if (text != null) {
+                        com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions found =
+                                text.apply(typed.substring(value));
+                        return SnbtArgument.suggest(new com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions(
+                                value + found.start(), found.items()), builder);
+                    }
                     return Readers.suggest(items.suggestNames(typed, bracket),
                             builder.createOffset(builder.getStart() + ItemComponents.nameStart(typed, bracket)));
                 }
@@ -421,7 +437,8 @@ public final class ResourceArgument extends TextArgument {
         if (brace > 0 && nbt != null && blockEntity(typed, 0) != null) {
             com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions found =
                     com.asdrucorp.intellip.language.nbt.NbtCompletion.snbt(typed.substring(brace),
-                            blockEntity(typed, 0), nbt.schemas());
+                            blockEntity(typed, 0), nbt.schemas(),
+                            TextCompletions.of(nbt.components(), registries, context.getSource()));
             return SnbtArgument.suggest(new com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions(
                     brace + found.start(), found.items()), builder);
         }

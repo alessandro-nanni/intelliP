@@ -144,9 +144,9 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
             DataPackContents vanillaAssets = vanillaAssets(versionDir);
             ClassIndex classes = gameClasses(versionDir);
             Map<String, GameArgumentInfo> arguments = gameArguments(classes, version);
-            JsonSchema schema = jsonSchema(versionDir, registries, resources, classes, vanillaAssets);
-            BlockStates blocks = blockStates(reports);
             ComponentInfo components = textComponents(classes, version);
+            JsonSchema schema = jsonSchema(versionDir, registries, resources, classes, vanillaAssets, components);
+            BlockStates blocks = blockStates(reports);
             NbtSchemas nbt = entityNbt(versionDir, classes);
             SchemaHistory history = schemaHistory(versionDir, schema);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
@@ -452,7 +452,7 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
      * JSON support without a schema (syntax, tags and links still work).
      */
     private JsonSchema jsonSchema(Path versionDir, RegistryData registries, DataResources resources, ClassIndex classes,
-                                  DataPackContents vanillaAssets) {
+                                  DataPackContents vanillaAssets, ComponentInfo components) {
         Path cache = versionDir.resolve(SCHEMA_CACHE);
         if (Files.isRegularFile(cache)) {
             try (Reader reader = Files.newBufferedReader(cache, StandardCharsets.UTF_8)) {
@@ -469,7 +469,7 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
         }
         try {
             status("Learning data pack JSON from the vanilla data of " + versionDir.getFileName() + "…", true);
-            JsonSchema schema = learnJsonSchema(versionDir, registries, resources, classes, vanillaAssets);
+            JsonSchema schema = learnJsonSchema(versionDir, registries, resources, classes, vanillaAssets, components);
             try (Writer writer = Files.newBufferedWriter(cache, StandardCharsets.UTF_8)) {
                 JsonSchemaCodec.write(schema, writer);
             }
@@ -482,10 +482,11 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
 
     /**
      * Learns the version's JSON schema: its vanilla data and asset files, the item components report, then the game's
-     * codecs laid over them.
+     * codecs laid over them, text components read with the game's text codec ({@code components}).
      */
     static JsonSchema learnJsonSchema(Path versionDir, RegistryData registries, DataResources resources,
-                                      ClassIndex classes, DataPackContents vanillaAssets) throws IOException {
+                                      ClassIndex classes, DataPackContents vanillaAssets, ComponentInfo components)
+            throws IOException {
         long started = System.nanoTime();
         JsonSchemaBuilder builder = new JsonSchemaBuilder(resources.layout());
         VanillaDataPack.readJsonFiles(versionDir, (path, content) -> {
@@ -505,6 +506,10 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
         });
         GameCodecs.Result codecs = GameCodecs.read(classes);
         builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants(), codecs.folders());
+        ComponentInfo.JsonCodecs text = components.jsonCodecs();
+        if (text != null) {
+            builder.addTextComponents(text.text(), text.variants());
+        }
         try {
             builder.addItemComponentCodecs(GameComponents.itemComponents(classes));
         } catch (RuntimeException | StackOverflowError e) {

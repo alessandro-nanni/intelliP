@@ -30,6 +30,11 @@ public final class NbtChecker {
         return schemas;
     }
 
+    /** What text component values are checked against; null for none. */
+    public ComponentChecker components() {
+        return components;
+    }
+
     /**
      * The problems of {@code node} read as {@code type}; {@code owner} names what is read ({@code minecraft:zombie}) in
      * messages.

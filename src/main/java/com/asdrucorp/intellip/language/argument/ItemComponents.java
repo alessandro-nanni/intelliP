@@ -127,6 +127,48 @@ record ItemComponents(List<String> names, Map<String, CodecType> types, Componen
         return result;
     }
 
+    /**
+     * Where the value being written starts in {@code typed} (an unfinished section opened at {@code bracket}) when it is
+     * the value of a component that reads text ({@code custom_name=}, {@code lore=}); -1 otherwise.
+     */
+    int textValueStart(String typed, int bracket) {
+        int segment = bracket + 1;
+        int depth = 0;
+        char quote = 0;
+        for (int i = bracket + 1; i < typed.length(); i++) {
+            char c = typed.charAt(i);
+            if (quote != 0) {
+                if (c == '\\') {
+                    i++;
+                } else if (c == quote) {
+                    quote = 0;
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '{' || c == '[' || c == '(') {
+                depth++;
+            } else if (c == '}' || c == ']' || c == ')') {
+                depth--;
+            } else if (depth == 0 && (c == ',' || (predicate && c == '|'))) {
+                segment = i + 1;
+            }
+        }
+        int equals = typed.indexOf('=', segment);
+        if (equals < 0 || depth < 0) {
+            return -1;
+        }
+        String name = keyOf(typed.substring(segment, equals));
+        String bare = name.startsWith("minecraft:") ? name.substring("minecraft:".length()) : name;
+        if (!isText(types.get(bare))) {
+            return -1;
+        }
+        int value = equals + 1;
+        while (value < typed.length() && Character.isWhitespace(typed.charAt(value))) {
+            value++;
+        }
+        return value;
+    }
+
     /** Where inside the typed text the name being written starts (after spaces). */
     static int nameStart(String typed, int bracket) {
         int segment = bracket + 1;

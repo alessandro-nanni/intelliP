@@ -52,6 +52,9 @@ public final class JsonSchemaBuilder {
     private Map<String, CodecType> codecFolders = Map.of();
     /** What each item data component reads, by name without namespace, from the game's {@code DataComponents}. */
     private Map<String, CodecType> componentCodecs = Map.of();
+    /** What a text component is, spelled out from the game's text codec; null when unknown. */
+    private CodecType textCodec;
+    private Map<String, Map<String, CodecType>> textVariants = Map.of();
     private int files;
 
     public JsonSchemaBuilder(DataPackLayout layout) {
@@ -139,6 +142,29 @@ public final class JsonSchemaBuilder {
         this.codecFolders = Map.copyOf(folders);
     }
 
+    /**
+     * What the game's text component codec reads ({@code ComponentInfo.jsonCodecs}): wherever a codec reads a text
+     * component ({@link CodecType#TEXT}), the position dispatches on its content type over {@code variants} and its
+     * events on their action, so every key and action completes, not only those vanilla files use.
+     *
+     * @param text     what a text component is
+     * @param variants its variant tables, by table then type id
+     */
+    public void addTextComponents(CodecType text, Map<String, Map<String, CodecType>> variants) {
+        this.textCodec = text;
+        this.textVariants = Map.copyOf(variants);
+    }
+
+    /** The game's dispatching codecs and the text component tables. */
+    private Map<String, Map<String, CodecType>> allVariants() {
+        if (textVariants.isEmpty()) {
+            return codecVariants;
+        }
+        Map<String, Map<String, CodecType>> all = new HashMap<>(codecVariants);
+        textVariants.forEach(all::putIfAbsent);
+        return all;
+    }
+
     /** Number of files learned so far. */
     public int files() {
         return files;
@@ -176,7 +202,8 @@ public final class JsonSchemaBuilder {
             resolve(root.getValue(), "", "", assetResolver, done);
         }
         Map<String, Map<String, Shape>> tables = Map.of();
-        if (!codecRecords.isEmpty() || !codecRoots.isEmpty() || !codecVariants.isEmpty() || !codecFolders.isEmpty()) {
+        if (!codecRecords.isEmpty() || !codecRoots.isEmpty() || !codecVariants.isEmpty() || !codecFolders.isEmpty()
+                || textCodec != null) {
             Map<String, CodecType> kindRoots = new HashMap<>(codecRoots);
             codecFolders.forEach((folder, codec) -> kindRoots.putIfAbsent(AssetKinds.PREFIX + folder, codec));
             for (DataPackLayout.Kind kind : layout.kinds()) {
@@ -185,7 +212,8 @@ public final class JsonSchemaBuilder {
                     kindRoots.putIfAbsent(kind.id(), codec);
                 }
             }
-            CodecAligner aligner = new CodecAligner(codecRecords, kindRoots, codecVariants, registries, layout);
+            CodecAligner aligner = new CodecAligner(codecRecords, kindRoots, allVariants(), registries, layout,
+                    textCodec);
             aligner.align(roots);
             aligner.addMissingRoots(roots);
             tables = aligner.tables();
@@ -309,7 +337,7 @@ public final class JsonSchemaBuilder {
         if (names.isEmpty()) {
             return;
         }
-        CodecAligner aligner = new CodecAligner(codecRecords, Map.of(), codecVariants, registries, layout);
+        CodecAligner aligner = new CodecAligner(codecRecords, Map.of(), allVariants(), registries, layout, textCodec);
         for (String name : names) {
             if (itemComponents.fields != null && itemComponents.fields.containsKey(name)) {
                 continue;

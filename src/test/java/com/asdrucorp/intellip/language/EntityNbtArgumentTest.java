@@ -188,4 +188,14 @@ class EntityNbtArgumentTest {
         String line = "summon zombie ~ ~ ~ ";
         assertThat(plain.complete(line, line.length()).items()).extracting(CompletionItem::label).containsExactly("{");
     }
+
+    @Test
+    void textComponentsInNbtAreCompleted() {
+        assertThat(complete("summon zombie ~ ~ ~ {CustomName:")).contains("{", "[");
+        assertThat(complete("summon zombie ~ ~ ~ {CustomName:{")).contains("text", "translate", "color");
+        assertThat(complete("summon zombie ~ ~ ~ {CustomName:{text:\"a\",bo")).containsExactly("bold");
+        assertThat(complete("summon zombie ~ ~ ~ {NoAI:1b,CustomName:[{text:\"a\",click_event:{action:"))
+                .contains("run_command", "open_url");
+        assertThat(complete("data merge entity @e[type=zombie,limit=1] {CustomName:{")).contains("text");
+    }
 }

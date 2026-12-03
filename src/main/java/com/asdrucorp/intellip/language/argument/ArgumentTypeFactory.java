@@ -174,21 +174,28 @@ public final class ArgumentTypeFactory {
                     ResourceArgument.id(false, registries.entries(NbtTargets.ENTITY_TYPE), NbtTargets.ENTITY_TYPE);
             case "minecraft:mob_effect" -> ResourceArgument.id(false, registries.entries("minecraft:mob_effect"));
             case "minecraft:item_stack" -> ResourceArgument.item(false, registries.entries("minecraft:item"), null,
-                    componentNames(false), componentInfo.items(), components);
+                    componentNames(false), componentInfo.items(), components).withRegistries(registries::entries);
             case "minecraft:item_predicate" -> ResourceArgument.item(true, registries.entries("minecraft:item"),
-                    "minecraft:item", componentNames(true), componentInfo.items(), components);
+                    "minecraft:item", componentNames(true), componentInfo.items(), components)
+                    .withRegistries(registries::entries);
             case "minecraft:block_state" ->
-                    ResourceArgument.withData(false, false, true, true, registries.entries("minecraft:block"), null, blocks, nbt);
+                    ResourceArgument.withData(false, false, true, true, registries.entries("minecraft:block"), null, blocks, nbt)
+                    .withRegistries(registries::entries);
             case "minecraft:block_predicate" -> ResourceArgument.withData(true, false, true, true,
-                    registries.entries("minecraft:block"), "minecraft:block", blocks, nbt);
+                    registries.entries("minecraft:block"), "minecraft:block", blocks, nbt)
+                    .withRegistries(registries::entries);
             case "minecraft:particle" ->
                     ResourceArgument.withData(false, false, false, true, registries.entries("minecraft:particle_type"));
 
             // SNBT and text
-            case "minecraft:nbt_compound_tag" -> new SnbtArgument(true, false, SnbtArgument.Role.NBT, null, nbt);
-            case "minecraft:style" -> new SnbtArgument(true, false, SnbtArgument.Role.STYLE, components);
-            case "minecraft:nbt_tag" -> new SnbtArgument(false, false, SnbtArgument.Role.NBT, null, nbt);
-            case "minecraft:component" -> new SnbtArgument(false, false, SnbtArgument.Role.COMPONENT, components);
+            case "minecraft:nbt_compound_tag" -> new SnbtArgument(true, false, SnbtArgument.Role.NBT, null, nbt,
+                    registries::entries);
+            case "minecraft:style" -> new SnbtArgument(true, false, SnbtArgument.Role.STYLE, components, null,
+                    registries::entries);
+            case "minecraft:nbt_tag" -> new SnbtArgument(false, false, SnbtArgument.Role.NBT, null, nbt,
+                    registries::entries);
+            case "minecraft:component" -> new SnbtArgument(false, false, SnbtArgument.Role.COMPONENT, components,
+                    null, registries::entries);
             case "minecraft:nbt_path" -> new SnbtArgument(false, true, SnbtArgument.Role.NBT, null, nbt);
             case "minecraft:message" -> new MessageArgument();
 

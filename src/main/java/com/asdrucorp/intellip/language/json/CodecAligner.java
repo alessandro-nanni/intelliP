@@ -38,9 +38,22 @@ final class CodecAligner {
     /** Data pack kinds by the name a field would have: {@code function}, {@code loot_table}, {@code recipe} … */
     private final Map<String, String> kindsByName = new HashMap<>();
     private final Set<Shape> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** What a text component is ({@link CodecType#TEXT} spelled out), or null when the game's codec was not read. */
+    private final CodecType text;
 
     CodecAligner(List<CodecType.Record> records, Map<String, CodecType> roots,
                  Map<String, Map<String, CodecType>> variants, RegistryData registries, DataPackLayout layout) {
+        this(records, roots, variants, registries, layout, null);
+    }
+
+    /**
+     * @param text what a text component is, dispatching over variant tables that {@code variants} holds; null when
+     *             unknown
+     */
+    CodecAligner(List<CodecType.Record> records, Map<String, CodecType> roots,
+                 Map<String, Map<String, CodecType>> variants, RegistryData registries, DataPackLayout layout,
+                 CodecType text) {
+        this.text = text;
         this.records = records.stream().filter(r -> !r.fields().isEmpty()).toList();
         this.roots = roots;
         this.variants = variants;
@@ -92,19 +105,28 @@ final class CodecAligner {
         if (codec == null && !visited.add(shape)) {
             return;
         }
+        codec = expand(codec);
         CodecType.Dispatch dispatch = dispatch(codec);
         CodecType.Ref dispatchRef = dispatch == null ? null : ref(dispatch.type());
         if (dispatchRef != null && shape.dispatchRegistry == null && (shape.has(Shape.OBJECT) || shape.types == 0)) {
             shape.dispatchKey = dispatch.key();
             shape.dispatchRegistry = dispatchRef.kind();
-            // The learned type fields name the type registry: complete from it, warn about unknown types.
+            // The learned type fields name the type registry (complete from it, warn about unknown types), or the
+            // names of the enum the type is read as.
             Reference types = typeReference(dispatchRef);
+            List<String> names = typeNames(dispatch.type());
             if (shape.variants != null) {
                 for (Map.Entry<String, Shape> variant : shape.variants.entrySet()) {
                     Shape typeField = variant.getValue().fields == null ? null
                             : variant.getValue().fields.get(shape.dispatchKey);
-                    if (typeField != null && Discriminators.keyOf(variant.getKey()).equals(shape.dispatchKey)
-                            && (typeField.reference == null || !typeField.reference.registry())) {
+                    if (typeField == null || !Discriminators.keyOf(variant.getKey()).equals(shape.dispatchKey)) {
+                        continue;
+                    }
+                    if (names != null) {
+                        if (typeField.allowed == null && (typeField.strings == null || names.containsAll(typeField.strings))) {
+                            typeField.allowed = names;
+                        }
+                    } else if (typeField.reference == null || !typeField.reference.registry()) {
                         typeField.reference = types;
                     }
                 }
@@ -130,6 +152,13 @@ final class CodecAligner {
         }
         if (shape.items != null) {
             apply(shape.items, listElement(codec), depth + 1);
+        } else if (codec != null && shape.has(Shape.OBJECT) && listElement(codec) != null) {
+            // the codec also reads a list here (a text component), which vanilla never wrote
+            Shape items = shapeOf(listElement(codec), "", NEW_DEPTH - 1);
+            if (items != null) {
+                shape.items = items;
+                shape.types |= Shape.ARRAY;
+            }
         }
         if (shape.reference == null && shape.has(Shape.STRING)) {
             CodecType.Ref ref = ref(codec);
@@ -196,6 +225,16 @@ final class CodecAligner {
         if (typeKey != null) {
             keys.remove(typeKey);
         }
+        CodecType.Dispatch dispatch = typeKey == null ? dispatch(codec) : null;
+        CodecType.Ref table = dispatch == null ? null : ref(dispatch.type());
+        if (own.isEmpty() && table != null && variants.containsKey(table.kind())) {
+            // an object that names no type: one of the types the codec dispatches to, picked by its keys
+            variants.get(table.kind()).values().forEach(type -> collectRecords(type, own, 0));
+            keys.remove(dispatch.key());
+            if (own.size() == 1) {
+                return own.getFirst();
+            }
+        }
         if (own.size() == 1) {
             return own.getFirst();
         }
@@ -244,6 +283,25 @@ final class CodecAligner {
         List<CodecType.Record> found = new ArrayList<>();
         collectRecords(types == null ? null : types.get(id), found, 0);
         return found.size() == 1 ? found.getFirst() : null;
+    }
+
+    /** A text component spelled out, when the game's text codec is known; any other codec as it is. */
+    private CodecType expand(CodecType codec) {
+        return codec instanceof CodecType.Text && text != null ? text : codec;
+    }
+
+    /**
+     * The names a dispatching codec's type is read as, when it is an enum ({@code "action": "run_command"}) rather than
+     * an id: its type codec has a form with names. Null for ids.
+     */
+    private static List<String> typeNames(CodecType typeCodec) {
+        List<CodecType> forms = typeCodec instanceof CodecType.Union(List<CodecType> members) ? members : List.of(typeCodec);
+        for (CodecType form : forms) {
+            if (form instanceof CodecType.Plain plain && !plain.values().isEmpty()) {
+                return plain.values();
+            }
+        }
+        return null;
     }
 
     /** The dispatch a codec is, or one of its forms is. */
@@ -363,7 +421,7 @@ final class CodecAligner {
 
     /** A shape for a field vanilla never wrote, {@code depth} levels deep; null when the codec says nothing useful. */
     private Shape shapeOf(CodecType codec, String name, int depth) {
-        CodecType type = named(codec, name);
+        CodecType type = named(expand(codec), name);
         Shape shape = new Shape();
         switch (type) {
             case CodecType.Plain plain -> {
@@ -409,8 +467,14 @@ final class CodecAligner {
                 CodecType.Ref ref = ref(typeCodec);
                 Shape typeField = shape.field(key);
                 typeField.types = Shape.STRING;
+                List<String> names = typeNames(typeCodec);
+                if (names != null) {
+                    typeField.allowed = names;
+                }
                 if (ref != null) {
-                    typeField.reference = typeReference(ref);
+                    if (names == null) {
+                        typeField.reference = typeReference(ref);
+                    }
                     shape.dispatchKey = key;
                     shape.dispatchRegistry = ref.kind();
                 }

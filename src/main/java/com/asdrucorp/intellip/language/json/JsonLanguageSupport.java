@@ -12,6 +12,9 @@ import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.SemanticToken;
 import com.asdrucorp.intellip.language.Typos;
+import com.asdrucorp.intellip.language.component.ComponentReferences;
+import com.asdrucorp.intellip.language.symbol.SymbolKind;
+import com.asdrucorp.intellip.language.symbol.SymbolUse;
 import com.asdrucorp.intellip.language.json.JsonNode.ArrayNode;
 import com.asdrucorp.intellip.language.json.JsonNode.LiteralNode;
 import com.asdrucorp.intellip.language.json.JsonNode.Member;
@@ -116,6 +119,11 @@ public final class JsonLanguageSupport implements LanguageSupport {
     }
 
     @Override
+    public LanguageSupport withSymbols(com.asdrucorp.intellip.language.symbol.ProjectSymbols symbols) {
+        return home.withSymbols(symbols).forFile(path);
+    }
+
+    @Override
     public LanguageSupport withResourcePackFiles(Collection<String> assetFiles) {
         return home.withResourcePackFiles(assetFiles).forFile(path);
     }
@@ -155,6 +163,17 @@ public final class JsonLanguageSupport implements LanguageSupport {
         }
         if (document.root() != null) {
             check(text, document.root(), rootShapes(), true, lineStarts, diagnostics);
+        }
+        var symbols = home.projectSymbols();
+        if (symbols.indexed()) {
+            for (SymbolUse use : symbols(text)) {
+                if (use.key().kind() == SymbolKind.OBJECTIVE && !use.definition()
+                        && !symbols.isDefined(SymbolKind.OBJECTIVE, use.key().name())) {
+                    diagnostics.add(diagnostic(lineStarts, use.start(), use.end(), "Objective '" + use.key().name()
+                            + "' is never created in this project (scoreboard objectives add)",
+                            Diagnostic.Severity.WEAK_WARNING));
+                }
+            }
         }
         diagnostics.sort(Comparator.comparingInt(Diagnostic::start));
         return diagnostics;
@@ -558,6 +577,12 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 addValue(items, string, "value", typed, quoted, closed);
             }
         }
+        SymbolKind symbol = last.key() == null ? null : ComponentReferences.namedSymbol(last.key());
+        if (symbol != null && inText(context.path())) {
+            for (String name : home.projectSymbols().names(symbol)) {
+                addValue(items, name, symbol.label(), typed, quoted, closed);
+            }
+        }
         if (booleans && !quoted) {
             for (String keyword : List.of("true", "false")) {
                 if (matches(keyword, typed)) {
@@ -676,6 +701,111 @@ public final class JsonLanguageSupport implements LanguageSupport {
         return result;
     }
 
+    // ---- text components: objectives, storages, click commands ----
+
+    /** A string of a text component that names something in the project ({@code objective}) or is a command. */
+    private record TextString(String key, StringNode string) {
+
+        /** Where the value is inside the quotes, when it is written without escapes; else -1. */
+        int valueStart() {
+            return string.quoted() && string.end() - string.start() - 2 == string.value().length() ? string.start() + 1 : -1;
+        }
+    }
+
+    /** Whether objects at {@code shape} are text components or their events. */
+    private static boolean isText(Shape shape) {
+        String table = shape.dispatchRegistry();
+        return table != null && (table.equals(CodecType.TEXT_TABLE) || table.startsWith(CodecType.TEXT_TABLE + "/"));
+    }
+
+    private List<TextString> textStrings(JsonDocument document) {
+        List<TextString> found = new ArrayList<>();
+        if (document.root() != null) {
+            textStrings(document.root(), rootShapes(), false, null, found, 0);
+        }
+        return found;
+    }
+
+    private void textStrings(JsonNode node, List<Shape> shapes, boolean inText, String key, List<TextString> found,
+                             int depth) {
+        if (depth > 64) {
+            return;
+        }
+        boolean text = inText || shapes.stream().anyMatch(JsonLanguageSupport::isText);
+        switch (node) {
+            case ObjectNode object -> {
+                List<Shape> objects = objectShapes(shapes, object, false);
+                for (Member member : object.members()) {
+                    String name = member.key().value();
+                    textStrings(member.value(), fields(objects, name), text, name, found, depth + 1);
+                }
+            }
+            case ArrayNode array -> array.items().forEach(item -> textStrings(item, items(shapes), text, key, found,
+                    depth + 1));
+            case StringNode string -> {
+                if (text && key != null && (ComponentReferences.namedSymbol(key) != null
+                        || ComponentReferences.COMMAND.equals(key))) {
+                    found.add(new TextString(key, string));
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    /** The objectives and storages the text components of {@code text} name, and what their click commands name. */
+    @Override
+    public List<SymbolUse> symbols(String text) {
+        List<SymbolUse> uses = new ArrayList<>();
+        if (!ComponentReferences.mayName(text)) {
+            return uses;
+        }
+        for (TextString found : textStrings(parse(text))) {
+            int start = found.valueStart();
+            if (start < 0) {
+                continue;
+            }
+            String value = found.string().value();
+            SymbolUse use = ComponentReferences.symbolUse(found.key(), value, start, start + value.length());
+            if (use != null) {
+                uses.add(use);
+            } else if (ComponentReferences.COMMAND.equals(found.key()) && value.indexOf('\n') < 0) {
+                home.symbols(value).forEach(nested -> uses.add(nested.shift(start)));
+            }
+        }
+        return uses;
+    }
+
+    /** A link inside a text component's string: an objective or storage, or what its click command names. */
+    private Optional<DocumentLink> textLinkAt(JsonDocument document, int offset) {
+        for (TextString found : textStrings(document)) {
+            StringNode string = found.string();
+            int start = found.valueStart();
+            if (start < 0 || offset < start || offset >= string.end() - 1) {
+                continue;
+            }
+            String value = string.value();
+            SymbolUse use = ComponentReferences.symbolUse(found.key(), value, start, start + value.length());
+            if (use != null) {
+                return Optional.of(DocumentLink.symbol(use.start(), use.end(), use.key(), false));
+            }
+            if (ComponentReferences.COMMAND.equals(found.key()) && value.indexOf('\n') < 0) {
+                return home.linkAt(value, offset - start).map(link -> link.shift(start));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Whether the value at the end of {@code path} is inside a text component. */
+    private boolean inText(List<Step> path) {
+        for (int i = 0; i < path.size(); i++) {
+            if (shapesAt(path.subList(0, i), false).stream().anyMatch(JsonLanguageSupport::isText)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // ---- links ----
 
     @Override
@@ -685,6 +815,10 @@ public final class JsonLanguageSupport implements LanguageSupport {
         StringNode string = document.root() == null ? null : stringAt(document.root(), offset, path);
         if (string == null) {
             return Optional.empty();
+        }
+        Optional<DocumentLink> inText = textLinkAt(document, offset);
+        if (inText.isPresent()) {
+            return inText;
         }
         // A text component's translation key: {"translate": "item.demo.wand"}, anywhere a text component goes.
         if (!path.isEmpty() && "translate".equals(path.getLast().key()) && !string.value().isBlank()) {
@@ -853,7 +987,9 @@ public final class JsonLanguageSupport implements LanguageSupport {
 
     /**
      * The shapes that describe {@code object}: the variant of its type where known (at its position, or anywhere when
-     * its position is unknown or never had that type), otherwise every variant.
+     * its position is unknown or never had that type), otherwise every variant. A position whose codec dispatches on
+     * another key ({@code "action"} of a click event) finds the variant by that key; one where the object names no type
+     * yet also offers the types of its table whose fields hold every key written that some type has.
      */
     private List<Shape> objectShapes(List<Shape> shapes, ObjectNode object, boolean ignoreType) {
         String variant = ignoreType ? null : Discriminators.of(object);
@@ -873,10 +1009,48 @@ public final class JsonLanguageSupport implements LanguageSupport {
             }
         }
         for (Shape shape : shapes) {
+            String own = ignoreType ? null : dispatchedVariant(shape, object);
+            Shape match = own == null ? null : variantAt(shape, own);
+            if (match != null) {
+                result.add(match);
+                continue;
+            }
             result.add(shape);
             result.addAll(shape.variants().values());
+            result.addAll(inferredVariants(shape, object));
         }
         return result;
+    }
+
+    /** The variant key of {@code object} by the key {@code shape}'s codec dispatches on, or null. */
+    private static String dispatchedVariant(Shape shape, ObjectNode object) {
+        return shape.dispatchKey() != null && object.get(shape.dispatchKey()) instanceof StringNode type
+                && !type.value().isEmpty() ? Discriminators.variantKey(shape.dispatchKey(), type.value()) : null;
+    }
+
+    /**
+     * For an object at a dispatching position that names no type: the types of the table whose fields hold every key
+     * written that some type has (all of them before any is written). Keys no type has (being typed, misspelled) are
+     * left out of the choice.
+     */
+    private List<Shape> inferredVariants(Shape shape, ObjectNode object) {
+        if (shape.dispatchRegistry() == null || object.get(shape.dispatchKey()) instanceof StringNode) {
+            return List.of();
+        }
+        Map<String, Shape> table = json.schema().tables().get(shape.dispatchRegistry());
+        if (table == null) {
+            return List.of();
+        }
+        Set<String> known = new HashSet<>();
+        table.values().forEach(type -> known.addAll(type.fields().keySet()));
+        List<String> written = new ArrayList<>();
+        for (JsonNode.Member member : object.members()) {
+            String key = member.key().value();
+            if (!key.equals(shape.dispatchKey()) && known.contains(key)) {
+                written.add(key);
+            }
+        }
+        return table.values().stream().filter(type -> type.fields().keySet().containsAll(written)).toList();
     }
 
     /**

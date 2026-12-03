@@ -1,10 +1,9 @@
 package com.asdrucorp.intellip.language.nbt;
 
 import com.asdrucorp.intellip.language.component.ComponentChecker;
+import com.asdrucorp.intellip.language.snbt.SnbtCursor;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -37,139 +36,47 @@ public final class NbtCompletion {
 
     // --- SNBT ----------------------------------------------------------------------------------------------------------
 
-    /** One open compound or list while scanning SNBT. */
-    private static final class Frame {
-        final boolean compound;
-        final Step step;
-        final Set<String> keys = new HashSet<>();
-        String key;
-        boolean afterColon;
-        String id;
-
-        Frame(boolean compound, Step step) {
-            this.compound = compound;
-            this.step = step;
-        }
-    }
-
     /**
      * What to suggest at the end of {@code text}, unfinished SNBT read as {@code root}: in a compound before a {@code :}
      * the keys not written yet, after one a value of that key's type.
      */
     public static Suggestions snbt(String text, NbtType root, NbtSchemas schemas) {
-        Deque<Frame> frames = new ArrayDeque<>();
-        int i = 0;
-        int n = text.length();
-        int tokenStart = -1;
-        String token = null;
-        while (i < n) {
-            char c = text.charAt(i);
-            if (Character.isWhitespace(c)) {
-                i++;
-                continue;
-            }
-            Frame top = frames.peek();
-            switch (c) {
-                case '{', '[' -> {
-                    Step step = top == null ? null : top.compound ? new Step(top.key, top.id) : new Step(null, null);
-                    if (c == '[' && i + 2 < n && text.charAt(i + 2) == ';') {
-                        // typed array: nothing to complete inside
-                        int close = text.indexOf(']', i);
-                        if (close < 0) {
-                            return Suggestions.NONE;
-                        }
-                        i = close + 1;
-                        continue;
-                    }
-                    frames.push(new Frame(c == '{', step));
-                    i++;
-                }
-                case '}', ']' -> {
-                    frames.poll();
-                    i++;
-                }
-                case ',' -> {
-                    if (top != null && top.compound) {
-                        top.key = null;
-                        top.afterColon = false;
-                    }
-                    i++;
-                }
-                case ':' -> {
-                    if (top != null && top.compound) {
-                        top.afterColon = true;
-                    }
-                    i++;
-                }
-                case '"', '\'' -> {
-                    int close = closingQuote(text, i);
-                    if (close < 0) {
-                        tokenStart = i;
-                        token = unescape(text.substring(i + 1));
-                        i = n;
-                        continue;
-                    }
-                    word(top, unescape(text.substring(i + 1, close)));
-                    i = close + 1;
-                }
-                case '(' -> {
-                    int depth = 0;
-                    while (i < n) {
-                        char d = text.charAt(i);
-                        if (d == '(') {
-                            depth++;
-                        } else if (d == ')' && --depth == 0) {
-                            break;
-                        }
-                        i++;
-                    }
-                    if (i >= n) {
-                        return Suggestions.NONE;
-                    }
-                    i++;
-                }
-                default -> {
-                    int start = i;
-                    while (i < n && isWordChar(text.charAt(i))) {
-                        i++;
-                    }
-                    if (i == start) {
-                        i++;
-                        continue;
-                    }
-                    if (i == n) {
-                        tokenStart = start;
-                        token = text.substring(start);
-                        continue;
-                    }
-                    word(top, text.substring(start, i));
-                }
-            }
-        }
-        return suggestAtEnd(frames, tokenStart >= 0 ? tokenStart : n, token, root, schemas);
+        return snbt(text, root, schemas, null);
     }
 
-    /** What fits the innermost open bracket, once the whole text is read: {@code start} is where the replaced word starts. */
-    private static Suggestions suggestAtEnd(Deque<Frame> frames, int start, String token, NbtType root,
-                                            NbtSchemas schemas) {
-        Frame top = frames.peek();
+    /**
+     * Like {@link #snbt(String, NbtType, NbtSchemas)}; where the game reads a text component ({@code CustomName}), the
+     * text from that value on is completed by {@code text} (null: nothing is completed there).
+     */
+    public static Suggestions snbt(String text, NbtType root, NbtSchemas schemas,
+                                   java.util.function.Function<String, Suggestions> textCompletion) {
+        SnbtCursor cursor = SnbtCursor.at(text);
+        SnbtCursor.Frame top = cursor.top();
         if (top == null) {
             return Suggestions.NONE;
         }
-        List<Step> steps = new ArrayList<>();
-        frames.descendingIterator().forEachRemaining(frame -> {
-            if (frame.step != null) {
-                steps.add(frame.step);
+        List<SnbtCursor.Frame> frames = cursor.frames();
+        NbtType container = root;
+        for (int i = 1; i < frames.size() && container != null; i++) {
+            if (container instanceof NbtType.Text) {
+                return text(text, frames.get(i - 1).start(), textCompletion);
             }
-        });
-        NbtType container = navigate(root, steps, schemas);
-        if (top.compound && !top.afterColon) {
-            if (!(resolve(container, top.id, schemas) instanceof NbtType.Compound compound)) {
+            SnbtCursor.Frame parent = frames.get(i - 1);
+            Step step = parent.compound() ? new Step(frames.get(i).keyIn(), parent.values().get("id")) : new Step(null, null);
+            container = navigate(container, List.of(step), schemas);
+        }
+        if (container instanceof NbtType.Text) {
+            return text(text, top.start(), textCompletion);
+        }
+        String id = top.values().get("id");
+        int start = cursor.tokenStart();
+        if (top.compound() && !top.afterColon()) {
+            if (!(resolve(container, id, schemas) instanceof NbtType.Compound compound)) {
                 return Suggestions.NONE;
             }
-            Set<String> present = new HashSet<>(top.keys);
-            if (token != null) {
-                present.remove(token);
+            Set<String> present = new HashSet<>(top.keys());
+            if (cursor.token() != null) {
+                present.remove(cursor.token());
             }
             List<Item> items = new ArrayList<>();
             compound.fields().forEach((key, type) -> {
@@ -179,22 +86,21 @@ public final class NbtCompletion {
             });
             return new Suggestions(start, items);
         }
-        NbtType value = top.compound ? field(resolve(container, top.id, schemas), top.key)
+        NbtType value = top.compound() ? field(resolve(container, id, schemas), top.key())
                 : container instanceof NbtType.ListOf(NbtType element, boolean _) ? element : null;
+        if (value instanceof NbtType.Text) {
+            return text(text, start, textCompletion);
+        }
         return new Suggestions(start, values(value));
     }
 
-    /** A key, or a value after a key's {@code :}, was read. */
-    private static void word(Frame top, String word) {
-        if (top == null || !top.compound) {
-            return;
+    /** The completion of the text component that starts at {@code from}, as offsets into the whole text. */
+    private static Suggestions text(String text, int from, java.util.function.Function<String, Suggestions> textCompletion) {
+        if (textCompletion == null) {
+            return Suggestions.NONE;
         }
-        if (!top.afterColon) {
-            top.key = word;
-            top.keys.add(word);
-        } else if ("id".equals(top.key)) {
-            top.id = word;
-        }
+        Suggestions found = textCompletion.apply(text.substring(from));
+        return new Suggestions(from + found.start(), found.items());
     }
 
     private static List<Item> values(NbtType type) {

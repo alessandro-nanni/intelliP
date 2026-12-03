@@ -21,6 +21,11 @@ public sealed interface CodecType {
     CodecType UNKNOWN = new Unknown();
     /** A text component ({@code ComponentSerialization.CODEC}): a string, a list of components or an object. */
     CodecType TEXT = new Text();
+    /**
+     * The variant table of the kinds of text component content, as schemas name it (an id mapper table, like the
+     * client's); the tables of its event fields are below it ({@code mapper:text_component/click_event}).
+     */
+    String TEXT_TABLE = "mapper:text_component";
 
     record Unknown() implements CodecType {
     }

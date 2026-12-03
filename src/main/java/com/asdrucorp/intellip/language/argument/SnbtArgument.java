@@ -6,6 +6,8 @@ import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.TokenKind;
 import com.asdrucorp.intellip.language.TokenSink;
 import com.asdrucorp.intellip.language.component.ComponentChecker;
+import com.asdrucorp.intellip.language.component.ComponentCompletion;
+import com.asdrucorp.intellip.language.component.ComponentReferences;
 import com.asdrucorp.intellip.language.nbt.NbtChecker;
 import com.asdrucorp.intellip.language.nbt.NbtCompletion;
 import com.asdrucorp.intellip.language.nbt.NbtSchemas;
@@ -22,6 +24,7 @@ import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 /**
  * SNBT-like values: {@code nbt_compound_tag}, {@code nbt_tag}, {@code nbt_path}, {@code component},
@@ -43,6 +46,7 @@ public final class SnbtArgument extends TextArgument {
     private final Role role;
     private final ComponentChecker checker;
     private final NbtChecker nbt;
+    private final Function<String, List<String>> registries;
 
     public SnbtArgument(boolean requireCompound, boolean pathMode) {
         this(requireCompound, pathMode, Role.NBT, null);
@@ -57,6 +61,15 @@ public final class SnbtArgument extends TextArgument {
      * @param nbt what plain NBT and paths are checked against and completed from; null or empty: neither
      */
     public SnbtArgument(boolean requireCompound, boolean pathMode, Role role, ComponentChecker checker, NbtChecker nbt) {
+        this(requireCompound, pathMode, role, checker, nbt, registry -> List.of());
+    }
+
+    /**
+     * @param registries the entries of a registry ({@code minecraft:item}), completed where a component reads an id of one
+     */
+    public SnbtArgument(boolean requireCompound, boolean pathMode, Role role, ComponentChecker checker, NbtChecker nbt,
+                        Function<String, List<String>> registries) {
+        this.registries = registries;
         this.requireCompound = requireCompound;
         this.pathMode = pathMode;
         this.role = role;
@@ -141,6 +154,10 @@ public final class SnbtArgument extends TextArgument {
      * in {@code line[start, end)}; empty for anything but plain NBT of a known target.
      */
     public List<NbtChecker.Found> references(String line, int start, int end, ArgumentContext context) {
+        if (checker != null && !pathMode && role != Role.NBT) {
+            return components(line, start, end).ids().stream()
+                    .map(found -> new NbtChecker.Found(found.start(), found.end(), found.value(), found.kind())).toList();
+        }
         if (nbt == null || pathMode) {
             return List.of();
         }
@@ -151,6 +168,20 @@ public final class SnbtArgument extends TextArgument {
         SnbtDocument document = SnbtDocument.parse(line, start, end);
         return document.firstProblem() != null ? List.of()
                 : nbt.references(document.root(), target.type(), target.owner());
+    }
+
+    /**
+     * The objectives and storages a text component or style in {@code line[start, end)} names ({@code score}'s
+     * {@code objective}, {@code nbt}'s {@code storage}); empty for plain NBT.
+     */
+    public List<com.asdrucorp.intellip.language.symbol.SymbolUse> symbols(String line, int start, int end) {
+        return checker == null || pathMode || role == Role.NBT ? List.of() : components(line, start, end).symbols();
+    }
+
+    private ComponentReferences.Result components(String line, int start, int end) {
+        SnbtDocument document = SnbtDocument.parse(line, start, end);
+        return document.firstProblem() != null ? ComponentReferences.Result.NONE
+                : new ComponentReferences(checker.info()).find(document.root(), role == Role.STYLE, line);
     }
 
     @Override
@@ -177,9 +208,14 @@ public final class SnbtArgument extends TextArgument {
             if (target != null) {
                 NbtCompletion.Suggestions found = pathMode
                         ? NbtCompletion.path(typed, target.type(), nbt.schemas())
-                        : NbtCompletion.snbt(typed, target.type(), nbt.schemas());
+                        : NbtCompletion.snbt(typed, target.type(), nbt.schemas(),
+                        TextCompletions.of(nbt.components(), registries, context.getSource()));
                 return suggest(found, builder);
             }
+        }
+        if (checker != null && !pathMode && role != Role.NBT) {
+            return suggest(new ComponentCompletion(checker.info()).complete(typed, role == Role.STYLE,
+                    TextCompletions.lookup(registries, context.getSource())), builder);
         }
         if (requireCompound && typed.isEmpty()) {
             return Readers.suggest(List.of("{"), builder);
@@ -239,11 +275,26 @@ public final class SnbtArgument extends TextArgument {
         SuggestionsBuilder at = builder.createOffset(builder.getStart() + found.start());
         String typed = at.getRemaining().toLowerCase(java.util.Locale.ROOT);
         String bare = typed.startsWith("\"") || typed.startsWith("'") ? typed.substring(1) : typed;
+        String quote = bare.length() < typed.length() ? typed.substring(0, 1) : "";
         for (NbtCompletion.Item item : found.items()) {
             String text = item.text().toLowerCase(java.util.Locale.ROOT);
-            String unquoted = text.startsWith("\"") ? text.substring(1) : text;
-            if ((text.startsWith(typed) || unquoted.startsWith(bare)) && !item.text().equals(at.getRemaining())) {
-                at.suggest(item.text(), new LiteralMessage(item.detail()));
+            String unquoted = text.startsWith("\"") || text.startsWith("'") ? text.substring(1) : text;
+            boolean matches = text.startsWith(typed) || unquoted.startsWith(bare)
+                    || unquoted.startsWith("minecraft:") && unquoted.substring("minecraft:".length()).startsWith(bare);
+            String insert = item.text();
+            if (!quote.isEmpty()) {
+                // after a typed quote the item keeps that quote and leaves the closing one to the editor
+                if (insert.startsWith("{") || insert.startsWith("[")) {
+                    continue;
+                }
+                if (insert.startsWith("\"") || insert.startsWith("'")) {
+                    boolean closed = insert.length() >= 2 && insert.endsWith(insert.substring(0, 1));
+                    insert = insert.substring(1, closed ? insert.length() - 1 : insert.length());
+                }
+                insert = quote + insert;
+            }
+            if (matches && !insert.equals(at.getRemaining())) {
+                at.suggest(insert, new LiteralMessage(item.detail()));
             }
         }
         return at.buildFuture();

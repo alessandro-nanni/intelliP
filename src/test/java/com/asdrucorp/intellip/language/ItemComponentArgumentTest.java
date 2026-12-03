@@ -149,4 +149,13 @@ class ItemComponentArgumentTest {
     private List<String> suggestions(String text) {
         return support.complete(text, text.length()).items().stream().map(CompletionItem::label).toList();
     }
+
+    @Test
+    void textValuesOfComponentsAreCompleted() {
+        assertThat(suggestions("give @s diamond[custom_name=")).contains("{", "[");
+        assertThat(suggestions("give @s diamond[custom_name={")).contains("text", "translate", "color");
+        assertThat(suggestions("give @s diamond[damage=1,custom_name={text:\"a\",bo")).containsExactly("bold");
+        assertThat(suggestions("give @s diamond[lore=[{text:\"a\",")).contains("color").doesNotContain("text");
+        assertThat(suggestions("give @s diamond[custom_name={text:\"a\"},")).contains("lore=", "damage=");
+    }
 }

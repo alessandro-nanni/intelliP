@@ -7,6 +7,7 @@ import com.asdrucorp.intellip.language.Diagnostic;
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.bytecode.ClassIndex;
+import com.asdrucorp.intellip.language.bytecode.GameComponents;
 import com.asdrucorp.intellip.language.json.JsonSchema;
 import com.asdrucorp.intellip.language.json.Shape;
 import com.google.gson.JsonObject;
@@ -47,7 +48,8 @@ class VanillaJsonAuditTest {
             DataResources resources = MinecraftDataService.dataResources(version, reports);
             DataPackContents assets = MinecraftDataService.vanillaAssets(version);
             ClassIndex classes = MinecraftDataService.gameClasses(version);
-            JsonSchema schema = MinecraftDataService.learnJsonSchema(version, registries, resources, classes, assets);
+            JsonSchema schema = MinecraftDataService.learnJsonSchema(version, registries, resources, classes, assets,
+                    GameComponents.read(classes));
             BlockStates blocks = BlockStates.fromReport(json(reports.resolve("blocks.json")));
             LanguageSupport support = MinecraftDataService.load(json(reports.resolve("commands.json")), registries,
                     resources, schema, Map.of(), assets, blocks, "audit");

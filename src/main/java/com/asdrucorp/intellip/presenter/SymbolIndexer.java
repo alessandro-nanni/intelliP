@@ -27,7 +27,7 @@ import java.util.function.Consumer;
 
 /**
  * Keeps the index of the objectives, tags, storages and macro parameters the open project's functions name
- * ({@link SymbolIndex}). Function files are read off the UI thread, and read again only when their size or modification
+ * ({@link SymbolIndex}), and the text components of its JSON files. Files are read off the UI thread, and read again only when their size or modification
  * time changed; the text of open tabs wins over the disk, so the index follows typing. Work is debounced and done one
  * pass at a time.
  *
@@ -39,6 +39,8 @@ public class SymbolIndexer {
 
     private static final Logger log = LoggerFactory.getLogger(SymbolIndexer.class);
     private static final String FUNCTION_EXTENSION = ".mcfunction";
+    /** JSON files name objectives and storages too, in their text components. */
+    private static final String JSON_EXTENSION = ".json";
     /** Larger files are not indexed, as the editor does not open them either. */
     private static final long MAX_FILE_BYTES = 4L * 1024 * 1024;
 
@@ -173,12 +175,12 @@ public class SymbolIndexer {
         ui.execute(() -> target.accept(summary));
     }
 
-    /** The function files of the project's data packs, as last scanned. */
+    /** The function and JSON files of the project's data packs, as last scanned. */
     private Set<Path> functionFiles() {
         Set<Path> found = new LinkedHashSet<>();
         List<Path> currentPacks = packs;
         for (String file : files) {
-            if (!file.endsWith(FUNCTION_EXTENSION)) {
+            if (!file.endsWith(FUNCTION_EXTENSION) && !file.endsWith(JSON_EXTENSION)) {
                 continue;
             }
             for (Path pack : currentPacks) {

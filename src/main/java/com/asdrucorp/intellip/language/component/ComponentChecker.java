@@ -40,6 +40,11 @@ public final class ComponentChecker {
         allKeys.addAll(info.style().fields().keySet());
     }
 
+    /** What components are checked against. */
+    public ComponentInfo info() {
+        return info;
+    }
+
     /** Whether there is anything to check against. */
     public boolean isEmpty() {
         return info.isEmpty();

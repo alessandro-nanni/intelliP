@@ -33,7 +33,8 @@ public final class ComponentFixtures {
         contents.put("text", record("text", "text", STRING, false));
         contents.put("translatable", record("translatable", "translate", STRING, false, "fallback", STRING, true,
                 "with", new CodecType.ListOf(CodecType.TEXT), true));
-        contents.put("score", record("score", "score", new CodecType.Record("score"), false));
+        contents.put("score", record("score", "score", record("score_value", "name", STRING, false, "objective", STRING,
+                false), false));
         contents.put("nbt", record("nbt", "nbt", STRING, false, "interpret", BOOLEAN, true,
                 "separator", CodecType.TEXT, true, "source", STRING, true, "entity", STRING, true,
                 "storage", STRING, true));
@@ -44,11 +45,16 @@ public final class ComponentFixtures {
                 "click_event", new CodecType.Dispatch("action", CodecType.UNKNOWN), true,
                 "hover_event", new CodecType.Dispatch("action", CodecType.UNKNOWN), true);
         Map<String, ComponentInfo.Tagged> tagged = Map.of(
-                "click_event", new ComponentInfo.Tagged("action", List.of("open_url", "run_command", "custom"),
+                "click_event", new ComponentInfo.Tagged("action",
+                        List.of("open_url", "run_command", "show_dialog", "custom"),
                         Map.of("open_url", record("open_url", "url", STRING, false),
-                                "run_command", record("run_command", "command", STRING, false))),
+                                "run_command", record("run_command", "command", STRING, false),
+                                "show_dialog", record("show_dialog", "dialog",
+                                        new CodecType.Ref("minecraft:dialog", false), false))),
                 "hover_event", new ComponentInfo.Tagged("action", List.of("show_text", "show_item"),
-                        Map.of("show_text", record("show_text", "value", CodecType.TEXT, false))));
+                        Map.of("show_text", record("show_text", "value", CodecType.TEXT, false),
+                                "show_item", record("show_item", "id", new CodecType.Ref("minecraft:item", false), false,
+                                        "count", new CodecType.Plain(Shape.NUMBER, false), true))));
         return new ComponentInfo("type", contents, shared, style, tagged);
     }
 }

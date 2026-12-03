@@ -5,6 +5,7 @@ import com.asdrucorp.intellip.language.argument.Readers;
 import com.asdrucorp.intellip.language.argument.ArgumentContext;
 import com.asdrucorp.intellip.language.argument.ResourceArgument;
 import com.asdrucorp.intellip.language.argument.SnbtArgument;
+import com.asdrucorp.intellip.language.component.ComponentReferences;
 import com.asdrucorp.intellip.language.argument.TokenSpanException;
 import com.asdrucorp.intellip.language.json.JsonLanguageSupport;
 import com.asdrucorp.intellip.language.json.JsonResources;
@@ -298,8 +299,30 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                 problem = new Problem(commandStart + relative.start(), commandStart + relative.end(), relative.message());
             }
         }
-        List<SymbolUse> named = SymbolCollector.collect(line, symbolSegments(parse, commandStart));
-        return new LineAnalysis(tokens.build(), problem, List.copyOf(references), List.copyOf(warnings), named);
+        List<SymbolUse> named = new ArrayList<>(SymbolCollector.collect(line, symbolSegments(parse, commandStart)));
+        List<Reference> linked = new ArrayList<>();
+        for (Reference reference : references) {
+            if (!ComponentReferences.COMMAND.equals(reference.kind())) {
+                linked.add(reference);
+                continue;
+            }
+            // a command a text component runs on click: what it names, read with the grammar like any line
+            String nested = reference.value();
+            int offset = reference.start();
+            if (nested.startsWith("/")) {
+                nested = nested.substring(1);
+                offset++;
+            }
+            if (nested.isBlank() || nested.length() >= line.length()) {
+                continue;
+            }
+            LineAnalysis inner = analyze(nested);
+            int shift = offset;
+            inner.references().forEach(found -> linked.add(
+                    new Reference(found.start() + shift, found.end() + shift, found.kind(), found.value())));
+            inner.symbols().forEach(use -> named.add(use.shift(shift)));
+        }
+        return new LineAnalysis(tokens.build(), problem, List.copyOf(linked), List.copyOf(warnings), List.copyOf(named));
     }
 
     /** The parsed nodes of each command context, with line offsets, for {@link SymbolCollector}. */
@@ -330,6 +353,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
             }
         }
         return found;
+    }
+
+    @Override
+    public ProjectSymbols projectSymbols() {
+        return symbols;
     }
 
     @Override

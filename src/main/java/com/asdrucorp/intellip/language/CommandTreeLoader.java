@@ -121,8 +121,32 @@ public final class CommandTreeLoader {
             ArgumentBuilder<ParseSource, ?> builder = switch (json.get("type").getAsString()) {
                 case "literal" -> LiteralArgumentBuilder.literal(name);
                 case "argument" -> {
-                    String parser = json.get("parser").getAsString();
-                    ArgumentType<?> type = argumentTypes.create(name, parser, json.getAsJsonObject("properties"));
+                    String parser;
+                    JsonObject properties;
+                    if (json.has("parser")) {
+                        parser = json.get("parser").getAsString();
+                        properties = json.has("properties") ? json.getAsJsonObject("properties") : null;
+                    } else {
+                        // 26.4+: {"argument": {"type": "minecraft:integer", "min": 0}}, string kinds got own ids
+                        JsonObject argument = json.getAsJsonObject("argument");
+                        properties = argument.deepCopy();
+                        properties.remove("type");
+                        parser = argument.get("type").getAsString();
+                        switch (parser) {
+                            case "minecraft:bool", "minecraft:integer", "minecraft:long", "minecraft:float",
+                                 "minecraft:double" -> parser = "brigadier:" + parser.substring("minecraft:".length());
+                            case "minecraft:word", "minecraft:quoted_string", "minecraft:greedy_string" -> {
+                                properties.addProperty("type", switch (parser) {
+                                    case "minecraft:quoted_string" -> "phrase";
+                                    case "minecraft:greedy_string" -> "greedy";
+                                    default -> "word";
+                                });
+                                parser = "brigadier:string";
+                            }
+                            default -> { }
+                        }
+                    }
+                    ArgumentType<?> type = argumentTypes.create(name, parser, properties);
                     parserIds.put(type, parser);
                     if (!argumentTypes.isKnown(type)) {
                         unknownParsers.add(parser);

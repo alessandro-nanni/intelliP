@@ -4,6 +4,7 @@ import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.argument.Readers;
 import com.asdrucorp.intellip.language.argument.ResourceArgument;
+import com.asdrucorp.intellip.language.argument.SnbtArgument;
 import com.asdrucorp.intellip.language.nbt.NbtCompletion;
 import com.asdrucorp.intellip.language.snbt.SnbtDocument;
 import com.asdrucorp.intellip.language.snbt.SnbtNode;
@@ -104,6 +105,11 @@ public final class SymbolCollector {
                             && (previous.isLiteral("add") || previous.isLiteral("remove"))
                             && nodes.getFirst().isLiteral("tag")) {
                         uses.add(use(SymbolKind.TAG, text, node, previous.isLiteral("add")));
+                    }
+                }
+                case "minecraft:component", "minecraft:style" -> {
+                    if (node.type() instanceof SnbtArgument snbt) {
+                        uses.addAll(snbt.symbols(line, node.start(), node.end()));
                     }
                 }
                 case "minecraft:nbt_path" -> {

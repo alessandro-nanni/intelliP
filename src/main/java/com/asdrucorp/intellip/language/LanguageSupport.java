@@ -95,6 +95,11 @@ public interface LanguageSupport {
         return List.of();
     }
 
+    /** The project's symbols this support was given ({@link #withSymbols}); empty when none. */
+    default com.asdrucorp.intellip.language.symbol.ProjectSymbols projectSymbols() {
+        return com.asdrucorp.intellip.language.symbol.ProjectSymbols.EMPTY;
+    }
+
     /**
      * The language support of the same Minecraft version for the file at {@code path}: functions for
      * {@code .mcfunction}, JSON for {@code .json} and {@code .mcmeta} (knowing, from the path, whether the file is an

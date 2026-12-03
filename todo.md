@@ -51,4 +51,3 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ## Bugs
 
-- [ ] Fix any lag issues with big lists of UI elements, HTML components, non lazy lists...
