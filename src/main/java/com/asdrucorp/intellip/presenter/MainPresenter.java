@@ -254,6 +254,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         editorPresenter.setTextObserver(symbolIndexer::documentChanged);
         symbolIndexer.setListener(editorPresenter::setSymbols);
         dataPackIndexer.setScanListener(symbolIndexer::projectScanned);
+        symbolIndexer.setResourcePacks(dataPackIndexer::resourcePacks);
         editorPresenter.attach(view.editors());
         dataPackIndexer.setListener(files -> {
             editorPresenter.setDataPackFiles(files);

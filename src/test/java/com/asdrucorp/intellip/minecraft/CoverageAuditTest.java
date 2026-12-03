@@ -256,7 +256,8 @@ class CoverageAuditTest {
             dataFileSet = new HashSet<>(dataFiles);
             assetFileSet = new HashSet<>(assetFiles);
             support = new McFunctionLanguageSupport(grammar, resources,
-                    new JsonResources(registries, schema, assets, blocks, SchemaHistory.NONE))
+                    new JsonResources(registries, schema, assets, blocks, SchemaHistory.NONE)
+                            .withTranslationKeys(MinecraftDataService.translationKeys(version)))
                     .withDataPackFiles(dataFiles).withResourcePackFiles(assetFiles);
             registries.registries().values().forEach(entries -> entries.forEach(
                     entry -> registryEntries.add(RegistryData.normalize(entry))));

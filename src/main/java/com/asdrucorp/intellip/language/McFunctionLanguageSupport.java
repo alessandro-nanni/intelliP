@@ -111,7 +111,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         this.assets = assets;
         this.symbols = symbols;
         this.ownFunction = ownFunction;
-        this.completionSource = new ParseSource(builtIn.plus(project), symbols, this::completeInline);
+        this.completionSource = new ParseSource(builtIn.plus(project), symbols, this::completeInline,
+                json.translationKeys());
         this.cache = cache;
     }
 

@@ -25,6 +25,7 @@ public final class JsonResources {
     private final DataPackContents vanillaAssets;
     private final BlockStates blocks;
     private final SchemaHistory history;
+    private List<String> translationKeys = List.of();
     private final ConcurrentMap<String, Set<String>> entrySets = new ConcurrentHashMap<>();
 
     public JsonResources(RegistryData registries, JsonSchema schema) {
@@ -49,6 +50,18 @@ public final class JsonResources {
         this.registries = registries;
         this.schema = schema;
         this.vanillaAssets = vanillaAssets;
+    }
+
+    /** The same, offering {@code keys} (the client jar's {@code en_us.json}) wherever a text names a translation. */
+    public JsonResources withTranslationKeys(List<String> keys) {
+        JsonResources copy = new JsonResources(registries, schema, vanillaAssets, blocks, history);
+        copy.translationKeys = List.copyOf(keys);
+        return copy;
+    }
+
+    /** The vanilla translation keys, sorted; empty without the client jar. */
+    public List<String> translationKeys() {
+        return translationKeys;
     }
 
     /** The vanilla resource pack files of the client jar, relative to {@code assets/}. */

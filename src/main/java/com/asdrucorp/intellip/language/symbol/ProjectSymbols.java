@@ -21,17 +21,20 @@ import java.util.TreeSet;
 public final class ProjectSymbols {
 
     /** Not indexed (yet): nothing is completed and nothing is worth a warning. */
-    public static final ProjectSymbols EMPTY = new ProjectSymbols(false, Map.of(), Map.of(), Map.of(), Map.of());
+    public static final ProjectSymbols EMPTY = new ProjectSymbols(false, Map.of(), Map.of(), Map.of(), Map.of(), Set.of());
 
     private final boolean indexed;
     private final Map<SymbolKind, Set<String>> names;
     private final Map<SymbolKind, Set<String>> defined;
     private final Map<String, Set<String>> macroParameters;
     private final Map<String, Set<String>> storagePaths;
+    private final Set<String> translations;
 
     private ProjectSymbols(boolean indexed, Map<SymbolKind, Set<String>> names, Map<SymbolKind, Set<String>> defined,
-                           Map<String, Set<String>> macroParameters, Map<String, Set<String>> storagePaths) {
+                           Map<String, Set<String>> macroParameters, Map<String, Set<String>> storagePaths,
+                           Set<String> translations) {
         this.indexed = indexed;
+        this.translations = translations;
         this.names = names;
         this.defined = defined;
         this.macroParameters = macroParameters;
@@ -61,7 +64,18 @@ public final class ProjectSymbols {
                 }
             }
         }
-        return new ProjectSymbols(true, freeze(names), freeze(defined), freeze(macros), freeze(paths));
+        return new ProjectSymbols(true, freeze(names), freeze(defined), freeze(macros), freeze(paths), Set.of());
+    }
+
+    /** The same, knowing the translation keys of the project's resource packs' lang files. */
+    public ProjectSymbols withTranslations(Collection<String> keys) {
+        return new ProjectSymbols(indexed, names, defined, macroParameters, storagePaths,
+                Collections.unmodifiableSet(new TreeSet<>(keys)));
+    }
+
+    /** The translation keys the project's resource packs' lang files define ({@code item.demo.wand}), sorted. */
+    public Set<String> translations() {
+        return translations;
     }
 
     /** An unmodifiable copy whose sets stay sorted. */
@@ -157,11 +171,11 @@ public final class ProjectSymbols {
     public boolean equals(Object o) {
         return o instanceof ProjectSymbols other && indexed == other.indexed && names.equals(other.names)
                 && defined.equals(other.defined) && macroParameters.equals(other.macroParameters)
-                && storagePaths.equals(other.storagePaths);
+                && storagePaths.equals(other.storagePaths) && translations.equals(other.translations);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(indexed, names, defined, macroParameters, storagePaths);
+        return Objects.hash(indexed, names, defined, macroParameters, storagePaths, translations);
     }
 }

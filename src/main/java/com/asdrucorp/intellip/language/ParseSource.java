@@ -2,6 +2,8 @@ package com.asdrucorp.intellip.language;
 
 import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
 
+import java.util.List;
+
 /**
  * The Brigadier "source" type. The IDE only parses commands and never executes them, so the source carries no game
  * state; it only gives argument types the {@link DataResources} to suggest from. It also keeps a typed
@@ -32,6 +34,7 @@ public final class ParseSource {
     private final DataResources resources;
     private final ProjectSymbols symbols;
     private final InlineValues inline;
+    private final List<String> translations;
 
     public ParseSource(DataResources resources) {
         this(resources, ProjectSymbols.EMPTY);
@@ -43,6 +46,12 @@ public final class ParseSource {
     }
 
     public ParseSource(DataResources resources, ProjectSymbols symbols, InlineValues inline) {
+        this(resources, symbols, inline, List.of());
+    }
+
+    /** @param translations the vanilla translation keys, offered next to the project's where a text names one */
+    public ParseSource(DataResources resources, ProjectSymbols symbols, InlineValues inline, List<String> translations) {
+        this.translations = translations;
         this.resources = resources;
         this.symbols = symbols;
         this.inline = inline;
@@ -58,5 +67,15 @@ public final class ParseSource {
 
     public ProjectSymbols symbols() {
         return symbols;
+    }
+
+    /** Every translation key known: the project's lang files' first, then vanilla's. */
+    public List<String> translations() {
+        if (symbols.translations().isEmpty()) {
+            return translations;
+        }
+        java.util.Set<String> all = new java.util.LinkedHashSet<>(symbols.translations());
+        all.addAll(translations);
+        return List.copyOf(all);
     }
 }

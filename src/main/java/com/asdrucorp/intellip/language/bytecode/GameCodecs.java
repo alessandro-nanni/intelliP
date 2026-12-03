@@ -604,6 +604,12 @@ public final class GameCodecs {
             case "pair", "mapPair", "unit", "empty", "of" -> {
                 return CodecType.UNKNOWN;
             }
+            case "comapFlatMap", "flatXmap", "flatComapMap" -> {
+                CodecType parsed = call.receiver() == null ? null : parsedNames(call, env, depth);
+                if (parsed != null) {
+                    return parsed;
+                }
+            }
             default -> {
             }
         }
@@ -622,6 +628,33 @@ public final class GameCodecs {
     }
 
     /**
+     * {@code Codec.STRING.comapFlatMap(TextColor::parseColor, …)}: a string whose parse function looks it up in a map of
+     * its own class ({@code NAMED_COLORS.get(name)}) offers the names that class's static initializer registers
+     * ({@code named("red", 0xFF5555)}). The parser may read other strings too ({@code #RRGGBB}), so the names are only
+     * suggested. Null when the parse function reads no such map.
+     */
+    private CodecType parsedNames(Value.Call call, Env env, int depth) {
+        if (call.args().isEmpty() || !(resolve(call.args().getFirst(), env) instanceof Value.Lambda parse)
+                || !(describe(call.receiver(), env, depth + 1) instanceof CodecType.Plain plain)
+                || plain.types() != Shape.STRING) {
+            return null;
+        }
+        boolean readsMap = false;
+        for (Value value : code.facts(parse.owner(), parse.name(), parse.descriptor()).calls()) {
+            if (value instanceof Value.Call get && get.name().equals("get")
+                    && get.receiver() instanceof Value.Static(String owner, String _, String descriptor)
+                    && owner.equals(parse.owner()) && descriptor.equals("Ljava/util/Map;")) {
+                readsMap = true;
+            }
+        }
+        if (!readsMap) {
+            return null;
+        }
+        List<String> names = List.copyOf(code.registered(parse.owner()));
+        return names.isEmpty() ? null : CodecType.Plain.suggesting(names);
+    }
+
+    /**
      * {@code codec.validate(check)}: a number codec whose check compares the value with bounds gets those bounds
      * ({@code ExtraCodecs.POSITIVE_INT}); anything else reads what the codec reads.
      */
@@ -633,7 +666,7 @@ public final class GameCodecs {
             }
             NumberRange range = Bounds.read(classes, lambda, captured, plain.range().integer());
             if (range != null) {
-                return new CodecType.Plain(plain.types(), plain.identifier(), range, plain.values());
+                return new CodecType.Plain(plain.types(), plain.identifier(), range, plain.values(), plain.open());
             }
         }
         return codec;

@@ -142,6 +142,7 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
             DataResources resources = dataResources(versionDir, reports);
             clientJar(versionDir);
             DataPackContents vanillaAssets = vanillaAssets(versionDir);
+            List<String> translations = translationKeys(versionDir);
             ClassIndex classes = gameClasses(versionDir);
             Map<String, GameArgumentInfo> arguments = gameArguments(classes, version);
             ComponentInfo components = textComponents(classes, version);
@@ -150,7 +151,8 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
             NbtSchemas nbt = entityNbt(versionDir, classes);
             SchemaHistory history = schemaHistory(versionDir, schema);
             LanguageSupport generated = load(readJson(reports.resolve("commands.json")), registries, resources,
-                    schema, arguments, vanillaAssets, blocks, components, nbt, history, "Minecraft " + version);
+                    schema, arguments, vanillaAssets, blocks, components, nbt, history, translations,
+                    "Minecraft " + version);
             if (!requestedVersion.equals(requested)) {
                 log.info("Minecraft {} loaded, but another version was asked for meanwhile", version);
                 return;
@@ -311,10 +313,18 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
                                 Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
                                 BlockStates blocks, ComponentInfo components, NbtSchemas nbt, SchemaHistory history,
                                 String description) {
+        return load(commands, registries, resources, schema, arguments, vanillaAssets, blocks, components, nbt, history,
+                List.of(), description);
+    }
+
+    static LanguageSupport load(JsonObject commands, RegistryData registries, DataResources resources, JsonSchema schema,
+                                Map<String, GameArgumentInfo> arguments, DataPackContents vanillaAssets,
+                                BlockStates blocks, ComponentInfo components, NbtSchemas nbt, SchemaHistory history,
+                                List<String> translations, String description) {
         CommandGrammar grammar = new CommandTreeLoader(
                 new ArgumentTypeFactory(registries, arguments, blocks, components, nbt)).load(commands, description);
         return new McFunctionLanguageSupport(grammar, resources,
-                new JsonResources(registries, schema, vanillaAssets, blocks, history));
+                new JsonResources(registries, schema, vanillaAssets, blocks, history).withTranslationKeys(translations));
     }
 
     /** The properties of every block from {@code reports/blocks.json}; none when the report is missing or unreadable. */
@@ -328,6 +338,16 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
         } catch (IOException | RuntimeException e) {
             log.warn("Cannot read {}: block states are not completed or checked", file, e);
             return BlockStates.EMPTY;
+        }
+    }
+
+    /** The client jar's translation keys ({@code en_us.json}), or none without a client jar. */
+    static List<String> translationKeys(Path versionDir) {
+        try {
+            return VanillaDataPack.translationKeys(versionDir);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot read the vanilla translation keys of {}", versionDir.getFileName(), e);
+            return List.of();
         }
     }
 

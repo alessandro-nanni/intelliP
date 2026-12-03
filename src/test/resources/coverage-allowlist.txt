@@ -56,6 +56,7 @@ command-link: minecraft:resource_location [no vanilla file offered] | by-design 
 # ---------------------------------------------------------------------------------------------- JSON completion
 json-key: assets/lang * | free-form | translation keys are free names
 json-value: assets/lang * | free-form | translated texts
+text-component-value: * color [not among suggestions] | free-form | any #RRGGBB; the named colors (TextColor's NAMED_COLORS) are offered
 json-key: minecraft:advancement criteria.* [no keys offered] | free-form | criterion names are free
 json-value: minecraft:advancement requirements[][] [no suggestions] | bug | requirements name the file's own criteria, which could be offered
 json-key: assets/blockstates variants.* [no keys offered] | by-design | item frame blockstates (map=true/false): item frames are entities, blocks.json has no states for them
@@ -66,10 +67,6 @@ json-value: assets/items model*.texture [not among suggestions] | bug | special 
 json-value: assets/texts * | free-form | credits text
 json-value: assets/font providers[].chars[] [no suggestions] | free-form | glyph rows
 json-value: minecraft:worldgen/structure pool_aliases* [not among suggestions] | free-form | alias names need not be files
-json-value: *item_name.translate [not among suggestions] | bug | translation keys are not offered from the lang files
-item-component-value: * translate [no suggestions] | bug | translation keys are not offered from the lang files
-text-component-value: * translate [no suggestions] | bug | translation keys are not offered from the lang files
-text-component-value: * color [no suggestions] | unreadable | TextColor.CODEC parses the string in code (parseColor): the names live in ChatFormatting, the rest is any #RRGGBB
 
 # -------------------------------------------------------------------------------------------------- JSON links
 json-link: assets/items model.cases[].when | by-design | case values depend on the property; ids here (trim materials) only look like files

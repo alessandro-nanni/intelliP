@@ -32,7 +32,8 @@ final class TextCompletions {
             }
             return new ArrayList<>(all);
         };
-        return new ComponentCompletion.Lookup(ids, parse == null ? ProjectSymbols.EMPTY : parse.symbols());
+        return new ComponentCompletion.Lookup(ids, parse == null ? ProjectSymbols.EMPTY : parse.symbols(),
+                parse == null ? List.of() : parse.translations());
     }
 
     /** Completes a text component written from the start of the text it is given; null when components are unknown. */

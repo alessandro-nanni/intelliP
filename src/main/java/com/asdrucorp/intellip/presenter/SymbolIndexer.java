@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
+import com.asdrucorp.intellip.language.lang.LangFile;
 import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
 import com.asdrucorp.intellip.language.symbol.SymbolIndex;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
@@ -58,6 +59,10 @@ public class SymbolIndexer {
     private volatile LanguageSupport language;
     private volatile List<Path> packs = List.of();
     private volatile List<String> files = List.of();
+    private volatile java.util.function.Supplier<List<Path>> resourcePacks = List::of;
+    /** The keys of each lang file read from disk, with the stamp it had then. */
+    private final Map<Path, Stamp> langStamps = new HashMap<>();
+    private final Map<Path, Set<String>> langKeys = new HashMap<>();
     private volatile Consumer<ProjectSymbols> listener = symbols -> { };
     private volatile SymbolIndex index = SymbolIndex.EMPTY;
     /** Touched only by passes, which the debouncer runs one at a time. */
@@ -95,9 +100,17 @@ public class SymbolIndexer {
         refresh();
     }
 
+    /**
+     * Where the project's resource packs are (folders holding {@code assets/}), asked at each pass: the keys of their
+     * lang files ({@code assets/<ns>/lang/<language>.json}) become {@link ProjectSymbols#translations}.
+     */
+    public void setResourcePacks(java.util.function.Supplier<List<Path>> resourcePacks) {
+        this.resourcePacks = resourcePacks;
+    }
+
     /** The text of {@code file}'s tab changed, or its tab closed ({@code text} null): the disk counts again. */
     public void documentChanged(Path file, String text) {
-        if (file == null || !file.getFileName().toString().endsWith(FUNCTION_EXTENSION)) {
+        if (file == null || !file.getFileName().toString().endsWith(FUNCTION_EXTENSION) && LangFile.of(file).isEmpty()) {
             return;
         }
         Path normalized = file.toAbsolutePath().normalize();
@@ -166,13 +179,69 @@ public class SymbolIndexer {
             }
         }
         index = next;
-        ProjectSymbols summary = next.summary();
+        ProjectSymbols summary = next.summary().withTranslations(translations());
         if (summary.equals(published)) {
             return;
         }
         published = summary;
         Consumer<ProjectSymbols> target = listener;
         ui.execute(() -> target.accept(summary));
+    }
+
+    /** The keys of every lang file of the project's resource packs: an open tab's text wins over the disk. */
+    private Set<String> translations() {
+        Set<String> keys = new java.util.TreeSet<>();
+        Set<Path> seen = new LinkedHashSet<>();
+        for (Path pack : resourcePacks.get()) {
+            Path assets = pack.toAbsolutePath().normalize().resolve("assets");
+            try (var namespaces = Files.newDirectoryStream(assets, Files::isDirectory)) {
+                for (Path namespace : namespaces) {
+                    Path lang = namespace.resolve("lang");
+                    if (!Files.isDirectory(lang)) {
+                        continue;
+                    }
+                    try (var languages = Files.newDirectoryStream(lang, "*.json")) {
+                        for (Path file : languages) {
+                            seen.add(file.normalize());
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                log.debug("Cannot list the lang files of {}", pack, e);
+            }
+        }
+        open.keySet().stream().filter(file -> LangFile.of(file).isPresent()).forEach(seen::add);
+        langStamps.keySet().retainAll(seen);
+        langKeys.keySet().retainAll(seen);
+        for (Path file : seen) {
+            String text = open.get(file);
+            if (text != null) {
+                keys.addAll(langKeys(text));
+                langStamps.remove(file);
+                continue;
+            }
+            Stamp stamp = stamp(file);
+            if (stamp == null) {
+                continue;
+            }
+            if (!stamp.equals(langStamps.get(file))) {
+                String read = read(file, stamp);
+                langKeys.put(file, read == null ? Set.of() : langKeys(read));
+                langStamps.put(file, stamp);
+            }
+            keys.addAll(langKeys.getOrDefault(file, Set.of()));
+        }
+        return keys;
+    }
+
+    /** The keys of a lang file's text; none when it is no JSON object. */
+    private static Set<String> langKeys(String text) {
+        try {
+            com.google.gson.JsonElement root = com.google.gson.JsonParser.parseString(text);
+            return root.isJsonObject() ? Set.copyOf(root.getAsJsonObject().keySet()) : Set.of();
+        } catch (RuntimeException e) {
+            return Set.of();
+        }
     }
 
     /** The function and JSON files of the project's data packs, as last scanned. */

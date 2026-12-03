@@ -174,4 +174,19 @@ class TextComponentSchemaTest {
         assertThat(project.diagnose(NAMED)).filteredOn(d -> d.severity() == Diagnostic.Severity.WEAK_WARNING)
                 .extracting(Diagnostic::message).singleElement().asString().contains("'deaths'");
     }
+
+    /** {@code translate} offers the client jar's keys and those of the project's lang files. */
+    @Test
+    void translateOffersTheTranslationKeys() {
+        JsonLanguageSupport keys = (JsonLanguageSupport) new McFunctionLanguageSupport(FallbackGrammar.grammar(),
+                VanillaSample.RESOURCES, new JsonResources(VanillaSample.REGISTRIES, schema)
+                .withTranslationKeys(List.of("item.minecraft.diamond")))
+                .withSymbols(com.asdrucorp.intellip.language.symbol.ProjectSymbols.of(List.of())
+                        .withTranslations(List.of("item.demo.wand")))
+                .forFile(ADVANCEMENT);
+        String text = TITLE + "{\"translate\": \"|\"}}}";
+        int caret = text.indexOf('|');
+        assertThat(keys.complete(text.replace("|", ""), caret).items()).extracting(CompletionItem::label)
+                .contains("item.minecraft.diamond", "item.demo.wand");
+    }
 }

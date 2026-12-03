@@ -38,6 +38,9 @@ public final class ComponentReferences {
      */
     public static final String COMMAND = "command";
 
+    /** The field of a {@code translatable} content naming a translation key ({@code item.demo.wand}). */
+    public static final String TRANSLATE = "translate";
+
     private static final int MAX_DEPTH = 32;
 
     private final ComponentInfo info;

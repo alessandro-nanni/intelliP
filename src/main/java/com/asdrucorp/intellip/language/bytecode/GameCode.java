@@ -193,7 +193,7 @@ final class GameCode {
      * Strings a static initializer registers with its own class: {@code registerCustom("dummy")},
      * {@code new ObjectiveCriteria("health", …)}.
      */
-    private Set<String> registered(String owner) {
+    Set<String> registered(String owner) {
         Set<String> found = new LinkedHashSet<>();
         for (Value call : classes.staticInit(owner).calls()) {
             switch (call) {

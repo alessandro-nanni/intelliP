@@ -869,6 +869,14 @@ public final class JsonLanguageSupport implements LanguageSupport {
         for (String variable : textureVariables(context)) {
             addValue(items, "#" + variable, "texture variable", typed, quoted, closed);
         }
+        if (ComponentReferences.TRANSLATE.equals(last.key()) && inText(context.path())) {
+            for (String key : home.projectSymbols().translations()) {
+                addValue(items, key, "translation key", typed, quoted, closed);
+            }
+            for (String key : json.translationKeys()) {
+                addValue(items, key, "translation key", typed, quoted, closed);
+            }
+        }
         SymbolKind symbol = last.key() == null ? null : ComponentReferences.namedSymbol(last.key());
         if (symbol != null && inText(context.path())) {
             for (String name : home.projectSymbols().names(symbol)) {

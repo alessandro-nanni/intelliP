@@ -43,10 +43,22 @@ public sealed interface CodecType {
      * @param values     for strings, every name the codec accepts ({@code StringRepresentable.fromEnum(Rarity::values)});
      *                   empty when any string goes
      */
-    record Plain(int types, boolean identifier, NumberRange range, List<String> values) implements CodecType {
+    record Plain(int types, boolean identifier, NumberRange range, List<String> values, boolean open) implements CodecType {
 
         public Plain {
             values = values == null ? List.of() : List.copyOf(values);
+        }
+
+        public Plain(int types, boolean identifier, NumberRange range, List<String> values) {
+            this(types, identifier, range, values, false);
+        }
+
+        /**
+         * Names a string codec's parser knows ({@code TextColor}'s {@code red}, {@code gold} …) while it reads other
+         * strings too ({@code #RRGGBB}): offered, never required.
+         */
+        public static Plain suggesting(List<String> values) {
+            return new Plain(Shape.STRING, false, null, values, true);
         }
 
         public Plain(int types, boolean identifier) {
@@ -168,7 +180,7 @@ public sealed interface CodecType {
         for (CodecType form : forms) {
             switch (form) {
                 case CodecType.Plain plain when (plain.types() & Shape.STRING) != 0 -> {
-                    if (plain.values().isEmpty()) {
+                    if (plain.values().isEmpty() || plain.open()) {
                         return null;
                     }
                     found.addAll(plain.values());

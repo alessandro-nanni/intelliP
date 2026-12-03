@@ -139,6 +139,8 @@ final class VanillaDataPack {
 
     static final String CLIENT_JAR = "client.jar";
     static final String ASSETS_CACHE_FILE = "vanilla-assets.txt";
+    static final String LANG_CACHE_FILE = "vanilla-lang.txt";
+    private static final String DEFAULT_LANG = "assets/minecraft/lang/en_us.json";
     private static final String ASSETS = "assets/";
 
     /**
@@ -167,6 +169,34 @@ final class VanillaDataPack {
         }
         Files.write(cache, files, StandardCharsets.UTF_8);
         return files;
+    }
+
+    /**
+     * The translation keys of the client jar's {@code en_us.json}, sorted (cached as {@code vanilla-lang.txt}); none
+     * without a client jar. Texts are left out: only the keys are offered.
+     */
+    static List<String> translationKeys(Path versionDir) throws IOException {
+        Path cache = versionDir.resolve(LANG_CACHE_FILE);
+        if (Files.isRegularFile(cache)) {
+            return Files.readAllLines(cache, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank()).toList();
+        }
+        Path client = versionDir.resolve(CLIENT_JAR);
+        if (!Files.isRegularFile(client)) {
+            return List.of();
+        }
+        List<String> keys;
+        try (ZipFile jar = new ZipFile(client.toFile())) {
+            ZipEntry entry = jar.getEntry(DEFAULT_LANG);
+            if (entry == null) {
+                keys = List.of();
+            } else {
+                try (java.io.Reader in = new java.io.InputStreamReader(jar.getInputStream(entry), StandardCharsets.UTF_8)) {
+                    keys = com.google.gson.JsonParser.parseReader(in).getAsJsonObject().keySet().stream().sorted().toList();
+                }
+            }
+        }
+        Files.write(cache, keys, StandardCharsets.UTF_8);
+        return keys;
     }
 
     /** Hands every vanilla JSON asset (and {@code .mcmeta}) of the client jar to {@code visitor}, with its path relative to {@code assets/}. */

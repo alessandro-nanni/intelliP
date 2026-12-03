@@ -13,7 +13,7 @@ public final class Style {
     public static final class Serializer {
 
         public static final MapCodec<Style> MAP_CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
-                Codec.STRING.optionalFieldOf("color").forGetter(style -> null),
+                TextColor.CODEC.optionalFieldOf("color").forGetter(style -> null),
                 Codec.BOOL.optionalFieldOf("bold").forGetter(style -> null),
                 ClickEvent.CODEC.optionalFieldOf("click_event").forGetter(style -> null),
                 HoverEvent.CODEC.optionalFieldOf("hover_event").forGetter(style -> null)));

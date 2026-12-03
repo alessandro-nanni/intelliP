@@ -197,4 +197,27 @@ class ItemComponentArgumentTest {
         assertThat(link.get().path()).isEqualTo("demo/loot_table/chest.json");
         assertThat(line.substring(link.get().start(), link.get().end())).contains("demo:chest");
     }
+
+    /** A text's {@code translate} offers vanilla's keys and the project's, in tellraw and in item components alike. */
+    @Test
+    void translateOffersTheTranslationKeys() {
+        RegistryData registries = RegistryData.fromReport(REPORT);
+        ArgumentTypeFactory factory = new ArgumentTypeFactory(registries, Map.of(), BlockStates.EMPTY,
+                ComponentFixtures.info().withItems(Map.of("item_name", CodecType.TEXT)));
+        CommandGrammar grammar = new CommandTreeLoader(factory)
+                .load(FallbackGrammar.read("/minecraft/fallback/commands.json"), "test");
+        LanguageSupport keys = new McFunctionLanguageSupport(grammar,
+                new DataResources(FallbackGrammar.layout(), DataPackContents.EMPTY),
+                new com.asdrucorp.intellip.language.json.JsonResources(registries,
+                        com.asdrucorp.intellip.language.json.JsonSchema.EMPTY)
+                        .withTranslationKeys(List.of("item.minecraft.diamond")))
+                .withSymbols(com.asdrucorp.intellip.language.symbol.ProjectSymbols.of(List.of())
+                        .withTranslations(List.of("item.demo.wand")));
+        for (String line : List.of("tellraw @s {translate:\"", "give @s diamond[item_name={translate:'")) {
+            // the word keeps the quote typed before it
+            assertThat(keys.complete(line, line.length()).items()).as(line)
+                    .extracting(item -> item.label().replaceAll("^[\"']", ""))
+                    .contains("item.minecraft.diamond", "item.demo.wand");
+        }
+    }
 }

@@ -365,7 +365,7 @@ final class CodecAligner {
     private static List<String> typeNames(CodecType typeCodec) {
         List<CodecType> forms = typeCodec instanceof CodecType.Union(List<CodecType> members) ? members : List.of(typeCodec);
         for (CodecType form : forms) {
-            if (form instanceof CodecType.Plain plain && !plain.values().isEmpty()) {
+            if (form instanceof CodecType.Plain plain && !plain.values().isEmpty() && !plain.open()) {
                 return plain.values();
             }
         }
@@ -498,7 +498,7 @@ final class CodecAligner {
             case CodecType.Plain plain -> {
                 shape.types = plain.types();
                 shape.range = plain.range();
-                shape.allowed = plain.values().isEmpty() ? null : plain.values();
+                shape.allowed = plain.values().isEmpty() || plain.open() ? null : plain.values();
             }
             case CodecType.Ref ref -> {
                 shape.types = Shape.STRING;

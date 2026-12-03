@@ -46,6 +46,13 @@ class GameComponentsTest {
         assertThat(info.style().fields().get("bold")).isEqualTo(new CodecType.Plain(Shape.BOOLEAN, false));
     }
 
+    /** {@code TextColor.parseColor} looks names up in a map its class fills: offered, while {@code #RRGGBB} stays valid. */
+    @Test
+    void colorNamesComeFromTheMapTheParserReads() {
+        assertThat(info.style().fields().get("color")).isEqualTo(CodecType.Plain.suggesting(List.of("black", "gold")));
+        assertThat(CodecType.namesOf(info.style().fields().get("color"))).isNull();
+    }
+
     @Test
     void eventsKnowTheirActionsAndTheFieldsOfEach() {
         ComponentInfo.Tagged click = info.tagged().get("click_event");

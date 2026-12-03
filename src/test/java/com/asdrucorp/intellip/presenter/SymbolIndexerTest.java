@@ -104,4 +104,19 @@ class SymbolIndexerTest {
         indexer.documentChanged(elsewhere, "tag @s add stray\n");
         assertThat(last().names(SymbolKind.TAG)).isEmpty();
     }
+
+    @Test
+    void theKeysOfTheResourcePacksLangFilesAreTranslations() throws IOException {
+        Path resources = temp.resolve("resourcepack").toAbsolutePath().normalize();
+        Path lang = Files.createDirectories(resources.resolve("assets/demo/lang"));
+        Path english = Files.writeString(lang.resolve("en_us.json"), "{\"item.demo.wand\": \"Wand\"}");
+        indexer.setResourcePacks(() -> List.of(resources));
+        indexer.projectScanned(List.of(pack), FILES);
+        assertThat(last().translations()).containsExactly("item.demo.wand");
+
+        indexer.documentChanged(english, "{\"item.demo.wand\": \"Wand\", \"item.demo.orb\": \"Orb\"}");
+        assertThat(last().translations()).containsExactly("item.demo.orb", "item.demo.wand");
+        indexer.documentChanged(english, null);
+        assertThat(last().translations()).containsExactly("item.demo.wand");
+    }
 }

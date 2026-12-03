@@ -32,9 +32,9 @@ public final class ComponentCompletion {
      * @param ids     the ids of a registry or data pack kind ({@code minecraft:item}, {@code minecraft:dialog})
      * @param symbols the project's objectives and storages
      */
-    public record Lookup(Function<String, List<String>> ids, ProjectSymbols symbols) {
+    public record Lookup(Function<String, List<String>> ids, ProjectSymbols symbols, List<String> translations) {
 
-        public static final Lookup NONE = new Lookup(kind -> List.of(), ProjectSymbols.EMPTY);
+        public static final Lookup NONE = new Lookup(kind -> List.of(), ProjectSymbols.EMPTY, List.of());
     }
 
     /** What a position holds: a codec type and, for an object that names its action, the actions it can have. */
@@ -220,6 +220,9 @@ public final class ComponentCompletion {
             }
             case CodecType.Plain plain when !plain.values().isEmpty() -> plain.values().forEach(name -> items.put(name, "name"));
             case CodecType.Plain plain when (plain.types() & Shape.STRING) != 0 && key != null -> {
+                if (key.equals(ComponentReferences.TRANSLATE)) {
+                    lookup.translations().forEach(name -> items.put(name, "translation key"));
+                }
                 SymbolKind kind = ComponentReferences.namedSymbol(key);
                 if (kind != null) {
                     lookup.symbols().names(kind).forEach(name -> items.put(name, kind.label()));
