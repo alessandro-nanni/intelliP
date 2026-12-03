@@ -65,7 +65,7 @@ json-value: minecraft:advancement requirements[][] [no suggestions] | bug | requ
 json-key: assets (root).* [no keys offered] | bug | files at a namespace's root (sounds.json, regional_compliancies.json, gpu_warnlist.json) have no kind and no schema
 json-key: assets *[].* [no keys offered] | bug | files at a namespace's root have no kind and no schema
 json-value: assets *[]* [no suggestions] | bug | files at a namespace's root have no kind and no schema
-json-key: assets/blockstates variants.* [no keys offered] | bug | variant keys are block state strings (blocks.json): could be completed
+json-key: assets/blockstates variants.* [no keys offered] | by-design | item frame blockstates (map=true/false): item frames are entities, blocks.json has no states for them
 json-value: assets/models elements[].faces.*.texture [not among suggestions] | by-design | a variable named once (a template leaves it to its children) has nothing to offer; 'all' without '#' is the game's lenient form
 json-value: assets/models textures.* [not among suggestions] | bug | namespace-less or atlas-generated ids (trims/items/…, missingno) are not offered; '#var' named once (left to children) has nothing to offer
 json-value: assets/models parent [not among suggestions] | by-design | builtin/generated is built in, not a file

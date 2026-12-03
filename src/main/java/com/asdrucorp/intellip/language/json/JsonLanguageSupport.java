@@ -33,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * {@link LanguageSupport} for the JSON files of data packs (advancements, recipes, loot tables, tags, worldgen …) and
@@ -431,6 +432,12 @@ public final class JsonLanguageSupport implements LanguageSupport {
     /** Property names or values inside the block states of a block, or null when the caret is not in one. */
     private List<CompletionItem> blockStateItems(Context context, String typed, boolean quoted, boolean closed) {
         List<Step> path = context.path();
+        if (context.key() && path.size() == 1 && "variants".equals(path.getFirst().key())) {
+            List<CompletionItem> variants = variantKeyItems(context, typed, quoted, closed);
+            if (variants != null) {
+                return variants;
+            }
+        }
         // a key: the path ends at the states object; a value: it ends at the states' member
         int statesStep = context.key() ? path.size() - 1 : path.size() - 2;
         if (statesStep < 0 || !(path.get(statesStep).container() instanceof ObjectNode parent)
@@ -464,6 +471,95 @@ public final class JsonLanguageSupport implements LanguageSupport {
         }
         items.sort(Comparator.comparing(CompletionItem::label, String.CASE_INSENSITIVE_ORDER));
         return items;
+    }
+
+    /** At most this many whole state strings are offered; past it, one {@code property=value} at a time. */
+    private static final int MAX_STATE_STRINGS = 1024;
+
+    /**
+     * The keys of a blockstates file's {@code variants}: state strings of the file's block ({@code
+     * "facing=east,half=bottom"}, properties in name order, as the game writes them) from the data generator's
+     * {@code blocks.json}. They use the properties the other keys use (a variant may leave some out, like
+     * {@code waterlogged}), or all of them. Every string not written yet, or past {@link #MAX_STATE_STRINGS} the
+     * properties left after what is typed. Null when the file is no blockstates file of a known block.
+     */
+    private List<CompletionItem> variantKeyItems(Context context, String typed, boolean quoted, boolean closed) {
+        String block = blockstatesBlock();
+        Map<String, List<String>> allowed = block == null ? Map.of() : json.blocks().properties(block);
+        if (allowed.isEmpty()) {
+            return null;
+        }
+        Set<String> present = new HashSet<>();
+        Set<String> used = new TreeSet<>();
+        for (Member member : context.object().members()) {
+            if (member.key() == context.node()) {
+                continue;
+            }
+            present.add(member.key().value());
+            for (String pair : member.key().value().split(",")) {
+                int equals = pair.indexOf('=');
+                if (equals > 0 && allowed.containsKey(pair.substring(0, equals))) {
+                    used.add(pair.substring(0, equals));
+                }
+            }
+        }
+        if (used.isEmpty()) {
+            used.addAll(allowed.keySet());
+        }
+        List<String> strings = new ArrayList<>(List.of(""));
+        long count = 1;
+        for (String name : used) {
+            count *= allowed.get(name).size();
+        }
+        if (count <= MAX_STATE_STRINGS) {
+            for (String name : used) {
+                List<String> next = new ArrayList<>();
+                for (String prefix : strings) {
+                    for (String value : allowed.get(name)) {
+                        next.add((prefix.isEmpty() ? "" : prefix + ",") + name + "=" + value);
+                    }
+                }
+                strings = next;
+            }
+        } else {
+            // one property at a time after what is typed: "facing=east," offers "half=bottom", "half=top" …
+            int comma = typed.lastIndexOf(',');
+            String prefix = comma < 0 ? "" : typed.substring(0, comma + 1);
+            Set<String> done = new HashSet<>();
+            for (String pair : prefix.split(",")) {
+                done.add(pair.contains("=") ? pair.substring(0, pair.indexOf('=')) : pair);
+            }
+            strings = new ArrayList<>();
+            for (String name : used) {
+                if (!done.contains(name)) {
+                    for (String value : allowed.get(name)) {
+                        strings.add(prefix + name + "=" + value);
+                    }
+                }
+            }
+        }
+        List<CompletionItem> items = new ArrayList<>();
+        for (String state : strings) {
+            if (!present.contains(state) && matches(state, typed)) {
+                String insert = quoted ? (closed ? state : state + "\": ") : "\"" + state + "\": ";
+                items.add(new CompletionItem(state, insert, "block state", CompletionItem.Kind.LITERAL));
+            }
+        }
+        return items;
+    }
+
+    /** The block a blockstates file is for: {@code assets/demo/blockstates/lamp.json} is {@code demo:lamp}. */
+    private String blockstatesBlock() {
+        if (path == null || !AssetKinds.ofFile(path).filter("assets/blockstates"::equals).isPresent()) {
+            return null;
+        }
+        String normalized = path.replace('\\', '/');
+        int assetsAt = normalized.lastIndexOf("assets/");
+        String[] parts = normalized.substring(assetsAt + "assets/".length()).split("/", 3);
+        if (parts.length < 3 || !parts[2].endsWith(".json")) {
+            return null;
+        }
+        return parts[0] + ":" + parts[2].substring(0, parts[2].length() - ".json".length());
     }
 
     private List<CompletionItem> keyItems(Context context, String typed, boolean quoted, boolean closed) {

@@ -154,6 +154,36 @@ class AssetSchemaTest {
     }
 
     @Test
+    void blockstateVariantKeysAreStateStringsOfTheFilesBlock() {
+        com.asdrucorp.intellip.language.BlockStates blocks = new com.asdrucorp.intellip.language.BlockStates(Map.of(
+                "demo:lamp", Map.of("lit", List.of("true", "false"), "facing", List.of("north", "south"),
+                        "waterlogged", List.of("true", "false")),
+                "demo:big", Map.of("a", java.util.stream.IntStream.range(0, 16).mapToObj(String::valueOf).toList(),
+                        "b", java.util.stream.IntStream.range(0, 16).mapToObj(String::valueOf).toList(),
+                        "c", java.util.stream.IntStream.range(0, 16).mapToObj(String::valueOf).toList())));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES, VANILLA_FILES);
+        McFunctionLanguageSupport languages = new McFunctionLanguageSupport(FallbackGrammar.grammar(), VanillaSample.RESOURCES,
+                new JsonResources(VanillaSample.REGISTRIES, schema, VANILLA_FILES, blocks));
+        LanguageSupport lamp = languages.forFile("/p/assets/demo/blockstates/lamp.json");
+
+        // nothing written yet: every property, in name order
+        assertThat(labels(lamp, "{\"variants\": {\"|\"}}")).hasSize(8)
+                .contains("facing=north,lit=true,waterlogged=false");
+        // the properties the other keys use, but for those written
+        assertThat(labels(lamp, "{\"variants\": {\"facing=north,lit=true\": {}, \"|\"}}"))
+                .containsExactlyInAnyOrder("facing=north,lit=false", "facing=south,lit=true", "facing=south,lit=false");
+        assertThat(labels(lamp, "{\"variants\": {\"facing=north,lit=true\": {}, \"facing=s|\"}}"))
+                .containsExactlyInAnyOrder("facing=south,lit=true", "facing=south,lit=false");
+        // too many strings: one property at a time
+        assertThat(labels(languages.forFile("/p/assets/demo/blockstates/big.json"), "{\"variants\": {\"a=1,|\"}}"))
+                .contains("a=1,b=0", "a=1,c=15").noneMatch(label -> label.startsWith("a=1,a="));
+        // another block's file, or another key
+        assertThat(labels(languages.forFile("/p/assets/demo/blockstates/stone.json"), "{\"variants\": {\"|\"}}"))
+                .noneMatch(label -> label.contains("="));
+    }
+
+    @Test
     void vanillaAssetsHaveNoWarnings() {
         VANILLA.forEach((path, json) -> assertThat(file("/v/assets/" + path).diagnose(json)).as(path).isEmpty());
     }
