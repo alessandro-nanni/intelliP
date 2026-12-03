@@ -21,7 +21,7 @@ class ItemComponentArgumentTest {
             {"minecraft:item": {"entries": {"minecraft:diamond": {}}},
              "minecraft:data_component_type": {"entries": {"minecraft:custom_name": {}, "minecraft:item_name": {},
                "minecraft:lore": {}, "minecraft:damage": {}, "minecraft:glider": {}, "minecraft:max_stack_size": {},
-               "minecraft:rarity": {}, "minecraft:use_cooldown": {}}},
+               "minecraft:rarity": {}, "minecraft:use_cooldown": {}, "minecraft:container_loot": {}}},
              "minecraft:data_component_predicate_type": {"entries": {"minecraft:enchantments": {}}}}
             """).getAsJsonObject();
 
@@ -157,5 +157,44 @@ class ItemComponentArgumentTest {
         assertThat(suggestions("give @s diamond[damage=1,custom_name={text:\"a\",bo")).containsExactly("bold");
         assertThat(suggestions("give @s diamond[lore=[{text:\"a\",")).contains("color").doesNotContain("text");
         assertThat(suggestions("give @s diamond[custom_name={text:\"a\"},")).contains("lore=", "damage=");
+    }
+
+    /** Values of other components complete and link by the JSON schema of item components, learned from their codecs. */
+    @Test
+    void valuesOfComponentsCompleteAndLinkByTheirCodec() {
+        CodecType.Record loot = new CodecType.Record("container_loot");
+        loot.fields().put("loot_table", new CodecType.Ref("minecraft:loot_table", false));
+        loot.fields().put("seed", new CodecType.Plain(Shape.NUMBER, false));
+        Map<String, CodecType> codecs = Map.of("use_cooldown", USE_COOLDOWN, "container_loot", loot,
+                "rarity", CodecType.Plain.names(List.of("common", "uncommon", "rare", "epic")));
+        RegistryData registries = RegistryData.fromReport(REPORT);
+        com.asdrucorp.intellip.language.json.JsonSchemaBuilder builder =
+                new com.asdrucorp.intellip.language.json.JsonSchemaBuilder(FallbackGrammar.layout());
+        builder.addItemComponentCodecs(codecs);
+        var schema = builder.build(registries, new DataResources(FallbackGrammar.layout(), DataPackContents.EMPTY));
+        ArgumentTypeFactory factory = new ArgumentTypeFactory(registries, Map.of(), BlockStates.EMPTY,
+                ComponentFixtures.info().withItems(codecs));
+        CommandGrammar grammar = new CommandTreeLoader(factory)
+                .load(FallbackGrammar.read("/minecraft/fallback/commands.json"), "test");
+        LanguageSupport items = new McFunctionLanguageSupport(grammar,
+                new DataResources(FallbackGrammar.layout(), DataPackContents.EMPTY),
+                new com.asdrucorp.intellip.language.json.JsonResources(registries, schema))
+                .withDataPackFiles(List.of("demo/loot_table/chest.json"));
+
+        String line = line("diamond[rarity=rare,use_cooldown={");
+        assertThat(items.complete(line, line.length()).items()).extracting(CompletionItem::insertText).contains("seconds:");
+        line = line("diamond[minecraft:container_loot={seed:1,");
+        assertThat(items.complete(line, line.length()).items()).extracting(CompletionItem::insertText)
+                .containsExactly("loot_table:");
+        line = line("diamond[use_cooldown={seconds:1f},rarity=");
+        CompletionResult result = items.complete(line, line.length());
+        assertThat(result.items()).extracting(CompletionItem::insertText).contains("\"epic\"");
+        assertThat(result.replaceStart()).isEqualTo(line.length());
+
+        line = line("diamond[rarity=rare,minecraft:container_loot={\"loot_table\":\"demo:chest\"}]");
+        var link = items.linkAt(line, line.indexOf("demo:chest") + 2);
+        assertThat(link).isPresent();
+        assertThat(link.get().path()).isEqualTo("demo/loot_table/chest.json");
+        assertThat(line.substring(link.get().start(), link.get().end())).contains("demo:chest");
     }
 }

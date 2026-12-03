@@ -203,6 +203,32 @@ public final class JsonLanguageSupport implements LanguageSupport {
         return mapped;
     }
 
+    /**
+     * The link at {@code offset} of SNBT written inline ({@code {type:"loot_table", value:"demo:chest"}}), like a JSON
+     * file's at the same position; offsets of {@code snbt}.
+     */
+    public Optional<DocumentLink> linkAtSnbt(String snbt, int offset) {
+        SnbtAsJson converted = SnbtAsJson.of(snbt);
+        int[] back = converted.back();
+        int at = -1;
+        for (int i = 0; i < converted.text().length(); i++) {
+            if (back[i] == offset) {
+                at = i;
+                break;
+            }
+            if (back[i] > offset) {
+                at = Math.max(0, i - 1);
+                break;
+            }
+        }
+        if (at < 0) {
+            return Optional.empty();
+        }
+        return linkAt(converted.text(), at).map(link -> new DocumentLink(back[link.start()],
+                link.end() > link.start() ? back[link.end() - 1] + 1 : back[link.start()], link.target(), link.path(),
+                link.root(), link.exists()));
+    }
+
     /** A key SNBT reads without quotes. */
     private static final java.util.regex.Pattern SNBT_WORD = java.util.regex.Pattern.compile("[A-Za-z0-9._+-]+");
 

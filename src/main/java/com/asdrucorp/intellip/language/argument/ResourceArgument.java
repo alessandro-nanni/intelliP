@@ -260,6 +260,30 @@ public final class ResourceArgument extends TextArgument {
         return parser;
     }
 
+    /**
+     * Where the {@code [name=value, …]} section of an item starts and ends (past its {@code ]}) in {@code line[start, end)},
+     * this argument's text; null when it has none or this argument takes no item components.
+     */
+    public int[] componentSection(String line, int start, int end) {
+        if (items == null) {
+            return null;
+        }
+        int open = start;
+        while (open < end && line.charAt(open) != '[' && line.charAt(open) != '{') {
+            open++;
+        }
+        if (open >= end || line.charAt(open) != '[') {
+            return null;
+        }
+        int groupEnd = Readers.findGroupEnd(line, open, end);
+        return groupEnd < 0 ? null : new int[] {open, groupEnd};
+    }
+
+    /** Whether items' component sections are predicates ({@code |} and {@code ~}). */
+    public boolean componentPredicate() {
+        return items != null && items.predicate();
+    }
+
     /** Whether {@code line[start, end)}, this argument's text, is a value written inline rather than an id. */
     public boolean isInlineValue(String line, int start, int end) {
         return inline && start < end && isInlineStart(line.charAt(start));
@@ -478,6 +502,25 @@ public final class ResourceArgument extends TextArgument {
                                 text.apply(typed.substring(value));
                         return SnbtArgument.suggest(new com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions(
                                 value + found.start(), found.items()), builder);
+                    }
+                    int name = ItemComponents.nameStart(typed, bracket);
+                    int equals = typed.indexOf('=', name);
+                    if (equals >= 0 && typed.substring(name, equals).indexOf('~') < 0
+                            && context.getSource() instanceof ParseSource source) {
+                        // the value of a component, completed by the JSON schema of item components
+                        ComponentSection section = ComponentSection.of(typed.substring(bracket), items.predicate());
+                        com.asdrucorp.intellip.language.CompletionResult found = source.inline().complete(
+                                com.asdrucorp.intellip.language.json.JsonSchema.ITEM_COMPONENTS, null,
+                                section.text(), section.text().length());
+                        if (found == null) {
+                            return builder.buildFuture();
+                        }
+                        SuggestionsBuilder at = builder.createOffset(
+                                builder.getStart() + bracket + section.back()[found.replaceStart()]);
+                        for (com.asdrucorp.intellip.language.CompletionItem item : found.items()) {
+                            at.suggest(item.insertText(), new com.mojang.brigadier.LiteralMessage(item.detail()));
+                        }
+                        return at.buildFuture();
                     }
                     return Readers.suggest(items.suggestNames(typed, bracket),
                             builder.createOffset(builder.getStart() + ItemComponents.nameStart(typed, bracket)));

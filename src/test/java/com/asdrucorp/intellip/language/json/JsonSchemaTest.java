@@ -20,7 +20,8 @@ class JsonSchemaTest {
 
     @Test
     void filesAreGroupedByKindAndObjectsSplitByTheirType() {
-        assertThat(schema.roots()).containsOnlyKeys("minecraft:loot_table", "minecraft:recipe", "minecraft:advancement");
+        assertThat(schema.roots()).containsOnlyKeys("minecraft:loot_table", "minecraft:recipe", "minecraft:advancement",
+                JsonSchema.ITEM_COMPONENTS);
         Shape lootTable = schema.root("minecraft:loot_table");
         assertThat(lootTable.variants()).containsOnlyKeys("type=minecraft:block", "type=minecraft:chest");
 

@@ -144,4 +144,31 @@ class InlineValueCompletionTest {
         assertThat(inserts("loot give @s loot {pools:[")).containsExactly("{");
         assertThat(inserts("loot give @s loot {pools:[{rolls:")).doesNotContain("[");
     }
+
+    @Test
+    void idsInsideInlineValuesLink() {
+        CodecType.Record entry = record("entry", Map.of("type", new CodecType.Plain(Shape.STRING, false),
+                "name", new CodecType.Ref("minecraft:item", false)));
+        CodecType.Record pool = record("pool", Map.of("entries", new CodecType.ListOf(entry),
+                "rolls", new CodecType.Plain(Shape.NUMBER, false), "fallback", new CodecType.Ref("minecraft:loot_table", false)));
+        CodecType.Record table = record("table", Map.of("pools", new CodecType.ListOf(pool)));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VanillaSample.FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        builder.addCodecs(List.of(table, pool, entry), Map.of("minecraft:loot_table", table));
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
+        LanguageSupport project = new McFunctionLanguageSupport(FallbackGrammar.grammar(), VanillaSample.RESOURCES,
+                new JsonResources(VanillaSample.REGISTRIES, schema)).withDataPackFiles(List.of("demo/loot_table/chest.json"));
+        String line = "loot give @s loot {pools:[{rolls:1,fallback:'demo:chest',entries:[]}]}";
+        var link = project.linkAt(line, line.indexOf("demo:chest") + 2);
+        assertThat(link).isPresent();
+        assertThat(link.get().path()).isEqualTo("demo/loot_table/chest.json");
+        assertThat(line.substring(link.get().start(), link.get().end())).contains("demo:chest");
+        // a translation key, anywhere a text component goes
+        line = "loot give @s loot {pools:[{entries:[{type:'minecraft:item',name:'minecraft:stone',"
+                + "functions:[{function:'minecraft:set_name',name:{translate:'item.demo.wand'}}]}]}]}";
+        var translation = project.linkAt(line, line.indexOf("item.demo.wand") + 1);
+        assertThat(translation).isPresent();
+        assertThat(translation.get().root()).isEqualTo(com.asdrucorp.intellip.language.DocumentLink.Root.TRANSLATION);
+        assertThat(translation.get().path()).isEqualTo("item.demo.wand");
+    }
 }

@@ -213,6 +213,7 @@ class CoverageAuditTest {
             load();
             jsonCompletionAndLinks();
             commands();
+            rebuildEverywhere();
             codecFields();
             textComponents();
             itemComponents();
@@ -281,12 +282,42 @@ class CoverageAuditTest {
         // ---------------------------------------------------------------------------------------- 1 + 2: JSON
 
         /** Kind + path + token → whether completion offered it; a position's distinct tokens checked so far. */
-        final Map<String, Boolean> keyResults = new HashMap<>();
-        final Map<String, Boolean> valueResults = new HashMap<>();
-        final Map<String, Integer> sampled = new HashMap<>();
-        final Set<String> noKeys = new HashSet<>();
-        final Set<String> noValues = new HashSet<>();
-        final Map<String, Boolean> linkResults = new HashMap<>();
+        /**
+         * One way of writing what vanilla writes (a JSON file, a value inline in a command …): every key and string value
+         * of vanilla content written that way must be offered by completion where it stands, and every id of a vanilla
+         * file must link. The scores and gap areas it counts under; the results so far, per position.
+         */
+        static final class Rebuild {
+
+            final String keys;
+            final String values;
+            final String links;
+            final String gapPrefix;
+            final Map<String, Boolean> keyResults = new HashMap<>();
+            final Map<String, Boolean> valueResults = new HashMap<>();
+            final Map<String, Integer> sampled = new HashMap<>();
+            final Set<String> noKeys = new HashSet<>();
+            final Set<String> noValues = new HashSet<>();
+            final Map<String, Boolean> linkResults = new HashMap<>();
+
+            Rebuild(String keys, String values, String links, String gapPrefix) {
+                this.keys = keys;
+                this.values = values;
+                this.links = links;
+                this.gapPrefix = gapPrefix;
+            }
+        }
+
+        /** Completion and links of the text the walk rebuilds, at offsets of that text. */
+        interface Target {
+
+            CompletionResult complete(String text, int caret);
+
+            Optional<DocumentLink> linkAt(String text, int offset);
+        }
+
+        final Rebuild jsonFiles = new Rebuild("1. JSON keys rebuilt by completion",
+                "1. JSON string values rebuilt by completion", "2. JSON links to vanilla files", "json");
 
         void jsonCompletionAndLinks() throws IOException {
             VanillaDataPack.readJsonFiles(version, (path, content) -> jsonFile("data", path, read(content)));
@@ -306,34 +337,45 @@ class CoverageAuditTest {
             if (document.root() == null) {
                 return;
             }
+            if (root.equals("data") && textSamples.size() < TEXT_SAMPLES) {
+                collectTexts(JsonParser.parseString(text));
+            }
             List<String> inlined = inlineSamples.computeIfAbsent(kind, k -> new ArrayList<>());
             if (root.equals("data") && inlined.size() < INLINE_SAMPLES) {
                 inlined.add(JsonParser.parseString(text).toString());
             }
             LanguageSupport file = support.forFile("/audit/" + root + "/" + path);
-            visit(file, text, document.root(), kind, "");
+            visit(jsonFiles, new Target() {
+                public CompletionResult complete(String t, int caret) {
+                    return file.complete(t, caret);
+                }
+
+                public Optional<DocumentLink> linkAt(String t, int offset) {
+                    return file.linkAt(t, offset);
+                }
+            }, text, document.root(), kind, "");
         }
 
-        void visit(LanguageSupport file, String text, JsonNode node, String kind, String at) {
+        void visit(Rebuild r, Target file, String text, JsonNode node, String kind, String at) {
             switch (node) {
                 case JsonNode.ObjectNode object -> {
                     for (JsonNode.Member member : object.members()) {
-                        String segment = checkKey(file, text, member.key(), kind, at);
+                        String segment = checkKey(r, file, text, member.key(), kind, at);
                         String child = at.isEmpty() ? segment : at + "." + segment;
                         if (member.value() instanceof JsonNode.StringNode string) {
-                            checkValue(file, text, string, kind, child);
+                            checkValue(r, file, text, string, kind, child);
                         }
                         if (member.value() != null) {
-                            visit(file, text, member.value(), kind, child);
+                            visit(r, file, text, member.value(), kind, child);
                         }
                     }
                 }
                 case JsonNode.ArrayNode array -> {
                     for (JsonNode item : array.items()) {
                         if (item instanceof JsonNode.StringNode string) {
-                            checkValue(file, text, string, kind, at + "[]");
+                            checkValue(r, file, text, string, kind, at + "[]");
                         }
-                        visit(file, text, item, kind, at + "[]");
+                        visit(r, file, text, item, kind, at + "[]");
                     }
                 }
                 default -> {
@@ -342,64 +384,64 @@ class CoverageAuditTest {
         }
 
         /** Completes at the key; the path segment below it: the key, or {@code *} where no key is offered (free names). */
-        String checkKey(LanguageSupport file, String text, JsonNode.StringNode key, String kind, String at) {
-            Score score = score("1. JSON keys rebuilt by completion");
+        String checkKey(Rebuild r, Target file, String text, JsonNode.StringNode key, String kind, String at) {
+            Score score = score(r.keys);
             String position = kind + " " + (at.isEmpty() ? "(root)" : at);
             String cacheKey = position + "\u0000" + key.value();
-            Boolean known = keyResults.get(cacheKey);
+            Boolean known = r.keyResults.get(cacheKey);
             if (known == null) {
-                if (sampled.merge("K" + position, 1, Integer::sum) > SAMPLE) {
+                if (r.sampled.merge("K" + position, 1, Integer::sum) > SAMPLE) {
                     score.skipped++;
-                    return noKeys.contains(position) ? "*" : key.value();
+                    return r.noKeys.contains(position) ? "*" : key.value();
                 }
                 CompletionResult result = file.complete(text, key.contentStart());
                 if (result.items().isEmpty()) {
-                    noKeys.add(position);
+                    r.noKeys.add(position);
                 }
                 known = offers(result, key.value());
-                keyResults.put(cacheKey, known);
+                r.keyResults.put(cacheKey, known);
             }
             score.checked++;
             if (known) {
                 score.passed++;
                 return key.value();
             }
-            if (noKeys.contains(position)) {
-                gap("json-key", position + ".* [no keys offered]", key.value());
+            if (r.noKeys.contains(position)) {
+                gap(r.gapPrefix + "-key", position + ".* [no keys offered]", key.value());
                 return "*";
             }
-            gap("json-key", position + "." + key.value() + " [not offered]", null);
+            gap(r.gapPrefix + "-key", position + "." + key.value() + " [not offered]", null);
             return key.value();
         }
 
-        void checkValue(LanguageSupport file, String text, JsonNode.StringNode value, String kind, String at) {
-            checkLink(file, text, value, kind, at);
-            Score score = score("1. JSON string values rebuilt by completion");
+        void checkValue(Rebuild r, Target file, String text, JsonNode.StringNode value, String kind, String at) {
+            checkLink(r, file, text, value, kind, at);
+            Score score = score(r.values);
             String position = kind + " " + at;
             String cacheKey = position + "\u0000" + value.value();
-            Boolean known = valueResults.get(cacheKey);
+            Boolean known = r.valueResults.get(cacheKey);
             if (known == null) {
-                if (sampled.merge("V" + position, 1, Integer::sum) > SAMPLE) {
+                if (r.sampled.merge("V" + position, 1, Integer::sum) > SAMPLE) {
                     score.skipped++;
                     return;
                 }
                 CompletionResult result = file.complete(text, value.contentStart());
                 known = offers(result, value.value());
-                valueResults.put(cacheKey, known);
+                r.valueResults.put(cacheKey, known);
                 if (result.items().isEmpty()) {
-                    noValues.add(cacheKey);
+                    r.noValues.add(cacheKey);
                 }
             }
             score.checked++;
             if (known) {
                 score.passed++;
             } else {
-                gap("json-value", position + (noValues.contains(cacheKey) ? " [no suggestions]"
+                gap(r.gapPrefix + "-value", position + (r.noValues.contains(cacheKey) ? " [no suggestions]"
                         : " [not among suggestions]"), abbreviate(value.value()));
             }
         }
 
-        void checkLink(LanguageSupport file, String text, JsonNode.StringNode value, String kind, String at) {
+        void checkLink(Rebuild r, Target file, String text, JsonNode.StringNode value, String kind, String at) {
             String written = value.value();
             if (written.isEmpty() || written.length() > 200) {
                 return;
@@ -412,7 +454,7 @@ class CoverageAuditTest {
             }
             String id = (tag ? "#" : "") + RegistryData.normalize(tag ? written.substring(1) : written);
             Set<String> files = fileIds.get(id);
-            Score score = score("2. JSON links to vanilla files");
+            Score score = score(r.links);
             if (files == null) {
                 return;
             }
@@ -422,17 +464,17 @@ class CoverageAuditTest {
             }
             String position = kind + " " + at;
             String cacheKey = position + "\u0000" + written;
-            Boolean linked = linkResults.get(cacheKey);
+            Boolean linked = r.linkResults.get(cacheKey);
             if (linked == null) {
                 Optional<DocumentLink> link = file.linkAt(text, value.contentStart() + 1);
                 linked = link.isPresent() && files.contains(target(link.get()));
-                linkResults.put(cacheKey, linked);
+                r.linkResults.put(cacheKey, linked);
             }
             score.checked++;
             if (linked) {
                 score.passed++;
             } else {
-                gap("json-link", position, written + " -> " + files.iterator().next());
+                gap(r.gapPrefix + "-link", position, written + " -> " + files.iterator().next());
             }
         }
 
@@ -539,6 +581,7 @@ class CoverageAuditTest {
             } else {
                 score.passed++;
             }
+            rebuildInline(argument, prefix, resource.resourceKind());
             // vanilla files of the kind, written inline (JSON is SNBT too), must give no problem
             Score valid = score("3. Vanilla files written inline without a problem");
             valid.note = "up to " + INLINE_SAMPLES + " vanilla files of the argument's kind per argument node, compact";
@@ -556,6 +599,226 @@ class CoverageAuditTest {
                     gap("inline-problem", parser + " " + first.message().replaceAll("'[^']*'", "'…'"),
                             here + " " + line.substring(first.start(), Math.min(line.length(), first.end() + 20)));
                 }
+            }
+        }
+
+        final Rebuild inlineValues = new Rebuild("6. Inline values: keys rebuilt by completion",
+                "6. Inline values: string values rebuilt by completion", "6. Inline values: links to vanilla files",
+                "inline");
+
+        /**
+         * Vanilla files of the argument's kind written inline after {@code prefix}, rebuilt token by token like JSON files:
+         * what a file of the kind holds, the command takes too.
+         */
+        void rebuildInline(ArgumentCommandNode<ParseSource, ?> argument, String prefix, String kind) {
+            String parser = grammar.parserId(argument.getType());
+            Target command = new Target() {
+                public CompletionResult complete(String text, int caret) {
+                    CompletionResult result = support.complete(prefix + text, prefix.length() + caret);
+                    return new CompletionResult(result.replaceStart() - prefix.length(), result.items());
+                }
+
+                public Optional<DocumentLink> linkAt(String text, int offset) {
+                    return support.linkAt(prefix + text, prefix.length() + offset);
+                }
+            };
+            for (String sample : inlineSamples.getOrDefault(kind, List.of())) {
+                JsonDocument document = JsonDocument.parse(sample);
+                if (document.root() != null) {
+                    visit(inlineValues, command, sample, document.root(), parser, "");
+                }
+            }
+        }
+
+        // ------------------------------------------------------- 7: vanilla content rebuilt where commands take it
+
+        /**
+         * Whatever vanilla writes, written the way commands take it, rebuilt by completion token by token and checked for
+         * problems: default item components ({@code give @s <item>[…]}), text components of vanilla files
+         * ({@code tellraw @s …}), block states ({@code setblock ~ ~ ~ <block>[…]}). The totals come from the game's own
+         * data, so a place the IDE does not serve shows as a gap instead of not being counted.
+         */
+        void rebuildEverywhere() throws IOException {
+            itemComponentsRebuilt();
+            textComponentsRebuilt();
+            blockStatesRebuilt();
+        }
+
+        final Rebuild itemValues = new Rebuild("7. Item component values: keys rebuilt by completion",
+                "7. Item component values: string values rebuilt by completion",
+                "7. Item component values: links to vanilla files", "item-component");
+        final Rebuild texts = new Rebuild("7. Text components in tellraw: keys rebuilt by completion",
+                "7. Text components in tellraw: string values rebuilt by completion",
+                "7. Text components in tellraw: links to vanilla files", "text-component");
+        final Set<String> textSamples = new LinkedHashSet<>();
+        static final int TEXT_SAMPLES = 600;
+
+        /** Every object of vanilla JSON naming text content ({@code translate}, {@code text}): a text component. */
+        void collectTexts(com.google.gson.JsonElement element) {
+            if (element.isJsonArray()) {
+                element.getAsJsonArray().forEach(this::collectTexts);
+            } else if (element.isJsonObject()) {
+                JsonObject object = element.getAsJsonObject();
+                if ((object.has("translate") || object.has("text")) && textSamples.size() < TEXT_SAMPLES) {
+                    String compact = object.toString();
+                    if (compact.length() < 400) {
+                        textSamples.add(compact);
+                    }
+                    return;
+                }
+                object.entrySet().forEach(entry -> collectTexts(entry.getValue()));
+            }
+        }
+
+        /** {@code text} written after {@code prefix}: completion and links at offsets of {@code text}. */
+        Target after(String prefix) {
+            return after(prefix, "");
+        }
+
+        /** The same, links asked in the finished line: {@code suffix} closes what {@code prefix} opened. */
+        Target after(String prefix, String suffix) {
+            return new Target() {
+                public CompletionResult complete(String text, int caret) {
+                    CompletionResult result = support.complete(prefix + text, prefix.length() + caret);
+                    return new CompletionResult(result.replaceStart() - prefix.length(), result.items());
+                }
+
+                public Optional<DocumentLink> linkAt(String text, int offset) {
+                    return support.linkAt(prefix + text + suffix, prefix.length() + offset);
+                }
+            };
+        }
+
+        /** {@code line} gives no problem past {@code from}; else a gap of {@code area}, keyed by the message. */
+        boolean clean(String score, String area, String line, int from, String what) {
+            Score counted = score(score);
+            counted.checked++;
+            List<Diagnostic> problems = support.diagnose(line).stream().filter(p -> p.end() > from).toList();
+            if (problems.isEmpty()) {
+                counted.passed++;
+                return true;
+            }
+            Diagnostic first = problems.getFirst();
+            gap(area, what + " " + first.message().replaceAll("'[^']*'", "'…'"),
+                    abbreviate(line.substring(Math.max(0, first.start() - 30), Math.min(line.length(), first.end() + 30))));
+            return false;
+        }
+
+        void itemComponentsRebuilt() throws IOException {
+            Path folder = version.resolve("generated/reports/minecraft/components/item");
+            if (!Files.isDirectory(folder)) {
+                return;
+            }
+            Score names = score("7. Item component names rebuilt by completion");
+            names.note = "every item's default components (data generator report) written as `give @s <item>[name=value,…]`";
+            Map<String, Boolean> nameResults = new HashMap<>();
+            List<Path> files;
+            try (var listed = Files.list(folder)) {
+                files = listed.sorted().toList();
+            }
+            for (Path file : files) {
+                String item = "minecraft:" + file.getFileName().toString().replace(".json", "");
+                JsonObject report = json(file);
+                JsonObject components = report.has("components") ? report.getAsJsonObject("components") : report;
+                StringBuilder line = new StringBuilder("give @s " + item + "[");
+                boolean first = true;
+                for (Map.Entry<String, com.google.gson.JsonElement> component : components.entrySet()) {
+                    if (!first) {
+                        line.append(',');
+                    }
+                    first = false;
+                    String name = component.getKey();
+                    String before = line.toString();
+                    Boolean offered = nameResults.get(name);
+                    if (offered == null) {
+                        offered = offers(support.complete(before, before.length()), name)
+                                || offers(support.complete(before, before.length()), name.replaceFirst("^minecraft:", ""));
+                        nameResults.put(name, offered);
+                        names.checked++;
+                        if (offered) {
+                            names.passed++;
+                        } else {
+                            gap("item-component-name", name, item);
+                        }
+                    }
+                    line.append(name).append('=');
+                    String value = component.getValue().toString();
+                    JsonDocument document = JsonDocument.parse(value);
+                    if (document.root() != null) {
+                        visit(itemValues, after(line.toString(), "]"), value, document.root(), name, "");
+                    }
+                    line.append(value);
+                }
+                line.append(']');
+                clean("7. Vanilla item components in give without a problem", "item-component-problem",
+                        line.toString(), ("give @s " + item).length(), "");
+            }
+        }
+
+        void textComponentsRebuilt() {
+            String prefix = "tellraw @s ";
+            for (String sample : textSamples) {
+                JsonDocument document = JsonDocument.parse(sample);
+                if (document.root() != null) {
+                    visit(texts, after(prefix), sample, document.root(), "tellraw", "");
+                }
+                clean("7. Vanilla text components in tellraw without a problem", "text-component-problem",
+                        prefix + sample, prefix.length(), "");
+            }
+            score("7. Vanilla text components in tellraw without a problem").note =
+                    "objects of vanilla data files that name `translate` or `text`, up to " + TEXT_SAMPLES;
+        }
+
+        void blockStatesRebuilt() throws IOException {
+            Path report = version.resolve("generated/reports/blocks.json");
+            if (!Files.exists(report)) {
+                return;
+            }
+            Score names = score("7. Block state names and values rebuilt by completion");
+            names.note = "each block's default state (blocks.json) written as `setblock ~ ~ ~ <block>[name=value,…]`";
+            for (Map.Entry<String, com.google.gson.JsonElement> block : json(report).entrySet()) {
+                JsonObject described = block.getValue().getAsJsonObject();
+                if (!described.has("properties")) {
+                    continue;
+                }
+                JsonObject state = null;
+                for (com.google.gson.JsonElement candidate : described.getAsJsonArray("states")) {
+                    if (candidate.getAsJsonObject().has("default")
+                            && candidate.getAsJsonObject().get("default").getAsBoolean()) {
+                        state = candidate.getAsJsonObject().getAsJsonObject("properties");
+                    }
+                }
+                if (state == null) {
+                    continue;
+                }
+                StringBuilder line = new StringBuilder("setblock ~ ~ ~ " + block.getKey() + "[");
+                boolean first = true;
+                for (Map.Entry<String, com.google.gson.JsonElement> property : state.entrySet()) {
+                    if (!first) {
+                        line.append(',');
+                    }
+                    first = false;
+                    String before = line.toString();
+                    names.checked++;
+                    if (offers(support.complete(before, before.length()), property.getKey())) {
+                        names.passed++;
+                    } else {
+                        gap("block-state", "name", block.getKey() + " " + property.getKey());
+                    }
+                    line.append(property.getKey()).append('=');
+                    String atValue = line.toString();
+                    String value = property.getValue().getAsString();
+                    names.checked++;
+                    if (offers(support.complete(atValue, atValue.length()), value)) {
+                        names.passed++;
+                    } else {
+                        gap("block-state", "value", block.getKey() + " " + property.getKey() + "=" + value);
+                    }
+                    line.append(value);
+                }
+                line.append(']');
+                clean("7. Block default states in setblock without a problem", "block-state-problem",
+                        line.toString(), "setblock ~ ~ ~ ".length(), "");
             }
         }
 

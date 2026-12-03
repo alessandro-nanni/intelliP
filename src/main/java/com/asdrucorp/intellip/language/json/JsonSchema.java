@@ -76,6 +76,9 @@ public final class JsonSchema {
         this.size = nodes;
     }
 
+    /** The root holding every item component, for the {@code [name=value]} section of items in commands. */
+    public static final String ITEM_COMPONENTS = "item_components";
+
     /**
      * The key of the shape of values a command argument parser reads inline ({@code argument:minecraft:loot_modifier}),
      * from the codec the game hands its {@code ResourceOrIdArgument}; may take forms the kind's files do not (a list).

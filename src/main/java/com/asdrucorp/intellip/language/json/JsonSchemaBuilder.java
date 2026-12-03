@@ -296,6 +296,15 @@ public final class JsonSchemaBuilder {
             tables = aligner.tables();
             completeComponents(roots.values(), tables, componentTargets, resolver, done);
         }
+        if (itemComponents.count > 0) {
+            // the components of an item stack in a command (give @s stone[max_stack_size=1]), read as one object
+            Shape components = new Shape();
+            components.types = Shape.OBJECT;
+            mergeComponents(components);
+            // an equippable's asset_id names a resource pack file
+            resolve(components, "components", "", assetResolver, done);
+            roots.put(JsonSchema.ITEM_COMPONENTS, components);
+        }
         // the copies of components, predicates and keyed maps above become one shared subtree each
         ShapeInterner.intern(roots, tables);
         return new JsonSchema(roots, tables, textureVariables.build());

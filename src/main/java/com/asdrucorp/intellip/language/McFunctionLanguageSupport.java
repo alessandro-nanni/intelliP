@@ -3,11 +3,13 @@ package com.asdrucorp.intellip.language;
 import com.asdrucorp.intellip.language.argument.HighlightingArgumentType;
 import com.asdrucorp.intellip.language.argument.Readers;
 import com.asdrucorp.intellip.language.argument.ArgumentContext;
+import com.asdrucorp.intellip.language.argument.ComponentSection;
 import com.asdrucorp.intellip.language.argument.ResourceArgument;
 import com.asdrucorp.intellip.language.argument.SnbtArgument;
 import com.asdrucorp.intellip.language.component.ComponentReferences;
 import com.asdrucorp.intellip.language.argument.TokenSpanException;
 import com.asdrucorp.intellip.language.json.JsonLanguageSupport;
+import com.asdrucorp.intellip.language.json.JsonSchema;
 import com.asdrucorp.intellip.language.json.JsonResources;
 import com.asdrucorp.intellip.language.symbol.ProjectSymbols;
 import com.asdrucorp.intellip.language.symbol.SymbolCollector;
@@ -58,7 +60,7 @@ import java.util.stream.Collectors;
 public final class McFunctionLanguageSupport implements LanguageSupport {
 
     private static final int CACHE_SIZE = 2048;
-    private static final LineAnalysis EMPTY = new LineAnalysis(List.of(), null, List.of(), List.of(), List.of());
+    private static final LineAnalysis EMPTY = new LineAnalysis(List.of(), null, List.of(), List.of(), List.of(), List.of());
 
     private final CommandGrammar grammar;
     private final CommandDispatcher<ParseSource> dispatcher;
@@ -202,7 +204,11 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
      * the objectives, tags, storages and macro parameters it names. Offsets are line-relative.
      */
     record LineAnalysis(List<SemanticToken> tokens, Problem problem, List<Reference> references,
-                        List<Problem> warnings, List<SymbolUse> symbols) {
+                        List<Problem> warnings, List<SymbolUse> symbols, List<InlineValue> inline) {
+    }
+
+    /** A data pack file's value written inline ({@code {type:…}}): what links inside it resolve through. */
+    record InlineValue(int start, int end, String kind, String parser) {
     }
 
     /** A parsed argument that names a data pack resource of {@code kind}: the id, with its {@code #} if a tag. */
@@ -291,11 +297,12 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         char c = line.charAt(first);
         if (c == '#') {
             tokens.token(first, line.length(), TokenKind.COMMENT);
-            return new LineAnalysis(tokens.build(), null, List.of(), List.of(), List.of());
+            return new LineAnalysis(tokens.build(), null, List.of(), List.of(), List.of(), List.of());
         }
         if (c == '$') {
             FallbackLexer.lexMacroLine(line, first, last, tokens);
-            return new LineAnalysis(tokens.build(), null, List.of(), List.of(), SymbolCollector.macroParameters(line));
+            return new LineAnalysis(tokens.build(), null, List.of(), List.of(), SymbolCollector.macroParameters(line),
+                    List.of());
         }
 
         Problem slashProblem = null;
@@ -310,7 +317,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
         ParseResults<ParseSource> parse = dispatcher.parse(command, ParseSource.INSTANCE);
         List<Reference> references = new ArrayList<>();
         List<Problem> warnings = new ArrayList<>();
-        int covered = highlightParse(line, commandStart, parse, tokens, references, warnings);
+        List<InlineValue> inlineValues = new ArrayList<>();
+        int covered = highlightParse(line, commandStart, parse, tokens, references, warnings, inlineValues);
         if (covered < last) {
             FallbackLexer.lex(line, covered, last, tokens);
         }
@@ -345,7 +353,8 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                     new Reference(found.start() + shift, found.end() + shift, found.kind(), found.value())));
             inner.symbols().forEach(use -> named.add(use.shift(shift)));
         }
-        return new LineAnalysis(tokens.build(), problem, List.copyOf(linked), List.copyOf(warnings), List.copyOf(named));
+        return new LineAnalysis(tokens.build(), problem, List.copyOf(linked), List.copyOf(warnings), List.copyOf(named),
+                List.copyOf(inlineValues));
     }
 
     /** The parsed nodes of each command context, with line offsets, for {@link SymbolCollector}. */
@@ -417,7 +426,7 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
 
     /** Emits tokens for every parsed node; returns the line offset where parsed text ends. */
     private int highlightParse(String line, int offset, ParseResults<ParseSource> parse, TokenSink sink,
-                               List<Reference> references, List<Problem> warnings) {
+                               List<Reference> references, List<Problem> warnings, List<InlineValue> inlineValues) {
         int covered = offset;
         CommandContextBuilder<ParseSource> context = parse.getContext();
         while (context != null) {
@@ -445,6 +454,12 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
                                 new Problem(warning.start(), warning.end(), warning.message())));
                         if (item.isInlineValue(line, start, end)) {
                             inlineWarnings(item, line, start, end, warnings);
+                            inlineValues.add(new InlineValue(start, end, item.resourceKind(), item.parser()));
+                        }
+                        int[] section = item.componentSection(line, start, end);
+                        if (section != null) {
+                            inlineValues.add(new InlineValue(section[0], section[1], JsonSchema.ITEM_COMPONENTS,
+                                    item.componentPredicate() ? "|" : null));
                         }
                         item.references(line, start, end).forEach(found -> references.add(
                                 new Reference(found.start(), found.end(), found.kind(), found.value())));
@@ -546,6 +561,32 @@ public final class McFunctionLanguageSupport implements LanguageSupport {
             line = line.substring(0, line.length() - 1);
         }
         int column = offset - lineStart;
+        for (InlineValue value : analyze(line).inline()) {
+            if (value.start() <= column && column < value.end()) {
+                String snbt = line.substring(value.start(), value.end());
+                int at = column - value.start();
+                ComponentSection section = null;
+                if (JsonSchema.ITEM_COMPONENTS.equals(value.kind())) {
+                    // an item's [name=value, …], read as one compound
+                    section = ComponentSection.of(snbt, value.parser() != null);
+                    snbt = section.text();
+                    at = section.toText(at);
+                }
+                JsonLanguageSupport inline = JsonLanguageSupport.inline(this, value.kind(),
+                        section == null ? value.parser() : null, json, completionSource.resources(), project, assets, snbt);
+                int shift = lineStart + value.start();
+                int[] back = section == null ? null : section.back();
+                Optional<DocumentLink> found = inline == null ? Optional.empty()
+                        : inline.linkAtSnbt(snbt, at).map(link -> new DocumentLink(
+                        (back == null ? link.start() : back[link.start()]) + shift,
+                        (back == null ? link.end() : link.end() > link.start() ? back[link.end() - 1] + 1
+                                : back[link.start()]) + shift,
+                        link.target(), link.path(), link.root(), link.exists()));
+                if (found.isPresent()) {
+                    return found;
+                }
+            }
+        }
         for (Reference reference : analyze(line).references()) {
             if (reference.start() <= column && column < reference.end()) {
                 String written = reference.value() != null ? reference.value()
