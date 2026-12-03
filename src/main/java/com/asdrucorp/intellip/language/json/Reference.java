@@ -11,11 +11,16 @@ package com.asdrucorp.intellip.language.json;
  * @param extension whether the files of a resource pack folder are written with their extension ({@code
  *                  "file": "minecraft:font/ascii.png"}), as vanilla does at this position
  * @param strict   whether every string vanilla writes here is an entry of a registry, so an unknown one is worth a warning
+ * @param tagIds   whether only tags of {@code id} are named here, written without {@code #} ({@code TagKey.codec})
  */
-public record Reference(String id, boolean registry, boolean tags, boolean strict, boolean extension) {
+public record Reference(String id, boolean registry, boolean tags, boolean strict, boolean extension, boolean tagIds) {
 
     public Reference(String id, boolean registry, boolean tags, boolean strict) {
-        this(id, registry, tags, strict, false);
+        this(id, registry, tags, strict, false, false);
+    }
+
+    public Reference(String id, boolean registry, boolean tags, boolean strict, boolean extension) {
+        this(id, registry, tags, strict, extension, false);
     }
 
     /**

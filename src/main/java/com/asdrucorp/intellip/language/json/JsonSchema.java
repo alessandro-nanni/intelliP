@@ -27,6 +27,8 @@ public final class JsonSchema {
     private final Map<String, Map<String, Shape>> tables;
     /** Every variant anywhere, by variant key: where a position is unknown, an object's type still tells its keys. */
     private final Map<String, List<Shape>> variants = new HashMap<>();
+    /** The texture variables of the client jar's models. */
+    private final TextureVariables textureVariables;
     private final int size;
 
     JsonSchema(Map<String, Shape> roots) {
@@ -34,6 +36,11 @@ public final class JsonSchema {
     }
 
     JsonSchema(Map<String, Shape> roots, Map<String, Map<String, Shape>> tables) {
+        this(roots, tables, TextureVariables.EMPTY);
+    }
+
+    JsonSchema(Map<String, Shape> roots, Map<String, Map<String, Shape>> tables, TextureVariables textureVariables) {
+        this.textureVariables = textureVariables;
         this.roots = Map.copyOf(roots);
         Map<String, Map<String, Shape>> copy = new HashMap<>();
         tables.forEach((registry, types) -> copy.put(registry, Map.copyOf(types)));
@@ -95,6 +102,11 @@ public final class JsonSchema {
     /** Every shape of objects whose type is {@code variantKey} ({@code type=minecraft:set_count}), in any kind of file. */
     public List<Shape> variants(String variantKey) {
         return variants.getOrDefault(variantKey, List.of());
+    }
+
+    /** The texture variables ({@code #all}) of the vanilla models, for completing them in a model. */
+    public TextureVariables textureVariables() {
+        return textureVariables;
     }
 
     public boolean isEmpty() {

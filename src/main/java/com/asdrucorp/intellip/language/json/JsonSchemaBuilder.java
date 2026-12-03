@@ -7,13 +7,16 @@ import com.asdrucorp.intellip.language.RegistryData;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -46,6 +49,9 @@ public final class JsonSchemaBuilder {
     private final Map<String, Shape> roots = new HashMap<>();
     /** The shape of an item's data components, from the data generator's item components report. */
     private final Shape itemComponents = new Shape();
+    private final TextureVariables.Collector textureVariables = new TextureVariables.Collector();
+    /** The keys that split learned objects into variants ({@link #discriminators}). */
+    private List<String> discriminators = Discriminators.KEYS;
     private List<CodecType.Record> codecRecords = List.of();
     private Map<String, CodecType> codecRoots = Map.of();
     private Map<String, Map<String, CodecType>> codecVariants = Map.of();
@@ -85,6 +91,7 @@ public final class JsonSchemaBuilder {
         if (!assetPath.endsWith(".json")) {
             return;
         }
+        textureVariables.add(assetPath, json);
         AssetKinds.ofAssetPath(assetPath).ifPresent(kind -> {
             merge(roots.computeIfAbsent(kind, k -> new Shape()), json, 0);
             files++;
@@ -140,6 +147,45 @@ public final class JsonSchemaBuilder {
         this.codecRoots = Map.copyOf(roots);
         this.codecVariants = Map.copyOf(variants);
         this.codecFolders = Map.copyOf(folders);
+        this.discriminators = discriminators(records, roots, variants, folders);
+    }
+
+    /**
+     * The keys objects name their type with: {@link Discriminators#KEYS}, then every other key a dispatching codec
+     * uses whose types the game registers ({@code processor_type}, {@code predicate_type}). Vanilla files learned after
+     * the codecs are added are split by these too, so each type keeps what vanilla writes for it. Dispatches without a
+     * table (a block state's {@code id}: thousands of blocks) do not split.
+     */
+    private static List<String> discriminators(List<CodecType.Record> records, Map<String, CodecType> roots,
+                                               Map<String, Map<String, CodecType>> variants,
+                                               Map<String, CodecType> folders) {
+        Set<String> keys = new LinkedHashSet<>(Discriminators.KEYS);
+        Set<CodecType> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<CodecType> pending = new ArrayDeque<>(records);
+        pending.addAll(roots.values());
+        pending.addAll(folders.values());
+        variants.values().forEach(types -> pending.addAll(types.values()));
+        while (!pending.isEmpty()) {
+            CodecType codec = pending.pop();
+            if (!seen.add(codec)) {
+                continue;
+            }
+            switch (codec) {
+                case CodecType.Dispatch(String key, CodecType type) -> {
+                    if (type instanceof CodecType.Ref ref && variants.containsKey(ref.kind())) {
+                        keys.add(key);
+                    }
+                }
+                case CodecType.Record record -> pending.addAll(record.fields().values());
+                case CodecType.ListOf(CodecType element) -> pending.push(element);
+                case CodecType.MapOf(CodecType value) -> pending.push(value);
+                case CodecType.Union(List<CodecType> members) -> pending.addAll(members);
+                case CodecType.Variants(String _, Map<String, CodecType> forms) -> pending.addAll(forms.values());
+                default -> {
+                }
+            }
+        }
+        return List.copyOf(keys);
     }
 
     /**
@@ -221,7 +267,7 @@ public final class JsonSchemaBuilder {
         }
         // the copies of components, predicates and keyed maps above become one shared subtree each
         ShapeInterner.intern(roots, tables);
-        return new JsonSchema(roots, tables);
+        return new JsonSchema(roots, tables, textureVariables.build());
     }
 
     /**
@@ -442,14 +488,14 @@ public final class JsonSchemaBuilder {
         }
     }
 
-    private static void merge(Shape shape, JsonElement json, int depth) {
+    private void merge(Shape shape, JsonElement json, int depth) {
         if (depth > MAX_DEPTH) {
             return;
         }
         shape.count++;
         if (json.isJsonObject()) {
             shape.types |= Shape.OBJECT;
-            String variant = Discriminators.of(json.getAsJsonObject());
+            String variant = Discriminators.of(json.getAsJsonObject(), discriminators);
             Shape target = shape;
             if (variant != null) {
                 target = shape.variant(variant);
@@ -521,7 +567,8 @@ public final class JsonSchemaBuilder {
 
     private static Reference lenient(Reference reference) {
         return reference == null ? null
-                : new Reference(reference.id(), reference.registry(), reference.tags(), false, reference.extension());
+                : new Reference(reference.id(), reference.registry(), reference.tags(), false, reference.extension(),
+                        reference.tagIds());
     }
 
     /** Matches the strings of a position against every registry and data pack kind. */

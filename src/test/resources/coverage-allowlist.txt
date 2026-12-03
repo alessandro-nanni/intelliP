@@ -14,8 +14,6 @@
 # ------------------------------------------------------------------- narrow lines that wider ones below would swallow
 json-key: *banner_patterns[].* [no keys offered] | bug | banner pattern layers ({color, pattern}) inside a component value get no keys
 json-value: *banner_patterns[].* [no suggestions] | bug | banner pattern layers inside a component value: position unknown
-json-value: *predicates[].tag [not among suggestions] | bug | block tags not offered in nested block predicates
-json-value: *predicates[].predicate.tag [not among suggestions] | bug | block tags not offered in nested block predicates
 json-link: *banner_patterns[].* | bug | banner pattern ids inside a component value: position unknown
 
 # ------------------------------------------------------------------------------------------- readers, both versions
@@ -28,11 +26,7 @@ dispatch-table: minecraft:block [no variant table] | by-design | Block.CODEC dis
 dispatch-table: minecraft:fluid [no variant table] | by-design | fluid state codec dispatch: game state, never written in packs
 dispatch-table: minecraft:test_instance_type [no variant table] | unreadable | test instance types are registered through a helper GameCodecs does not follow
 json-value: assets/items model.cases[].model.type [not among suggestions] | bug | 26.3: item model types not offered inside select cases
-# Hashless tags (TagKey.codec: "minecraft:doors", no #) have no form in Reference: completion offers ids and #tags only,
-# and a link goes to whatever file of another kind has that name. Rule tests show it since 26.4 (their types are read).
-json-value: minecraft:worldgen/*target*.tag [not among suggestions] | bug | hashless block tags (TagKey.codec) not offered in rule tests
-json-value: minecraft:worldgen/*input_predicate.tag [not among suggestions] | bug | hashless block tags (TagKey.codec) not offered in rule tests
-json-link: minecraft:worldgen/placed_feature placement[].predicate.tag | bug | hashless block tag links to a file of another kind with that name
+json-link: minecraft:worldgen/placed_feature placement[].predicate.tag | by-design | a tag written without '#' (TagKey.codec) links to the block tag; the audit only knows the same-named block_sound_set file
 
 # ----------------------------------------------------------------------------------------------------- commands
 command-completion: brigadier:* | free-form | numbers and strings: any value goes, the game suggests nothing either
@@ -72,10 +66,8 @@ json-key: assets (root).* [no keys offered] | bug | files at a namespace's root 
 json-key: assets *[].* [no keys offered] | bug | files at a namespace's root have no kind and no schema
 json-value: assets *[]* [no suggestions] | bug | files at a namespace's root have no kind and no schema
 json-key: assets/blockstates variants.* [no keys offered] | bug | variant keys are block state strings (blocks.json): could be completed
-json-key: minecraft:worldgen/* [no keys offered] | bug | structure processors and rule tests (processor_type, predicate_type, block_entity_modifier) give no keys: their dispatch is not placed
-json-value: minecraft:worldgen/* [no suggestions] | bug | structure processors and rule tests: positions unknown (see the keys)
-json-value: assets/models elements[].faces.*.texture [not among suggestions] | bug | '#var' texture variables of the model are not offered
-json-value: assets/models textures.* [not among suggestions] | bug | '#var' variables and namespace-less or atlas-generated ids (trims/items/…, missingno) are not offered
+json-value: assets/models elements[].faces.*.texture [not among suggestions] | by-design | a variable named once (a template leaves it to its children) has nothing to offer; 'all' without '#' is the game's lenient form
+json-value: assets/models textures.* [not among suggestions] | bug | namespace-less or atlas-generated ids (trims/items/…, missingno) are not offered; '#var' named once (left to children) has nothing to offer
 json-value: assets/models parent [not among suggestions] | by-design | builtin/generated is built in, not a file
 json-value: assets/items model*.when* [not among suggestions] | bug | select case values depend on the select's property; not offered
 json-value: assets/items model*.texture [not among suggestions] | bug | special model textures (textures/entity/…) are not offered
@@ -103,7 +95,6 @@ json-link: assets/equipment layers.*.texture | bug | equipment layer textures (t
 json-link: assets/items model*.texture | bug | special model textures not linked
 json-link: assets/particles textures[] | bug | particle textures not linked
 json-link: assets/waypoint_style sprites[] | bug | waypoint sprites (textures/gui/sprites/hud/locator_bar_dot/…) not linked
-json-link: minecraft:worldgen/* | bug | structure processor positions unknown (block_entity_modifier's loot table)
 
 # ------------------------------------------------------------------------------------------------ codec fields
 codec-field: * | bug | field of a record reachable from a pack file is missing from the schema shape matching its record best; check one by one (some may be the audit pairing the record with the wrong shape)

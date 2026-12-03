@@ -73,6 +73,15 @@ class GameCodecsTest {
                 new CodecType.Dispatch("type", new CodecType.Ref("minecraft:float_provider_type", false))));
     }
 
+    /** 26.3 rule tests and structure processors: {@code Registry.register(RULE_TEST, name, () -> codec)} in a helper. */
+    @Test
+    void typesThatAreLambdasHandingBackTheirCodecGiveVariants() {
+        Map<String, CodecType> types = codecs.variants().get("minecraft:rule_test");
+
+        assertThat(types).containsOnlyKeys("minecraft:tag_match");
+        assertThat(((CodecType.Record) types.get("minecraft:tag_match")).fields()).containsOnlyKeys("tag");
+    }
+
     /** 26.4: bootstrap methods take a {@code WritableRegistry}. */
     @Test
     void bootstrapsTakingAWritableRegistryGiveVariantsToo() {

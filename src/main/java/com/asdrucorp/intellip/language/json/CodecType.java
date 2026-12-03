@@ -65,9 +65,14 @@ public sealed interface CodecType {
     /**
      * An id of a registry or data pack kind ({@code minecraft:item}, {@code minecraft:loot_table}, {@code function}).
      *
-     * @param tags whether {@code #tag} is accepted
+     * @param tags   whether {@code #tag} is accepted
+     * @param tagIds whether only tags are named, written without {@code #} ({@code TagKey.codec}: {@code "minecraft:doors"})
      */
-    record Ref(String kind, boolean tags) implements CodecType {
+    record Ref(String kind, boolean tags, boolean tagIds) implements CodecType {
+
+        public Ref(String kind, boolean tags) {
+            this(kind, tags, false);
+        }
     }
 
     record ListOf(CodecType element) implements CodecType {

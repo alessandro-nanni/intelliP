@@ -288,6 +288,10 @@ public final class GameCodecs {
 
     /** {@code value} with the parameters of a static helper replaced by the arguments of a call to it. */
     private static Value substitute(Value value, List<Value> args) {
+        if (value instanceof Value.Lambda(String owner, String name, String descriptor, List<Value> captured)) {
+            // RuleTestType.register(name, codec): Registry.register(RULE_TEST, name, () -> codec)
+            return new Value.Lambda(owner, name, descriptor, captured.stream().map(c -> substitute(c, args)).toList());
+        }
         return value instanceof Value.Param(int index) && index < args.size() ? args.get(index) : value;
     }
 
@@ -315,12 +319,16 @@ public final class GameCodecs {
         }
         Value resolved = value instanceof Value.Static(String owner, String name, String _)
                 ? classes.staticValue(owner, name) : value;
-        if (resolved instanceof Value.New(String _, List<Value> args)) {
-            for (Value arg : args) {
-                CodecType type = describe(arg, null, 0);
-                if (!(type instanceof CodecType.Unknown)) {
-                    return type;
-                }
+        // new LootItemFunctionType(codec), or a type that is a lambda handing back the codec it captured (() -> codec)
+        List<Value> parts = switch (resolved) {
+            case Value.New(String _, List<Value> args) -> args;
+            case Value.Lambda(String _, String _, String _, List<Value> captured) -> captured;
+            case null, default -> List.of();
+        };
+        for (Value arg : parts) {
+            CodecType type = describe(arg, null, 0);
+            if (!(type instanceof CodecType.Unknown)) {
+                return type;
             }
         }
         return CodecType.UNKNOWN;
@@ -652,7 +660,9 @@ public final class GameCodecs {
         boolean holderSet = owner.contains("HolderSet") || method.contains("set") || method.contains("list");
         boolean inlineAllowed = owner.contains("RegistryFileCodec") || owner.contains("RegistryCodecs") || holderSet;
         boolean tags = owner.endsWith("/TagKey") || method.contains("tag");
-        CodecType.Ref ref = new CodecType.Ref(registry, tags || holderSet);
+        // TagKey.codec reads a tag id without '#' ("minecraft:doors"); hashedCodec and holder sets take "#minecraft:doors"
+        boolean tagIds = owner.endsWith("/TagKey") && call.name().equals("codec");
+        CodecType.Ref ref = tagIds ? new CodecType.Ref(registry, false, true) : new CodecType.Ref(registry, tags || holderSet);
         List<CodecType> forms = new ArrayList<>();
         forms.add(ref);
         if (holderSet) {

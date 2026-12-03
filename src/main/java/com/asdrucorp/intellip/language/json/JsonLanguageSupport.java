@@ -467,10 +467,24 @@ public final class JsonLanguageSupport implements LanguageSupport {
     }
 
     private List<CompletionItem> keyItems(Context context, String typed, boolean quoted, boolean closed) {
-        List<Shape> objects = objectShapes(shapesAt(context.path(), false), context.object(), false);
+        List<Shape> positions = shapesAt(context.path(), false);
+        List<Shape> objects = objectShapes(positions, context.object(), false);
         Map<String, Integer> types = new LinkedHashMap<>();
         Map<String, Reference> references = new LinkedHashMap<>();
         Map<String, Shape> firsts = new LinkedHashMap<>();
+        // the type key of a dispatching position: a variant from the game's table has only its own fields
+        for (Shape position : positions) {
+            if (position.dispatchKey() != null) {
+                Shape field = position.fields().get(position.dispatchKey());
+                types.merge(position.dispatchKey(), field == null ? Shape.STRING : field.types, (x, y) -> x | y);
+                if (field != null) {
+                    firsts.putIfAbsent(position.dispatchKey(), field);
+                    if (field.reference != null) {
+                        references.putIfAbsent(position.dispatchKey(), field.reference);
+                    }
+                }
+            }
+        }
         Set<String> added = new HashSet<>();
         Set<String> old = new HashSet<>();
         SchemaHistory history = json.history();
@@ -555,6 +569,12 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 }
                 continue;
             }
+            if (reference.tagIds()) {
+                for (String tag : resources.tags(reference.id())) {
+                    addValue(items, tag, reference.shortName() + " tag", typed, quoted, closed);
+                }
+                continue;
+            }
             List<String> entries = reference.registry() ? json.entries(reference.id())
                     : resources.elements(reference.id());
             for (String entry : entries) {
@@ -576,6 +596,9 @@ public final class JsonLanguageSupport implements LanguageSupport {
             for (String string : strings) {
                 addValue(items, string, "value", typed, quoted, closed);
             }
+        }
+        for (String variable : textureVariables(context)) {
+            addValue(items, "#" + variable, "texture variable", typed, quoted, closed);
         }
         SymbolKind symbol = last.key() == null ? null : ComponentReferences.namedSymbol(last.key());
         if (symbol != null && inText(context.path())) {
@@ -842,7 +865,8 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 }
                 continue;
             }
-            Optional<String> target = resources.layout().path(string.value(), reference.id()).filter(project::contains);
+            String written = reference.tagIds() && !string.value().startsWith("#") ? "#" + string.value() : string.value();
+            Optional<String> target = resources.layout().path(written, reference.id()).filter(project::contains);
             if (target.isPresent()) {
                 return Optional.of(new DocumentLink(string.start(), string.end(), string.value(), target.get()));
             }
@@ -908,6 +932,30 @@ public final class JsonLanguageSupport implements LanguageSupport {
             }
         }
         return found;
+    }
+
+    /**
+     * The texture variables a model's texture position may name ({@code "#all"}): at a face's {@code texture} or a value
+     * of {@code textures}, those the open model writes (but for the string being written, and the key's own name) and
+     * those of the vanilla models its {@code parent} chain reaches. Empty elsewhere and in other files.
+     */
+    private Set<String> textureVariables(Context context) {
+        List<Step> steps = context.path();
+        boolean texture = steps.size() == 2 && "textures".equals(steps.getFirst().key());
+        boolean face = steps.size() >= 3 && "texture".equals(steps.getLast().key())
+                && "faces".equals(steps.get(steps.size() - 3).key());
+        if (!(texture || face) || !AssetKinds.ofFile(path).filter("assets/models"::equals).isPresent()) {
+            return Set.of();
+        }
+        TextureVariables.Model own = TextureVariables.of(steps.getFirst().container(), context.node());
+        Set<String> variables = new LinkedHashSet<>(own.variables());
+        if (own.parent() != null) {
+            variables.addAll(json.schema().textureVariables().inherited(own.parent()));
+        }
+        if (texture) {
+            variables.remove(steps.getLast().key());
+        }
+        return variables;
     }
 
     /** The folder below {@code assets/<namespace>/} the open file is in ({@code models}), if it has files of its type. */
@@ -976,7 +1024,9 @@ public final class JsonLanguageSupport implements LanguageSupport {
         for (int i = 0; i < path.size(); i++) {
             Step step = path.get(i);
             if (step.container() instanceof ObjectNode object) {
-                boolean ignoreType = typeValue && i == path.size() - 1;
+                // the type value itself: by the usual type keys, or the key this position's codec dispatches on
+                boolean ignoreType = typeValue && i == path.size() - 1
+                        || shapes.stream().anyMatch(shape -> step.key().equals(shape.dispatchKey()));
                 shapes = fields(objectShapes(shapes, object, ignoreType), step.key());
             } else {
                 shapes = items(shapes);

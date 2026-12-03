@@ -402,7 +402,8 @@ final class CodecAligner {
                 || (!registries.registries().containsKey(ref.kind()) && variants.containsKey(ref.kind()))) {
             return typeReference(ref);
         }
-        return new Reference(ref.kind(), registries.registries().containsKey(ref.kind()), ref.tags(), false);
+        return new Reference(ref.kind(), registries.registries().containsKey(ref.kind()), ref.tags(), false, false,
+                ref.tagIds());
     }
 
     /**

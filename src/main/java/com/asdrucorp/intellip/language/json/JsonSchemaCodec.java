@@ -24,15 +24,16 @@ import java.util.TreeMap;
  * Reads and writes a {@link JsonSchema}, so it is learned once per Minecraft version and cached next to the version's
  * reports. Compact keys: {@code n} count, {@code t} types, {@code s} strings, {@code m} many strings, {@code f} fields,
  * {@code v} variants, {@code i} items, {@code a} any value of a map, {@code r} reference as
- * {@code [id, registry, tags, strict]}, {@code g} number range as
+ * {@code [id, registry, tags, strict, extension, tagIds]}, {@code g} number range as
  * {@code [integer, min, minExclusive, max, maxExclusive]} (null bounds), {@code e} the names an enum allows. A shape reached from several places (shared by {@link ShapeInterner}) is written
  * once in {@code shared} and elsewhere as {@code {"@": index}}, so the copies learning makes are neither written nor
- * read back more than once.
+ * read back more than once. {@code models} holds each vanilla model's parent and texture variables as
+ * {@code [parent or "", variable …]}.
  */
 public final class JsonSchemaCodec {
 
     /** Bumped whenever learning changes, so caches of older builds are learned again. */
-    public static final int FORMAT = 14;
+    public static final int FORMAT = 17;
 
     private JsonSchemaCodec() {
     }
@@ -59,6 +60,17 @@ public final class JsonSchemaCodec {
         for (Map.Entry<String, Map<String, Shape>> table : tables.entrySet()) {
             writer.name(table.getKey());
             writeMap(table.getValue(), writer, ids);
+        }
+        writer.endObject();
+        writer.name("models").beginObject();
+        for (Map.Entry<String, TextureVariables.Model> model
+                : new TreeMap<>(schema.textureVariables().models()).entrySet()) {
+            writer.name(model.getKey()).beginArray();
+            writer.value(model.getValue().parent() == null ? "" : model.getValue().parent());
+            for (String variable : model.getValue().variables()) {
+                writer.value(variable);
+            }
+            writer.endArray();
         }
         writer.endObject();
         writer.endObject();
@@ -164,7 +176,7 @@ public final class JsonSchemaCodec {
         if (shape.reference != null) {
             Reference reference = shape.reference;
             writer.name("r").beginArray().value(reference.id()).value(reference.registry()).value(reference.tags())
-                    .value(reference.strict()).value(reference.extension()).endArray();
+                    .value(reference.strict()).value(reference.extension()).value(reference.tagIds()).endArray();
         }
         if (shape.range != null) {
             NumberRange range = shape.range;
@@ -217,6 +229,7 @@ public final class JsonSchemaCodec {
         Map<String, Shape> roots = new HashMap<>();
         Map<String, Map<String, Shape>> tables = new HashMap<>();
         List<Shape> shared = new ArrayList<>();
+        Map<String, TextureVariables.Model> models = new HashMap<>();
         reader.beginObject();
         while (reader.hasNext()) {
             String name = reader.nextName();
@@ -242,11 +255,27 @@ public final class JsonSchemaCodec {
                     }
                     reader.endObject();
                 }
+                case "models" -> {
+                    reader.beginObject();
+                    while (reader.hasNext()) {
+                        String id = reader.nextName();
+                        reader.beginArray();
+                        String parent = reader.nextString();
+                        List<String> variables = new ArrayList<>();
+                        while (reader.hasNext()) {
+                            variables.add(reader.nextString());
+                        }
+                        reader.endArray();
+                        models.put(id, new TextureVariables.Model(parent.isEmpty() ? null : parent, variables));
+                    }
+                    reader.endObject();
+                }
                 default -> reader.skipValue();
             }
         }
         reader.endObject();
-        return format == FORMAT ? Optional.of(new JsonSchema(roots, tables)) : Optional.empty();
+        TextureVariables textureVariables = models.isEmpty() ? TextureVariables.EMPTY : new TextureVariables(models);
+        return format == FORMAT ? Optional.of(new JsonSchema(roots, tables, textureVariables)) : Optional.empty();
     }
 
     private static Map<String, Shape> readMap(JsonReader reader, List<Shape> shared) throws IOException {
@@ -300,11 +329,12 @@ public final class JsonSchemaCodec {
                     boolean tags = reader.nextBoolean();
                     boolean strict = reader.nextBoolean();
                     boolean extension = reader.peek() == JsonToken.BOOLEAN && reader.nextBoolean();
+                    boolean tagIds = reader.peek() == JsonToken.BOOLEAN && reader.nextBoolean();
                     while (reader.peek() != JsonToken.END_ARRAY) {
                         reader.skipValue();
                     }
                     reader.endArray();
-                    shape.reference = new Reference(id, registry, tags, strict, extension);
+                    shape.reference = new Reference(id, registry, tags, strict, extension, tagIds);
                 }
                 case "g" -> {
                     reader.beginArray();

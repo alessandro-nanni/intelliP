@@ -166,10 +166,12 @@ public final class ComponentReferences {
                         }
                     }
                 }
-                case CodecType.Ref(String kind, boolean tags) -> {
+                case CodecType.Ref(String kind, boolean tags, boolean tagIds) -> {
                     if (node instanceof SnbtNode.Text id && !id.value().isBlank()
                             && (tags || !id.value().startsWith("#"))) {
-                        ids.add(new Found(id.start(), id.end(), id.value(), kind));
+                        // a tag written without '#' (TagKey.codec) links like "#tag"
+                        String value = tagIds && !id.value().startsWith("#") ? "#" + id.value() : id.value();
+                        ids.add(new Found(id.start(), id.end(), value, kind));
                     }
                 }
                 case CodecType.Plain plain when (plain.types() & Shape.STRING) != 0 && key != null

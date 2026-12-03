@@ -172,6 +172,50 @@ class CodecSchemaTest {
         assertThat(itemModifier().diagnose(text.replace("set_cuont", "set_count"))).isEmpty();
     }
 
+    /**
+     * Rule tests: a dispatch on a key of its own ({@code predicate_type} in the game, {@code rule_type} here) whose
+     * types the game registers, a type that names a tag without '#' ({@code TagKey.codec}).
+     */
+    private static JsonLanguageSupport ruleTests(String... projectFiles) {
+        CodecType.Dispatch rule = new CodecType.Dispatch("rule_type", new CodecType.Ref("minecraft:rule_test", false));
+        CodecType.Record tagMatch = record("tag_match", Map.of("tag", new CodecType.Ref("minecraft:block", false, true)));
+        CodecType.Record blockMatch = record("block_match", Map.of("block", new CodecType.Ref("minecraft:block", false)));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        builder.addCodecs(List.of(tagMatch, blockMatch), Map.of("minecraft:item_modifier", rule),
+                Map.of("minecraft:rule_test", Map.of("minecraft:tag_match", tagMatch, "minecraft:block_match", blockMatch)));
+        // learned after the codecs: split by the codec's own type key, so "note" stays with tag_match
+        builder.add("minecraft/item_modifier/a.json", JsonParser.parseString(
+                "{\"rule_type\": \"minecraft:tag_match\", \"tag\": \"minecraft:logs\", \"note\": 1}"));
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
+        return (JsonLanguageSupport) new McFunctionLanguageSupport(FallbackGrammar.grammar(), VanillaSample.RESOURCES,
+                new JsonResources(VanillaSample.REGISTRIES, schema)).withDataPackFiles(List.of(projectFiles))
+                .forFile("/p/data/demo/item_modifier/m.json");
+    }
+
+    @Test
+    void vanillaObjectsAreSplitByTheKeyTheGamesCodecDispatchesOn() {
+        assertThat(labels(ruleTests(), "{\"rule_type\": \"minecraft:tag_match\", \"|\"}")).contains("tag", "note");
+        assertThat(labels(ruleTests(), "{\"rule_type\": \"minecraft:block_match\", \"|\"}"))
+                .contains("block").doesNotContain("note", "tag");
+    }
+
+    @Test
+    void theTypeKeyAndItsValuesCompleteWhereTheGameDispatchesOnAKeyOfItsOwn() {
+        // every other key written: the type key itself is still offered, and its value lists every type
+        assertThat(labels(ruleTests(), "{\"|rule_type\": \"minecraft:block_match\", \"block\": \"x\"}")).contains("rule_type");
+        assertThat(labels(ruleTests(), "{\"rule_type\": \"|minecraft:block_match\", \"block\": \"x\"}"))
+                .contains("minecraft:tag_match", "minecraft:block_match");
+    }
+
+    @Test
+    void tagsWrittenWithoutHashCompleteAndLinkAsTags() {
+        assertThat(labels(ruleTests(), "{\"rule_type\": \"minecraft:tag_match\", \"tag\": \"|\"}"))
+                .contains("minecraft:logs").noneMatch(label -> label.startsWith("#") || label.equals("minecraft:stone"));
+        String text = "{\"rule_type\": \"minecraft:tag_match\", \"tag\": \"demo:ores\"}";
+        assertThat(ruleTests("demo/tags/block/ores.json").linkAt(text, text.indexOf("ores")))
+                .map(DocumentLink::path).contains("demo/tags/block/ores.json");
+    }
+
     @Test
     void variantTablesSurviveTheCache() throws Exception {
         JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());

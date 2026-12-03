@@ -26,6 +26,8 @@ public final class BuiltInRegistries {
     public static final Registry<Object> INT_PROVIDER_TYPE = registerBuilt(Registries.INT_PROVIDER_TYPE,
             IntProviderTypes::bootstrap);
 
+    public static final Registry<Object> RULE_TEST = registerSimple(Registries.RULE_TEST, registry -> null);
+
     private static <T> Registry<T> registerBuilt(ResourceKey<Object> key, RegistryBootstrap<T> bootstrap) {
         return new Registry<>() { };
     }

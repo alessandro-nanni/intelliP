@@ -22,7 +22,15 @@ final class Discriminators {
 
     /** The variant key of a vanilla object ({@code type=minecraft:item}), or null. */
     static String of(JsonObject object) {
-        for (String key : KEYS) {
+        return of(object, KEYS);
+    }
+
+    /**
+     * The variant key of a vanilla object by the first of {@code keys} it names a type with: {@link #KEYS}, then the
+     * keys the game's dispatching codecs use ({@code processor_type}, {@code predicate_type}).
+     */
+    static String of(JsonObject object, List<String> keys) {
+        for (String key : keys) {
             JsonElement value = object.get(key);
             if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
                 return variantKey(key, value.getAsString());

@@ -213,7 +213,7 @@ public final class ComponentCompletion {
             case CodecType.ListOf _ -> items.put("[", "list");
             case CodecType.Record _, CodecType.Dispatch _, CodecType.MapOf _, CodecType.KeyedMap _ -> items.put("{", "object");
             case CodecType.Union(List<CodecType> members) -> members.forEach(member -> values(member, key, lookup, items));
-            case CodecType.Ref(String kind, boolean _) -> lookup.ids().apply(kind).forEach(id -> items.put(id, kind));
+            case CodecType.Ref(String kind, boolean _, boolean _) -> lookup.ids().apply(kind).forEach(id -> items.put(id, kind));
             case CodecType.Plain plain when (plain.types() & Shape.BOOLEAN) != 0 -> {
                 items.put("true", "boolean");
                 items.put("false", "boolean");
@@ -237,7 +237,7 @@ public final class ComponentCompletion {
             case CodecType.ListOf(CodecType element) -> element instanceof CodecType.Text ? "list of text components" : "list";
             case CodecType.Record _, CodecType.MapOf _, CodecType.KeyedMap _ -> "object";
             case CodecType.Dispatch(String key, CodecType _) -> "object with " + key;
-            case CodecType.Ref(String kind, boolean _) -> kind + " id";
+            case CodecType.Ref(String kind, boolean _, boolean _) -> kind + " id";
             case CodecType.Union(List<CodecType> members) -> members.stream().map(ComponentCompletion::describe).distinct()
                     .reduce((a, b) -> a + " | " + b).orElse("");
             case CodecType.Plain plain when !plain.values().isEmpty() -> String.join(" | ", plain.values());

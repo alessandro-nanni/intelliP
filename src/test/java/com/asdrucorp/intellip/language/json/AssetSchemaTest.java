@@ -25,7 +25,10 @@ class AssetSchemaTest {
             "minecraft/models/item/diamond.json", "{\"parent\": \"minecraft:item/generated\", \"textures\": {\"layer0\": \"minecraft:item/diamond\"}}",
             "minecraft/items/stick.json", "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"minecraft:item/stick\"}}",
             "minecraft/items/diamond.json", "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"minecraft:item/diamond\"}}",
-            "minecraft/font/default.json", "{\"providers\": [{\"type\": \"bitmap\", \"file\": \"minecraft:font/ascii.png\", \"chars\": [\"a\"]}]}");
+            "minecraft/font/default.json", "{\"providers\": [{\"type\": \"bitmap\", \"file\": \"minecraft:font/ascii.png\", \"chars\": [\"a\"]}]}",
+            // a template names variables its children define; a child names those of its own
+            "minecraft/models/block/cube.json", "{\"textures\": {\"particle\": \"#north\"}, \"elements\": [{\"faces\": {\"down\": {\"texture\": \"#down\"}, \"north\": {\"texture\": \"#north\"}}}]}",
+            "minecraft/models/block/cube_all.json", "{\"parent\": \"block/cube\", \"textures\": {\"down\": \"#all\", \"north\": \"#all\"}}");
 
     private static final DataPackContents VANILLA_FILES = DataPackContents.of(List.of(
             "minecraft/models/item/generated.json", "minecraft/models/item/stick.json", "minecraft/models/item/diamond.json",
@@ -34,7 +37,12 @@ class AssetSchemaTest {
             "minecraft/font/default.json"));
 
     private static McFunctionLanguageSupport languages() {
-        CodecType.Dispatch itemModel = new CodecType.Dispatch("type", new CodecType.Ref("mapper:item_models", false));
+        return languages("mapper:item_models");
+    }
+
+    /** @param itemModelTypes where the game keeps item model types: an id mapper, or a client registry since 26.4 */
+    private static McFunctionLanguageSupport languages(String itemModelTypes) {
+        CodecType.Dispatch itemModel = new CodecType.Dispatch("type", new CodecType.Ref(itemModelTypes, false));
         CodecType.Record model = new CodecType.Record("model");
         model.fields().put("model", new CodecType.Ref("assets/models", false));
         CodecType.Record clientItem = new CodecType.Record("client_item");
@@ -42,7 +50,7 @@ class AssetSchemaTest {
         JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
         VANILLA.forEach((path, json) -> builder.addAsset(path, JsonParser.parseString(json)));
         builder.addCodecs(List.of(model, clientItem), Map.of(),
-                Map.of("mapper:item_models", Map.of("minecraft:model", model, "minecraft:empty", new CodecType.Record("empty"))),
+                Map.of(itemModelTypes, Map.of("minecraft:model", model, "minecraft:empty", new CodecType.Record("empty"))),
                 Map.of("items", clientItem));
         JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES, VANILLA_FILES);
         return new McFunctionLanguageSupport(FallbackGrammar.grammar(), VanillaSample.RESOURCES,
@@ -103,6 +111,46 @@ class AssetSchemaTest {
                 .containsExactly("Unknown item_models 'minecraft:modle', did you mean 'minecraft:model'?");
         assertThat(labels(file(item, "demo/models/item/wand.json"),
                 "{\"model\": {\"type\": \"minecraft:model\", \"model\": \"demo:|\"}}")).containsExactly("demo:item/wand");
+    }
+
+    @Test
+    void itemModelTypesInAClientRegistryComplete() {
+        LanguageSupport item = languages("minecraft:item_model_type").forFile("/p/assets/demo/items/wand.json");
+
+        assertThat(labels(item, "{\"model\": {\"type\": \"|\"}}")).containsExactly("minecraft:empty", "minecraft:model");
+    }
+
+    @Test
+    void textureVariablesComeFromTheModelAndItsParents() {
+        String model = "/p/assets/demo/models/block/lamp.json";
+
+        // a face: the model's own variables and those of every vanilla parent
+        assertThat(labels(file(model), "{\"parent\": \"minecraft:block/cube_all\", \"textures\": {\"glow\": \"demo:block/glow\"},"
+                + " \"elements\": [{\"faces\": {\"up\": {\"texture\": \"|\"}}}]}"))
+                .contains("#glow", "#all", "#down", "#north", "#particle");
+        // a value of textures: not the key itself, nor the string being written
+        assertThat(labels(file(model), "{\"parent\": \"block/cube\", \"textures\": {\"down\": \"#|\", \"side\": \"x\"}}"))
+                .contains("#north", "#particle", "#side").doesNotContain("#down");
+        // elsewhere, and in other kinds of file, none
+        assertThat(labels(file(model), "{\"parent\": \"block/cube\", \"textures\": {\"side\": \"x\"}, \"gui_light\": \"|\"}"))
+                .noneMatch(label -> label.startsWith("#"));
+        assertThat(labels(file("/p/assets/demo/items/lamp.json"), "{\"model\": {\"model\": \"|\"}}"))
+                .noneMatch(label -> label.startsWith("#"));
+    }
+
+    @Test
+    void textureVariablesAreCached() throws Exception {
+        TextureVariables.Model variables = TextureVariables.of(JsonParser.parseString(VANILLA.get("minecraft/models/block/cube_all.json")));
+        assertThat(variables.parent()).isEqualTo("minecraft:block/cube");
+        assertThat(variables.variables()).containsExactly("down", "all", "north");
+
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VANILLA.forEach((path, json) -> builder.addAsset(path, JsonParser.parseString(json)));
+        java.io.StringWriter out = new java.io.StringWriter();
+        JsonSchemaCodec.write(builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES, VANILLA_FILES), out);
+        JsonSchema read = JsonSchemaCodec.read(new java.io.StringReader(out.toString())).orElseThrow();
+        assertThat(read.textureVariables().inherited("block/cube_all"))
+                .containsExactly("down", "all", "north", "particle");
     }
 
     @Test

@@ -829,7 +829,7 @@ public final class GameNbt {
                 yield compound;
             }
             case CodecType.Text _ -> NbtType.TEXT;
-            case CodecType.Ref(String kind, boolean _) -> new NbtType.Ref(kind);
+            case CodecType.Ref(String kind, boolean _, boolean _) -> new NbtType.Ref(kind);
             case CodecType.ListOf(CodecType element) -> new NbtType.ListOf(convert(element, depth + 1), false);
             case CodecType.MapOf(CodecType value) -> new NbtType.MapOf(convert(value, depth + 1));
             case CodecType.KeyedMap _ -> new NbtType.MapOf(NbtType.ANY);

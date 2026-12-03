@@ -489,6 +489,9 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
             throws IOException {
         long started = System.nanoTime();
         JsonSchemaBuilder builder = new JsonSchemaBuilder(resources.layout());
+        // codecs first: the keys their dispatches use split the vanilla objects learned below into types
+        GameCodecs.Result codecs = GameCodecs.read(classes);
+        builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants(), codecs.folders());
         VanillaDataPack.readJsonFiles(versionDir, (path, content) -> {
             try {
                 builder.add(path, JsonParser.parseReader(new InputStreamReader(content, StandardCharsets.UTF_8)));
@@ -504,8 +507,6 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
                 log.debug("Skipping unreadable vanilla asset {}", path, e);
             }
         });
-        GameCodecs.Result codecs = GameCodecs.read(classes);
-        builder.addCodecs(codecs.records(), codecs.roots(), codecs.variants(), codecs.folders());
         ComponentInfo.JsonCodecs text = components.jsonCodecs();
         if (text != null) {
             builder.addTextComponents(text.text(), text.variants());
