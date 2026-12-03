@@ -57,6 +57,7 @@ class ProjectGeneratorTest {
                 """);
         assertThat(root.resolve("resourcepack/assets/graph/lang/en_us.json")).isRegularFile();
         assertThat(root.resolve(".gitignore")).isRegularFile();
+        assertThat(root.resolve(".github/workflows/packs.yml")).isRegularFile();
     }
 
     @Test

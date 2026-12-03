@@ -3,6 +3,7 @@ package com.asdrucorp.intellip.ui;
 import com.asdrucorp.intellip.presenter.BlockbenchView;
 import com.asdrucorp.intellip.presenter.ConsoleView;
 import com.asdrucorp.intellip.presenter.EditorTabsView;
+import com.asdrucorp.intellip.presenter.GitView;
 import com.asdrucorp.intellip.presenter.MainView;
 import com.asdrucorp.intellip.presenter.MisodeView;
 import com.asdrucorp.intellip.presenter.NewProjectView;
@@ -18,6 +19,7 @@ import com.asdrucorp.intellip.ui.blockbench.BlockbenchPanel;
 import com.asdrucorp.intellip.ui.console.ConsolePanel;
 import com.asdrucorp.intellip.ui.editor.EditorTabsPanel;
 import com.asdrucorp.intellip.ui.explorer.ProjectTreePanel;
+import com.asdrucorp.intellip.ui.git.GitPanel;
 import com.asdrucorp.intellip.ui.lang.TranslationPanel;
 import com.asdrucorp.intellip.ui.misode.MisodePanel;
 import com.asdrucorp.intellip.ui.search.SearchDialog;
@@ -78,6 +80,14 @@ public class MainFrame extends JFrame implements MainView {
     private final ProjectTreePanel projectTree;
     private final JSplitPane split;
     private final ConsolePanel console;
+    private final GitPanel git;
+    /** The bottom tool windows (Minecraft Log, Git) as cards: one shows at a time, like in JetBrains IDEs. */
+    private final CardLayout toolLayout = new CardLayout();
+    private final JPanel toolWindows = new JPanel(toolLayout);
+    private static final String LOG_WINDOW = "log";
+    private static final String GIT_WINDOW = "git";
+    /** The tool window showing, or null while none does. */
+    private String shownTool;
     private final JSplitPane consoleSplit;
     private final MisodePanel misode;
     private final BlockbenchPanel blockbench;
@@ -110,6 +120,8 @@ public class MainFrame extends JFrame implements MainView {
     private final JCheckBoxMenuItem projectItem = new JCheckBoxMenuItem("Project", true);
     private final JCheckBoxMenuItem consoleItem = new JCheckBoxMenuItem("Minecraft Log", false);
     private final JToggleButton consoleButton = new JToggleButton("Minecraft Log");
+    private final JCheckBoxMenuItem gitItem = new JCheckBoxMenuItem("Git", false);
+    private final JToggleButton gitButton = new JToggleButton("Git");
     private int sidebarWidth = 260;
     private int consoleHeight = 260;
     private final JLabel backgroundStatus = new JLabel();
@@ -140,18 +152,21 @@ public class MainFrame extends JFrame implements MainView {
                 .toList();
     }
 
-    public MainFrame(EditorTabsPanel editors, ProjectTreePanel projectTree, ConsolePanel console, MisodePanel misode,
-                     BlockbenchPanel blockbench, TranslationPanel translations, SettingsPanel settings) {
+    public MainFrame(EditorTabsPanel editors, ProjectTreePanel projectTree, ConsolePanel console, GitPanel git,
+                     MisodePanel misode, BlockbenchPanel blockbench, TranslationPanel translations,
+                     SettingsPanel settings) {
         super("intelliP");
         this.editors = editors;
         this.settings = settings;
         this.translations = translations;
         this.projectTree = projectTree;
         this.console = console;
+        this.git = git;
         this.misode = misode;
         this.blockbench = blockbench;
         setIconImages(appIcons());
-        console.setVisibilityHandlers(() -> setConsoleVisible(true), () -> setConsoleVisible(false));
+        console.setVisibilityHandlers(() -> setToolWindow(LOG_WINDOW, true), () -> setToolWindow(LOG_WINDOW, false));
+        git.setVisibilityHandlers(() -> setToolWindow(GIT_WINDOW, true), () -> setToolWindow(GIT_WINDOW, false));
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
@@ -201,12 +216,15 @@ public class MainFrame extends JFrame implements MainView {
         split.setResizeWeight(0);
         split.setDividerLocation(sidebarWidth);
 
-        // The bottom tool window: hidden until a running game is detected or the user opens it.
-        consoleSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, split, console);
+        // The bottom tool windows: hidden until a running game is detected or the user opens one.
+        toolWindows.add(console, LOG_WINDOW);
+        toolWindows.add(git, GIT_WINDOW);
+        toolWindows.setMinimumSize(new Dimension(200, 80));
+        consoleSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, split, toolWindows);
         consoleSplit.setBorder(BorderFactory.createEmptyBorder());
         consoleSplit.setContinuousLayout(true);
         consoleSplit.setResizeWeight(1);
-        console.setVisible(false);
+        toolWindows.setVisible(false);
 
         JPanel content = new JPanel(new BorderLayout());
         content.add(consoleSplit, BorderLayout.CENTER);
@@ -258,9 +276,24 @@ public class MainFrame extends JFrame implements MainView {
         themeMenu.add(intellijDarkItem);
         themeMenu.add(intellijItem);
         view.add(keyed(projectItem, KeyAction.TOGGLE_PROJECT, () -> setSidebarVisible(projectItem.isSelected())));
-        view.add(keyed(consoleItem, KeyAction.TOGGLE_LOG, () -> setConsoleVisible(consoleItem.isSelected())));
+        view.add(keyed(consoleItem, KeyAction.TOGGLE_LOG, () -> setToolWindow(LOG_WINDOW, consoleItem.isSelected())));
+        view.add(keyed(gitItem, KeyAction.TOGGLE_GIT, () -> setToolWindow(GIT_WINDOW, gitItem.isSelected())));
         view.addSeparator();
         view.add(themeMenu);
+
+        JMenu gitMenu = new JMenu("Git");
+        gitMenu.setMnemonic('G');
+        gitMenu.add(keyed(new JMenuItem("Commit…"), KeyAction.GIT_COMMIT, () -> git.perform(GitPanel.Action.COMMIT)));
+        gitMenu.add(keyed(new JMenuItem("Push"), KeyAction.GIT_PUSH, () -> git.perform(GitPanel.Action.PUSH)));
+        gitMenu.add(keyed(new JMenuItem("Pull"), KeyAction.GIT_PULL, () -> git.perform(GitPanel.Action.PULL)));
+        gitMenu.add(plain("Fetch", () -> git.perform(GitPanel.Action.FETCH)));
+        gitMenu.addSeparator();
+        gitMenu.add(plain("New Branch…", () -> git.perform(GitPanel.Action.NEW_BRANCH)));
+        gitMenu.add(plain("New Release…", () -> git.perform(GitPanel.Action.NEW_RELEASE)));
+        gitMenu.add(plain("Set Up Release Workflow", () -> git.perform(GitPanel.Action.SET_UP_WORKFLOW)));
+        gitMenu.addSeparator();
+        gitMenu.add(plain("Initialize Repository", () -> git.perform(GitPanel.Action.INIT)));
+        gitMenu.add(plain("Refresh", () -> git.perform(GitPanel.Action.REFRESH)));
 
         JMenu window = new JMenu("Window");
         window.setMnemonic('W');
@@ -283,6 +316,7 @@ public class MainFrame extends JFrame implements MainView {
         bar.add(edit);
         bar.add(view);
         bar.add(code);
+        bar.add(gitMenu);
         bar.add(window);
         // Glue makes the embedded menu bar fill the title bar: what follows sits at the right, next to the window buttons.
         bar.add(Box.createGlue());
@@ -292,6 +326,12 @@ public class MainFrame extends JFrame implements MainView {
         gear.addActionListener(_ -> listener.onSettingsRequested());
         bar.add(gear);
         return bar;
+    }
+
+    private static JMenuItem plain(String label, Runnable action) {
+        JMenuItem item = new JMenuItem(label);
+        item.addActionListener(_ -> action.run());
+        return item;
     }
 
     /** {@code item} running {@code action}, its accelerator taken from the keymap ({@link #applyKeymap}). */
@@ -311,8 +351,12 @@ public class MainFrame extends JFrame implements MainView {
         left.setOpaque(false);
         consoleButton.setFocusable(false);
         consoleButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
-        consoleButton.addActionListener(_ -> setConsoleVisible(consoleButton.isSelected()));
+        consoleButton.addActionListener(_ -> setToolWindow(LOG_WINDOW, consoleButton.isSelected()));
         left.add(consoleButton);
+        gitButton.setFocusable(false);
+        gitButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+        gitButton.addActionListener(_ -> setToolWindow(GIT_WINDOW, gitButton.isSelected()));
+        left.add(gitButton);
         progress.setIndeterminate(true);
         progress.setPreferredSize(new Dimension(90, 6));
         progress.setVisible(false);
@@ -322,6 +366,7 @@ public class MainFrame extends JFrame implements MainView {
         JPanel right = new JPanel();
         right.setOpaque(false);
         right.setLayout(new BoxLayout(right, BoxLayout.X_AXIS));
+        right.add(git.branchWidget());
         for (JLabel label : new JLabel[]{problems, grammar, caret}) {
             label.setHorizontalAlignment(SwingConstants.RIGHT);
             right.add(Box.createHorizontalStrut(10));
@@ -360,6 +405,11 @@ public class MainFrame extends JFrame implements MainView {
     @Override
     public ConsoleView console() {
         return console;
+    }
+
+    @Override
+    public GitView git() {
+        return git;
     }
 
     @Override
@@ -499,20 +549,28 @@ public class MainFrame extends JFrame implements MainView {
         }
     }
 
-    /** Shows or hides the Minecraft log tool window, remembering its height. Presentation only. */
-    private void setConsoleVisible(boolean visible) {
-        consoleItem.setSelected(visible);
-        consoleButton.setSelected(visible);
-        if (visible == console.isVisible()) {
-            return;
-        }
-        if (!visible) {
-            consoleHeight = consoleSplit.getHeight() - consoleSplit.getDividerLocation();
-        }
-        console.setVisible(visible);
+    /**
+     * Shows a bottom tool window ({@link #LOG_WINDOW}, {@link #GIT_WINDOW}) in place of the other, or hides it,
+     * remembering the height. Presentation only.
+     */
+    private void setToolWindow(String card, boolean visible) {
         if (visible) {
-            consoleSplit.setDividerLocation(Math.max(120, consoleSplit.getHeight() - consoleHeight));
+            boolean wasHidden = !toolWindows.isVisible();
+            shownTool = card;
+            toolLayout.show(toolWindows, card);
+            if (wasHidden) {
+                toolWindows.setVisible(true);
+                consoleSplit.setDividerLocation(Math.max(120, consoleSplit.getHeight() - consoleHeight));
+            }
+        } else if (card.equals(shownTool)) {
+            consoleHeight = consoleSplit.getHeight() - consoleSplit.getDividerLocation();
+            toolWindows.setVisible(false);
+            shownTool = null;
         }
+        consoleItem.setSelected(LOG_WINDOW.equals(shownTool));
+        consoleButton.setSelected(LOG_WINDOW.equals(shownTool));
+        gitItem.setSelected(GIT_WINDOW.equals(shownTool));
+        gitButton.setSelected(GIT_WINDOW.equals(shownTool));
     }
 
     @Override
@@ -590,6 +648,7 @@ public class MainFrame extends JFrame implements MainView {
         theme = newTheme;
         editors.applyTheme(newTheme);
         console.applyTheme(newTheme);
+        git.applyTheme(newTheme);
         misode.applyTheme(newTheme);
         blockbench.applyTheme(newTheme);
         translations.applyTheme(newTheme);
@@ -609,6 +668,7 @@ public class MainFrame extends JFrame implements MainView {
         keyedItems.forEach((action, item) -> item.setAccelerator(KeyBindings.stroke(action)));
         gear.setToolTipText(KeyBindings.withShortcut("Settings", KeyAction.SETTINGS));
         consoleButton.setToolTipText(KeyBindings.withShortcut("Minecraft Log", KeyAction.TOGGLE_LOG));
+        gitButton.setToolTipText(KeyBindings.withShortcut("Git", KeyAction.TOGGLE_GIT));
     }
 
     @Override

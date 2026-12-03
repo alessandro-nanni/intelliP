@@ -411,6 +411,58 @@ public class EditorPresenter implements EditorTabsView.Listener {
         return target;
     }
 
+    /** Saves every modified tab, as leaving it would. Returns false if one could not be saved. Must be called on the UI thread. */
+    public boolean saveAll() {
+        boolean saved = true;
+        for (Document document : List.copyOf(documents)) {
+            if (!document.deleted) {
+                saved &= saveQuietly(document);
+            }
+        }
+        return saved;
+    }
+
+    /**
+     * Reads open files again after something else rewrote them on disk (a git checkout, pull or rollback), as the
+     * smallest edit so carets stay. Tabs with unsaved edits keep them; a file that is gone is marked deleted, one that
+     * is back is not any more. Must be called on the UI thread.
+     */
+    public void reloadFromDisk() {
+        for (Document document : List.copyOf(documents)) {
+            Path file = document.file;
+            if (file == null || document.modified()) {
+                continue;
+            }
+            if (!Files.isRegularFile(file)) {
+                if (!document.deleted) {
+                    fileDeleted(file);
+                }
+                continue;
+            }
+            if (document.deleted) {
+                document.deleted = false;
+                document.showTab();
+            }
+            if (document.image != null) {
+                reloadIfChanged(document);
+                continue;
+            }
+            String disk;
+            try {
+                disk = readText(file);
+            } catch (IOException e) {
+                messageObserver.accept("Could not reload " + document.title() + ": " + e.getMessage());
+                continue;
+            }
+            if (!disk.equals(document.text)) {
+                String old = document.text;
+                document.savedText = disk;
+                JsonSync.edit(old, disk)
+                        .ifPresent(edit -> document.view.replaceRange(edit.start(), edit.end(), edit.replacement()));
+            }
+        }
+    }
+
     /** Saves {@code document} if modified; reports a failure and returns false. */
     private boolean saveQuietly(Document document) {
         if (!document.modified()) {

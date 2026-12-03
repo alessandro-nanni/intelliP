@@ -31,6 +31,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
     private final NewProjectPresenter newProjectPresenter;
     private final ProjectTreePresenter projectTreePresenter;
     private final ConsolePresenter consolePresenter;
+    private final GitPresenter gitPresenter;
     private final MisodePresenter misodePresenter;
     private final BlockbenchPresenter blockbenchPresenter;
     private final TranslationPresenter translationPresenter;
@@ -52,6 +53,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
 
     public MainPresenter(EditorPresenter editorPresenter, NewProjectPresenter newProjectPresenter,
                          ProjectTreePresenter projectTreePresenter, ConsolePresenter consolePresenter,
+                         GitPresenter gitPresenter,
                          MisodePresenter misodePresenter, BlockbenchPresenter blockbenchPresenter,
                          TranslationPresenter translationPresenter,
                          SettingsPresenter settingsPresenter, ProjectSettingsPresenter projectSettingsPresenter,
@@ -62,6 +64,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         this.newProjectPresenter = newProjectPresenter;
         this.projectTreePresenter = projectTreePresenter;
         this.consolePresenter = consolePresenter;
+        this.gitPresenter = gitPresenter;
         this.misodePresenter = misodePresenter;
         this.blockbenchPresenter = blockbenchPresenter;
         this.translationPresenter = translationPresenter;
@@ -253,7 +256,10 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         });
         editorPresenter.setTextObserver(symbolIndexer::documentChanged);
         symbolIndexer.setListener(editorPresenter::setSymbols);
-        dataPackIndexer.setScanListener(symbolIndexer::projectScanned);
+        dataPackIndexer.setScanListener((dataPacks, files) -> {
+            symbolIndexer.projectScanned(dataPacks, files);
+            gitPresenter.refreshSoon();
+        });
         symbolIndexer.setResourcePacks(dataPackIndexer::resourcePacks);
         editorPresenter.attach(view.editors());
         dataPackIndexer.setListener(files -> {
@@ -267,6 +273,27 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         projectTreePresenter.attach(view.projectTree(), this);
         consolePresenter.setLinkObserver(this::openConsoleLink);
         consolePresenter.attach(view.console());
+        gitPresenter.attach(view.git(), new GitPresenter.Host() {
+            @Override
+            public boolean saveAll() {
+                return editorPresenter.saveAll();
+            }
+
+            @Override
+            public void filesChanged() {
+                editorPresenter.reloadFromDisk();
+            }
+
+            @Override
+            public void openFile(Path file) {
+                MainPresenter.this.openFile(file, true);
+            }
+
+            @Override
+            public void showStatus(String message, boolean busy) {
+                view.setBackgroundStatus(message, busy);
+            }
+        });
         view.open();
         view.setRecentProjects(recentFolders.list());
         if (reopenLast) {
@@ -375,6 +402,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         dataPackIndexer.open(folder);
         misodePresenter.setProject(folder);
         projectSettingsPresenter.projectOpened(folder);
+        gitPresenter.projectOpened(folder);
         recentFolders.opened(folder);
         view.setRecentProjects(recentFolders.list());
         view.setBackgroundStatus("Opened " + folder, false);
@@ -520,6 +548,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             Optional<Path> saved = editorPresenter.save();
             view.setBackgroundStatus(saved.map(path -> "Saved " + path.getFileName())
                     .orElse("Nothing to save: no file is open"), false);
+            gitPresenter.refreshSoon();
         } catch (IOException e) {
             view.setBackgroundStatus("Could not save: " + e.getMessage(), false);
         }
@@ -532,6 +561,7 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         dataPackIndexer.open(created.root());
         misodePresenter.setProject(created.root());
         projectSettingsPresenter.projectOpened(created.root());
+        gitPresenter.projectOpened(created.root());
         recentFolders.opened(created.root());
         try {
             editorPresenter.openFile(created.mainFunction());

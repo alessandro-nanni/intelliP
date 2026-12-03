@@ -4,7 +4,8 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ## Missing features
 
-- [ ] **Basic git integration** `Opus`
+- [x] **Basic git integration** `Opus`
+  - [ ] Colored files and folder that contain uncommited changes
 - [ ] Structure previewer
 - [ ] Ogg sound player
 

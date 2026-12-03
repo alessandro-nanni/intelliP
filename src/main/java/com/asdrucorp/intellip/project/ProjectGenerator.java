@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.project;
 
+import com.asdrucorp.intellip.git.ReleaseWorkflow;
 import com.google.gson.Gson;
 
 import java.io.IOException;
@@ -10,7 +11,8 @@ import java.util.stream.Stream;
 /**
  * Writes a new project's files: {@code pack.mcmeta} files, a {@code load}/{@code tick} function pair hooked into
  * the {@code #minecraft:load}/{@code #minecraft:tick} tags, the project's settings ({@code .intellip/project.json}:
- * its version and test world) and a {@code .gitignore} when git is enabled.
+ * its version and test world) and a {@code .gitignore} and the release workflow
+ * ({@link ReleaseWorkflow}) when git is enabled.
  * Folder names follow the target pack format ({@code function/} since 1.21, {@code functions/} before).
  */
 public final class ProjectGenerator {
@@ -75,6 +77,7 @@ public final class ProjectGenerator {
         }
         if (spec.git()) {
             write(spec.root().resolve(".gitignore"), GITIGNORE);
+            ReleaseWorkflow.write(spec.root());
         }
         ProjectSettingsStore.save(spec.root(), new ProjectSettings(spec.minecraftVersion(), spec.testWorld()));
         return load;

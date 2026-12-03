@@ -48,6 +48,9 @@ public interface MainView {
     /** The Minecraft log tool window. */
     ConsoleView console();
 
+    /** The Git tool window. */
+    GitView git();
+
     /** misode, next to or instead of the editor. */
     MisodeView misode();
 
