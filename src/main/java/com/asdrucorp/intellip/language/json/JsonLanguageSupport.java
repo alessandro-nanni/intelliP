@@ -548,6 +548,32 @@ public final class JsonLanguageSupport implements LanguageSupport {
         return items;
     }
 
+    /**
+     * A learned folder template with its enclosing keys filled in: {@code textures/entity/equipment/{1}} at
+     * {@code layers.humanoid[].texture} is {@code textures/entity/equipment/humanoid}; {@code {0}} is the value's own key.
+     * Null when a key is missing or is no plain folder name.
+     */
+    static String filledIn(String template, List<Step> path) {
+        List<String> keys = new ArrayList<>();
+        for (int i = path.size() - 1; i >= 0; i--) {
+            if (path.get(i).key() != null) {
+                keys.add(path.get(i).key());
+            }
+        }
+        StringBuilder folder = new StringBuilder();
+        for (String part : template.split("/")) {
+            if (part.startsWith("{") && part.endsWith("}")) {
+                int index = Integer.parseInt(part.substring(1, part.length() - 1));
+                if (index >= keys.size() || !keys.get(index).matches("[a-z0-9_.-]+")) {
+                    return null;
+                }
+                part = keys.get(index);
+            }
+            folder.append(folder.isEmpty() ? "" : "/").append(part);
+        }
+        return folder.toString();
+    }
+
     /** The block a blockstates file is for: {@code assets/demo/blockstates/lamp.json} is {@code demo:lamp}. */
     private String blockstatesBlock() {
         if (path == null || !AssetKinds.ofFile(path).filter("assets/blockstates"::equals).isPresent()) {
@@ -654,6 +680,12 @@ public final class JsonLanguageSupport implements LanguageSupport {
         Map<String, CompletionItem> items = new LinkedHashMap<>();
         for (Reference reference : references) {
             String assetFolder = AssetKinds.folder(reference.id());
+            if (assetFolder != null && assetFolder.contains("{")) {
+                assetFolder = filledIn(assetFolder, context.path());
+                if (assetFolder == null) {
+                    continue;
+                }
+            }
             if (assetFolder != null) {
                 // a resource pack file: the project's first, then the client jar's
                 for (String id : reference.extension() ? assets.fileIds(assetFolder) : assets.ids(assetFolder)) {
@@ -688,7 +720,10 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 addValue(items, id, folder.name() + " · resource pack", typed, quoted, closed);
             }
         }
-        if (references.isEmpty() && folder == null) {
+        // a folder guessed from the keys around ("texture" in a .mcmeta) does not hide names vanilla writes that are
+        // no file ids at all ("mipmap_strategy": "mean")
+        boolean fileLike = strings.stream().anyMatch(string -> string.contains(":") || string.contains("/"));
+        if (references.isEmpty() && (folder == null || !fileLike)) {
             for (String string : strings) {
                 addValue(items, string, "value", typed, quoted, closed);
             }
@@ -950,6 +985,12 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 continue;
             }
             String assetFolder = AssetKinds.folder(reference.id());
+            if (assetFolder != null && assetFolder.contains("{")) {
+                assetFolder = filledIn(assetFolder, path);
+                if (assetFolder == null) {
+                    continue;
+                }
+            }
             if (assetFolder != null && !string.value().startsWith("#")) {
                 String normalized = RegistryData.normalize(string.value());
                 Optional<String> asset = reference.extension()

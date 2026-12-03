@@ -62,39 +62,25 @@ json-key: assets/lang * | free-form | translation keys are free names
 json-value: assets/lang * | free-form | translated texts
 json-key: minecraft:advancement criteria.* [no keys offered] | free-form | criterion names are free
 json-value: minecraft:advancement requirements[][] [no suggestions] | bug | requirements name the file's own criteria, which could be offered
-json-key: assets (root).* [no keys offered] | bug | files at a namespace's root (sounds.json, regional_compliancies.json, gpu_warnlist.json) have no kind and no schema
-json-key: assets *[].* [no keys offered] | bug | files at a namespace's root have no kind and no schema
-json-value: assets *[]* [no suggestions] | bug | files at a namespace's root have no kind and no schema
 json-key: assets/blockstates variants.* [no keys offered] | by-design | item frame blockstates (map=true/false): item frames are entities, blocks.json has no states for them
-json-value: assets/models elements[].faces.*.texture [not among suggestions] | by-design | a variable named once (a template leaves it to its children) has nothing to offer; 'all' without '#' is the game's lenient form
 json-value: assets/models textures.* [not among suggestions] | bug | namespace-less or atlas-generated ids (trims/items/…, missingno) are not offered; '#var' named once (left to children) has nothing to offer
 json-value: assets/models parent [not among suggestions] | by-design | builtin/generated is built in, not a file
 json-value: assets/items model*.when* [not among suggestions] | bug | select case values depend on the select's property; not offered
 json-value: assets/items model*.texture [not among suggestions] | bug | special model textures (textures/entity/…) are not offered
-json-value: assets/items model*.pose [not among suggestions] | bug | special model enum fields not offered
-json-value: assets/items model*.kind [not among suggestions] | bug | special model enum fields not offered
-json-value: assets/items model*.color [not among suggestions] | bug | special model enum fields not offered
-json-value: assets/items model*.block_state_property [not among suggestions] | bug | block state property names not offered here
-json-value: assets/items model*.pattern [not among suggestions] | free-form | a date pattern
-json-value: assets/items model*.source [not among suggestions] | bug | enum field not offered
-json-value: assets/items model*.target [not among suggestions] | bug | enum field not offered
-json-value: assets/equipment layers.*.texture [not among suggestions] | bug | equipment layer textures (textures/entity/equipment/<layer>/…) not offered
-json-value: assets/particles textures[] [not among suggestions] | bug | particle textures (textures/particle/…) not offered
 json-value: assets/texts * | free-form | credits text
 json-value: assets/font providers[].chars[] [no suggestions] | free-form | glyph rows
 json-value: minecraft:worldgen/structure pool_aliases* [not among suggestions] | free-form | alias names need not be files
 json-value: *item_name.translate [not among suggestions] | bug | translation keys are not offered from the lang files
-json-value: minecraft:enchantment effects.minecraft:equipment_drops[]* [not among suggestions] | bug | enchantment target enum ('attacker') not offered
 
 # -------------------------------------------------------------------------------------------------- JSON links
 json-link: assets/items model.cases[].when | by-design | case values depend on the property; ids here (trim materials) only look like files
 json-link: minecraft:advancement requirements[][] | free-form | criterion names that happen to equal biome ids
 json-link: assets/items model.tints[].type | by-design | a tint type id that happens to equal a feature file
 json-link: assets/post_effect passes[]* | free-form | internal target names that happen to equal the file's name
-json-link: assets/equipment layers.*.texture | bug | equipment layer textures (textures/entity/equipment/<layer>/…) not linked
-json-link: assets/items model*.texture | bug | special model textures not linked
-json-link: assets/particles textures[] | bug | particle textures not linked
-json-link: assets/waypoint_style sprites[] | bug | waypoint sprites (textures/gui/sprites/hud/locator_bar_dot/…) not linked
+json-link: assets/equipment layers.*.texture | by-design | the IDE links the layer texture (textures/entity/equipment/<layer>/…); the audit only knows same-named files of other kinds
+json-link: assets/items model*.texture | by-design | the IDE links the special model texture (textures/entity/…); the audit only knows same-named files of other kinds
+json-link: assets/particles textures[] | by-design | the IDE links textures/particle/…; the audit only knows same-named files of other kinds
+json-link: assets/waypoint_style sprites[] | by-design | the IDE links textures/gui/sprites/hud/locator_bar_dot/…; the audit only knows same-named files of other kinds
 
 # ------------------------------------------------------------------------------------------------ codec fields
 codec-field: * | bug | field of a record reachable from a pack file is missing from the schema shape matching its record best; check one by one (some may be the audit pairing the record with the wrong shape)
@@ -114,5 +100,3 @@ file-kind: assets/textures .png [no language] | by-design | opened by the PNG ed
 file-kind: data/structure .nbt [no language] | by-design | binary structure files: no editor
 file-kind: assets/shaders * [no language] | by-design | GLSL shaders: no language support
 file-kind: assets/texts .txt [no language] | free-form | plain text (credits, splashes)
-file-kind: assets/textures .mcmeta [JSON without schema] | bug | texture .mcmeta (animation, gui scaling) has no learned schema
-file-kind: assets/(namespace root) .json [JSON without schema] | bug | files at a namespace's root (sounds.json …) have no kind and no schema

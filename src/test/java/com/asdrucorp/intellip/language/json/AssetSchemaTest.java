@@ -71,7 +71,10 @@ class AssetSchemaTest {
         assertThat(AssetKinds.ofAssetPath("minecraft/models/block/stone.json")).contains("assets/models");
         assertThat(AssetKinds.ofFile("C:\\p\\resourcepack\\assets\\demo\\items\\wand.json")).contains("assets/items");
         assertThat(AssetKinds.ofFile("/p/data/demo/loot_table/a.json")).isEmpty();
-        assertThat(AssetKinds.ofAssetPath("minecraft/gpu_warnlist.json")).isEmpty();
+        assertThat(AssetKinds.ofAssetPath("minecraft/gpu_warnlist.json")).contains("assets/gpu_warnlist.json");
+        assertThat(AssetKinds.ofAssetPath("minecraft/textures/block/fire_0.png.mcmeta")).contains("assets/textures.mcmeta");
+        assertThat(AssetKinds.ofAssetPath("pack.mcmeta")).isEmpty();
+        assertThat(AssetKinds.folder("assets/textures.mcmeta")).isNull();
     }
 
     @Test
@@ -181,6 +184,57 @@ class AssetSchemaTest {
         // another block's file, or another key
         assertThat(labels(languages.forFile("/p/assets/demo/blockstates/stone.json"), "{\"variants\": {\"|\"}}"))
                 .noneMatch(label -> label.contains("="));
+    }
+
+    /** Files named by convention, a namespace's root file and a texture's .mcmeta, as the client jar has them. */
+    private static LanguageSupport conventions(String path, String... projectAssets) {
+        Map<String, String> vanilla = Map.of(
+                "minecraft/particles/flame.json", "{\"textures\": [\"minecraft:flame\"]}",
+                "minecraft/particles/smoke.json", "{\"textures\": [\"minecraft:smoke_0\", \"minecraft:smoke_1\"]}",
+                "minecraft/equipment/diamond.json", "{\"layers\": {\"humanoid\": [{\"texture\": \"minecraft:diamond\"}],"
+                        + " \"wings\": [{\"texture\": \"minecraft:elytra\"}]}}",
+                "minecraft/equipment/iron.json", "{\"layers\": {\"humanoid\": [{\"texture\": \"minecraft:iron\"}]}}",
+                "minecraft/gpu_warnlist.json", "{\"renderer\": [\"x\"], \"version\": []}",
+                "minecraft/textures/block/fire.png.mcmeta", "{\"animation\": {\"frametime\": 2}}");
+        DataPackContents files = DataPackContents.of(List.of(
+                "minecraft/particles/flame.json", "minecraft/particles/smoke.json",
+                "minecraft/textures/particle/flame.png", "minecraft/textures/particle/smoke_0.png",
+                "minecraft/textures/particle/smoke_1.png", "minecraft/equipment/diamond.json", "minecraft/equipment/iron.json",
+                "minecraft/textures/entity/equipment/humanoid/diamond.png", "minecraft/textures/entity/equipment/humanoid/iron.png",
+                "minecraft/textures/entity/equipment/wings/elytra.png", "minecraft/textures/block/fire.png"));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        vanilla.forEach((file, json) -> builder.addAsset(file, JsonParser.parseString(json)));
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES, files);
+        return new McFunctionLanguageSupport(FallbackGrammar.grammar(), VanillaSample.RESOURCES,
+                new JsonResources(VanillaSample.REGISTRIES, schema, files))
+                .withResourcePackFiles(List.of(projectAssets)).forFile(path);
+    }
+
+    @Test
+    void texturesNamedByConventionCompleteAndLink() {
+        String particle = "/p/assets/demo/particles/spark.json";
+        assertThat(labels(conventions(particle, "demo/textures/particle/spark.png"), "{\"textures\": [\"|\"]}"))
+                .contains("demo:spark", "minecraft:flame", "minecraft:smoke_0").doesNotContain("minecraft:particle/flame");
+        String text = "{\"textures\": [\"demo:spark\"]}";
+        assertThat(conventions(particle, "demo/textures/particle/spark.png").linkAt(text, text.indexOf("spark")))
+                .map(DocumentLink::path).contains("demo/textures/particle/spark.png");
+
+        // the folder holds the layer's name: each layer offers its own textures
+        String equipment = "/p/assets/demo/equipment/ruby.json";
+        assertThat(labels(conventions(equipment), "{\"layers\": {\"humanoid\": [{\"texture\": \"|\"}]}}"))
+                .contains("minecraft:diamond", "minecraft:iron").doesNotContain("minecraft:elytra");
+        assertThat(labels(conventions(equipment), "{\"layers\": {\"wings\": [{\"texture\": \"|\"}]}}"))
+                .contains("minecraft:elytra").doesNotContain("minecraft:diamond");
+        String layer = "{\"layers\": {\"humanoid\": [{\"texture\": \"demo:ruby\"}]}}";
+        assertThat(conventions(equipment, "demo/textures/entity/equipment/humanoid/ruby.png").linkAt(layer, layer.indexOf("ruby")))
+                .map(DocumentLink::path).contains("demo/textures/entity/equipment/humanoid/ruby.png");
+    }
+
+    @Test
+    void rootFilesAndMcmetaHaveASchema() {
+        assertThat(labels(conventions("/p/assets/demo/gpu_warnlist.json"), "{\"|\"}")).contains("renderer", "version");
+        assertThat(labels(conventions("/p/assets/demo/textures/block/lamp.png.mcmeta"), "{\"animation\": {\"|\"}}"))
+                .contains("frametime");
     }
 
     @Test

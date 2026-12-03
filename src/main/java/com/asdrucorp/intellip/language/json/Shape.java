@@ -177,6 +177,11 @@ public final class Shape {
             both.addAll(other.allowed);
             allowed = List.copyOf(both);
         }
+        if (reference == null) {
+            // only asset folder templates exist this early (JsonSchemaBuilder.learnAssetFolders), the same for each
+            // key of a collapsed map
+            reference = other.reference;
+        }
         if (dispatchRegistry == null) {
             dispatchKey = other.dispatchKey;
             dispatchRegistry = other.dispatchRegistry;

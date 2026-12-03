@@ -88,7 +88,7 @@ public final class JsonSchemaBuilder {
      * @param assetPath the file's path relative to {@code assets/}, e.g. {@code minecraft/models/block/stone.json}
      */
     public void addAsset(String assetPath, JsonElement json) {
-        if (!assetPath.endsWith(".json")) {
+        if (!assetPath.endsWith(".json") && !assetPath.endsWith(".mcmeta")) {
             return;
         }
         textureVariables.add(assetPath, json);
@@ -242,7 +242,12 @@ public final class JsonSchemaBuilder {
             targets.forEach(this::mergeComponents);
             componentTargets.addAll(targets);
         }
+        AssetFolders folders = assets.isEmpty() ? null : new AssetFolders(assets);
         for (Map.Entry<String, Shape> root : roots.entrySet()) {
+            if (folders != null && root.getKey().startsWith(AssetKinds.PREFIX)) {
+                // before maps collapse: each key of a map (equipment layers) is still a field of its own
+                learnAssetFolders(root.getValue(), new ArrayDeque<>(), folders);
+            }
             collapseMaps(root.getValue(), componentTargets);
             // data pack files name resource pack files too (a variant's texture, an advancement's background)
             resolve(root.getValue(), "", "", assetResolver, done);
@@ -549,7 +554,13 @@ public final class JsonSchemaBuilder {
         }
         if (shape.strings != null && !done.contains(shape)) {
             Reference reference = resolver.reference(key, parentKey, shape.strings);
-            shape.reference = shape.defaults ? lenient(reference) : reference;
+            // A learned folder wins over a match of same-named resource pack files ("minecraft:flame" is also the
+            // particle file particles/flame.json); a data pack kind or registry every value is in wins over it (trim
+            // material ids that equal equipment texture names)
+            if (!AssetFolders.isTemplate(shape.reference)
+                    || reference != null && AssetKinds.folder(reference.id()) == null) {
+                shape.reference = shape.defaults ? lenient(reference) : reference;
+            }
         }
         if (shape.fields != null) {
             shape.fields.forEach((name, field) -> resolve(field, name, key, resolver, done));
@@ -562,6 +573,109 @@ public final class JsonSchemaBuilder {
         }
         if (shape.any != null) {
             resolve(shape.any, key, parentKey, resolver, done);
+        }
+    }
+
+    /**
+     * Resource pack files named by convention: a value that is the end of a file's path below a deeper folder of the
+     * client jar ({@code "minecraft:flame"} in a particle is {@code textures/particle/flame.png}, an equipment layer's
+     * {@code "minecraft:diamond"} under {@code humanoid} is {@code textures/entity/equipment/humanoid/diamond.png}).
+     * Where nearly every vanilla value is found below one folder, the position names that folder: its reference is
+     * {@code assets/<folder>}, with {@code {i}} for a folder that is the {@code i}-th enclosing key (0 the value's own).
+     */
+    private static void learnAssetFolders(Shape shape, Deque<String> keys, AssetFolders folders) {
+        if (shape.strings != null && shape.reference == null) {
+            shape.reference = folders.template(shape.strings, List.copyOf(keys));
+        }
+        if (shape.fields != null) {
+            shape.fields.forEach((name, field) -> {
+                keys.push(name);
+                learnAssetFolders(field, keys, folders);
+                keys.pop();
+            });
+        }
+        if (shape.variants != null) {
+            shape.variants.values().forEach(variant -> learnAssetFolders(variant, keys, folders));
+        }
+        if (shape.items != null) {
+            learnAssetFolders(shape.items, keys, folders);
+        }
+        if (shape.any != null) {
+            learnAssetFolders(shape.any, keys, folders);
+        }
+    }
+
+    /** The vanilla resource pack files by the end of their path, for {@link #learnAssetFolders}. */
+    static final class AssetFolders {
+
+        /** {@code minecraft:flame} → the folders it is in below the namespace ({@code textures/particle}). */
+        private final Map<String, Set<String>> folders = new HashMap<>();
+
+        AssetFolders(DataPackContents assets) {
+            for (String file : assets.files()) {
+                String[] parts = file.split("/");
+                int dot = parts[parts.length - 1].lastIndexOf('.');
+                if (parts.length < 4 || dot <= 0 || file.endsWith(".mcmeta")) {
+                    continue;
+                }
+                parts[parts.length - 1] = parts[parts.length - 1].substring(0, dot);
+                // the folder keeps at least two parts (textures/particle): one part is a plain asset folder
+                for (int split = 3; split < parts.length; split++) {
+                    String folder = String.join("/", java.util.Arrays.copyOfRange(parts, 1, split));
+                    String rest = String.join("/", java.util.Arrays.copyOfRange(parts, split, parts.length));
+                    folders.computeIfAbsent(parts[0] + ":" + rest, k -> new LinkedHashSet<>()).add(folder);
+                }
+            }
+        }
+
+        static boolean isTemplate(Reference reference) {
+            String folder = reference == null ? null : AssetKinds.folder(reference.id());
+            return folder != null && folder.indexOf('/') > 0;
+        }
+
+        /** The folder nearly every value is in, as a reference, or null. */
+        Reference template(Collection<String> values, List<String> keys) {
+            Map<String, Integer> votes = new HashMap<>();
+            int idLike = 0;
+            for (String value : values) {
+                // namespaced only: these positions write "minecraft:flame"; a bare "1" or "north" is no file name
+                if (value.indexOf(':') <= 0 || !Resolver.ID.matcher(value).matches()) {
+                    continue;
+                }
+                idLike++;
+                Set<String> found = folders.get(RegistryData.normalize(value));
+                if (found == null) {
+                    continue;
+                }
+                Set<String> templates = new LinkedHashSet<>();
+                for (String folder : found) {
+                    templates.add(folder);
+                    templates.add(generalized(folder, keys));
+                }
+                templates.forEach(template -> votes.merge(template, 1, Integer::sum));
+            }
+            if (idLike == 0 || idLike * 2 < values.size()) {
+                return null;
+            }
+            int needed = (idLike * 9 + 9) / 10;
+            // a template that names an enclosing key wins a tie: it holds for the map's other keys too
+            String best = votes.entrySet().stream().filter(vote -> vote.getValue() >= needed)
+                    .max(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
+                            .thenComparing(vote -> vote.getKey().contains("{")))
+                    .map(Map.Entry::getKey).orElse(null);
+            return best == null ? null : new Reference(AssetKinds.PREFIX + best, false, false, false);
+        }
+
+        /** {@code textures/entity/equipment/humanoid} with enclosing keys [texture, humanoid, layers] → {@code …/{1}}. */
+        private static String generalized(String folder, List<String> keys) {
+            String[] parts = folder.split("/");
+            for (int i = 1; i < parts.length; i++) {
+                int index = keys.indexOf(parts[i]);
+                if (index >= 1) {
+                    parts[i] = "{" + index + "}";
+                }
+            }
+            return String.join("/", parts);
         }
     }
 
@@ -664,6 +778,9 @@ public final class JsonSchemaBuilder {
                     .thenComparing(source -> source.name().equals(key) || source.name().equals(singular)
                             || source.name().equals(singular + "_type"))
                     .thenComparing(source -> !parentKey.isEmpty() && source.name().equals(parentKey))
+                    // a data pack kind before same-named resource pack files (trim material "minecraft:copper" is also
+                    // equipment/copper.json)
+                    .thenComparing(source -> !source.id().startsWith(AssetKinds.PREFIX))
                     .thenComparing(Source::registry)
                     .thenComparingInt(Source::size)).orElseThrow();
             int score = scores.get(best);

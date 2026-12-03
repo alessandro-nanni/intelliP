@@ -15,15 +15,24 @@ public final class AssetKinds {
     private AssetKinds() {
     }
 
-    /** The kind of a file given relative to {@code assets/} ({@code minecraft/models/block/stone.json}). */
+    /**
+     * The kind of a file given relative to {@code assets/} ({@code minecraft/models/block/stone.json}). A file right in
+     * the namespace folder is a kind of its own by its name ({@code minecraft/gpu_warnlist.json} is
+     * {@code assets/gpu_warnlist.json}); a {@code .mcmeta} file is its folder's metadata ({@code
+     * minecraft/textures/block/fire_0.png.mcmeta} is {@code assets/textures.mcmeta}).
+     */
     public static Optional<String> ofAssetPath(String assetPath) {
         String path = assetPath.replace('\\', '/');
         int namespaceEnd = path.indexOf('/');
-        int folderEnd = namespaceEnd < 0 ? -1 : path.indexOf('/', namespaceEnd + 1);
-        if (folderEnd < 0) {
+        if (namespaceEnd <= 0 || namespaceEnd == path.length() - 1) {
             return Optional.empty();
         }
-        return Optional.of(PREFIX + path.substring(namespaceEnd + 1, folderEnd));
+        int folderEnd = path.indexOf('/', namespaceEnd + 1);
+        if (folderEnd < 0) {
+            return Optional.of(PREFIX + path.substring(namespaceEnd + 1));
+        }
+        String kind = PREFIX + path.substring(namespaceEnd + 1, folderEnd);
+        return Optional.of(path.endsWith(".mcmeta") ? kind + ".mcmeta" : kind);
     }
 
     /** The kind of a file given by its full path, if it is inside an {@code assets/} folder. */
@@ -37,8 +46,12 @@ public final class AssetKinds {
         return start < 0 ? Optional.empty() : ofAssetPath(normalized.substring(start));
     }
 
-    /** {@code assets/models -> models}; null for a kind that is not an asset kind. */
+    /**
+     * {@code assets/models -> models}; null for a kind that is not an asset kind, or names no folder of files a value can
+     * name (a namespace's root file, a folder's {@code .mcmeta}).
+     */
     public static String folder(String kind) {
-        return kind != null && kind.startsWith(PREFIX) ? kind.substring(PREFIX.length()) : null;
+        return kind != null && kind.startsWith(PREFIX) && kind.indexOf('.', PREFIX.length()) < 0
+                ? kind.substring(PREFIX.length()) : null;
     }
 }

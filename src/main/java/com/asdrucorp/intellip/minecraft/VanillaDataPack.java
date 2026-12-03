@@ -169,7 +169,7 @@ final class VanillaDataPack {
         return files;
     }
 
-    /** Hands every vanilla JSON asset of the client jar to {@code visitor}, with its path relative to {@code assets/}. */
+    /** Hands every vanilla JSON asset (and {@code .mcmeta}) of the client jar to {@code visitor}, with its path relative to {@code assets/}. */
     static void readAssetJsonFiles(Path versionDir, JsonFileVisitor visitor) throws IOException {
         Path client = versionDir.resolve(CLIENT_JAR);
         if (!Files.isRegularFile(client)) {
@@ -180,7 +180,7 @@ final class VanillaDataPack {
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
                 String path = assetPath(entry);
-                if (path != null && path.endsWith(".json")) {
+                if (path != null && (path.endsWith(".json") || path.endsWith(".mcmeta"))) {
                     try (InputStream in = jar.getInputStream(entry)) {
                         visitor.visit(path, in);
                     }
