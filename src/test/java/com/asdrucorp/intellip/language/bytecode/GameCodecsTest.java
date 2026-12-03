@@ -40,6 +40,30 @@ class GameCodecsTest {
     }
 
     @Test
+    void positionsAreListsOfWholeNumbers() {
+        // Vec3i.CODEC = Codec.INT_STREAM.comapFlatMap(…): [x, y, z]
+        assertThat(GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/core/Vec3i", "CODEC"))
+                .isEqualTo(new CodecType.ListOf(CodecType.Plain.number(NumberRange.INTEGER)));
+    }
+
+    @Test
+    void limitedStringsAreStrings() {
+        assertThat(GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/world/item/component/WritableBookContent",
+                "PAGE_CODEC")).isEqualTo(new CodecType.Plain(Shape.STRING, false));
+    }
+
+    @Test
+    void aRecursiveCodecIsTheRecordItBuildsPointingAtItself() {
+        CodecType type = GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/world/effect/MobEffectInstance",
+                "MAP_CODEC");
+
+        assertThat(type).isInstanceOf(CodecType.Record.class);
+        CodecType.Record effect = (CodecType.Record) type;
+        assertThat(effect.fields()).containsOnlyKeys("amplifier", "hidden_effect");
+        assertThat(effect.fields().get("hidden_effect")).isSameAs(effect);
+    }
+
+    @Test
     void checksWrittenAsIfStatementsGiveTheirBounds() {
         CodecType type = GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/util/ExtraCodecs", "AT_MOST_TEN");
 

@@ -10,6 +10,10 @@ import java.util.function.Function;
 
 public class MapCodec<A> {
 
+    public static <A> MapCodec<A> recursive(String name, Function<Codec<A>, MapCodec<A>> wrapped) {
+        return new MapCodec<>();
+    }
+
     public <O> RecordCodecBuilder<O, A> forGetter(Function<O, A> getter) {
         return new RecordCodecBuilder<>();
     }

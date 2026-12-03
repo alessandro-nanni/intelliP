@@ -12,9 +12,6 @@
 # Several lines are wide on purpose for the first triage; narrow them as gaps get fixed.
 
 # ------------------------------------------------------------------- narrow lines that wider ones below would swallow
-json-key: *banner_patterns[].* [no keys offered] | bug | banner pattern layers ({color, pattern}) inside a component value get no keys
-json-value: *banner_patterns[].* [no suggestions] | bug | banner pattern layers inside a component value: position unknown
-json-link: *banner_patterns[].* | bug | banner pattern ids inside a component value: position unknown
 
 # ------------------------------------------------------------------------------------------- readers, both versions
 argument-info: minecraft:resource [not described by the game's code] | by-design | resource parsers carry their registry in commands.json; nothing to read
@@ -83,7 +80,6 @@ json-link: assets/particles textures[] | by-design | the IDE links textures/part
 json-link: assets/waypoint_style sprites[] | by-design | the IDE links textures/gui/sprites/hud/locator_bar_dot/…; the audit only knows same-named files of other kinds
 
 # ------------------------------------------------------------------------------------------------ codec fields
-codec-field: * | bug | field of a record reachable from a pack file is missing from the schema shape matching its record best; check one by one (some may be the audit pairing the record with the wrong shape)
 codec-unknown: * | unreadable | the codec of this field is built in a way GameCodecs does not follow
 dispatch-missing: minecraft:worldgen/density_function_type * | unreadable | density function types are registered in loops; vanilla files still teach them
 dispatch-missing: minecraft:dialog_action_type * | unreadable | dialog action types are registered through a helper GameCodecs does not follow

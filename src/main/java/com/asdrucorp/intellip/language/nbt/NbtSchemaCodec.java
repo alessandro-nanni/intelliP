@@ -24,7 +24,7 @@ import java.util.Optional;
  */
 public final class NbtSchemaCodec {
 
-    public static final int FORMAT = 1;
+    public static final int FORMAT = 2;
 
     private NbtSchemaCodec() {
     }

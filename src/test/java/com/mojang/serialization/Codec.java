@@ -16,6 +16,16 @@ public interface Codec<A> {
     Codec<Boolean> BOOL = new Codec<>() { };
     Codec<Float> FLOAT = new Codec<>() { };
     Codec<Long> LONG = new Codec<>() { };
+    Codec<java.util.stream.IntStream> INT_STREAM = new Codec<>() { };
+
+    static Codec<String> string(int minLength, int maxLength) {
+        return STRING;
+    }
+
+    default <S> Codec<S> comapFlatMap(Function<? super A, ? extends DataResult<? extends S>> to,
+                                      Function<? super S, ? extends A> from) {
+        return new Codec<>() { };
+    }
 
     static Codec<Integer> intRange(int min, int max) {
         return INT;

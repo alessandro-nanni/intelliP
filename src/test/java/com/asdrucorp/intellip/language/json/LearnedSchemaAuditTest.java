@@ -34,7 +34,9 @@ class LearnedSchemaAuditTest {
     private static final Set<String> KEY_REGISTRIES = Set.of("minecraft:data_component_type",
             "minecraft:data_component_predicate_type", "minecraft:entity_sub_predicate_type");
     /** Fields that really hold one id of such a registry (components to hide or copy, the component or predicate type a property reads). */
-    private static final Set<String> SINGLE_ID_FIELDS = Set.of("exclude", "component", "include", "predicate");
+    private static final Set<String> SINGLE_ID_FIELDS = Set.of("exclude", "component", "include", "predicate",
+            // tooltip_display: a list of the components to hide
+            "hidden_components");
 
     @Test
     void everyPositionThatHoldsDataComponentsKnowsThem() throws IOException {

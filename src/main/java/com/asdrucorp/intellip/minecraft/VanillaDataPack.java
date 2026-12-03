@@ -238,7 +238,9 @@ final class VanillaDataPack {
     }
 
     private static boolean isGameClass(ZipEntry entry) {
-        return !entry.isDirectory() && entry.getName().startsWith("net/minecraft/") && entry.getName().endsWith(".class");
+        // com/mojang/math is the game's own too: Quadrant and Transformation codecs (block state rotations, item models)
+        return !entry.isDirectory() && (entry.getName().startsWith("net/minecraft/") || entry.getName().startsWith("com/mojang/math/"))
+                && entry.getName().endsWith(".class");
     }
 
     private static String className(ZipEntry entry) {

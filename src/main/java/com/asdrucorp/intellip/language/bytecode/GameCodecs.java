@@ -72,6 +72,8 @@ public final class GameCodecs {
     private static final String RECORD_BUILDER = "com/mojang/serialization/codecs/RecordCodecBuilder";
     private static final String DFU = "com/mojang/serialization/";
     private static final String CODEC = "com/mojang/serialization/Codec";
+    /** Owner of the marker a recursive codec's lambda is given for the codec itself; its name is an index. */
+    private static final String SELF = "<recursive>";
     private static final String CACHEABLE_FUNCTION = "net/minecraft/commands/CacheableFunction";
     static final String COMPONENT_SERIALIZATION = "net/minecraft/network/chat/ComponentSerialization";
     private static final String REGISTRY = "net/minecraft/core/Registry";
@@ -84,6 +86,8 @@ public final class GameCodecs {
     private final ClassIndex classes;
     private final Map<String, CodecType> staticCodecs = new HashMap<>();
     private final Set<String> inProgress = new HashSet<>();
+    /** The codecs {@code recursive(name, self -> …)} defines, by the index their {@link #SELF} marker names. */
+    private final List<CodecType.Record> selves = new ArrayList<>();
     /** Times a description was cut short (a cycle or {@link #MAX_DEPTH}). */
     private int cuts;
     private final Map<String, CodecType.Record> records = new LinkedHashMap<>();
@@ -404,12 +408,18 @@ public final class GameCodecs {
     }
 
     private CodecType describeStatic(Value.Static field, int depth) {
+        if (field.owner().equals(SELF)) {
+            return selves.get(Integer.parseInt(field.name()));
+        }
         if (field.owner().equals(CODEC)) {
             return switch (field.name()) {
                 case "INT", "LONG", "SHORT", "BYTE" -> CodecType.Plain.number(NumberRange.INTEGER);
                 case "FLOAT", "DOUBLE" -> CodecType.Plain.number(NumberRange.DECIMAL);
                 case "BOOL" -> new CodecType.Plain(Shape.BOOLEAN, false);
                 case "STRING" -> new CodecType.Plain(Shape.STRING, false);
+                // a list of whole numbers: Vec3i and BlockPos ([x, y, z]), UUIDs, byte arrays
+                case "INT_STREAM", "LONG_STREAM", "BYTE_BUFFER" ->
+                        new CodecType.ListOf(CodecType.Plain.number(NumberRange.INTEGER));
                 default -> CodecType.UNKNOWN;
             };
         }
@@ -553,6 +563,9 @@ public final class GameCodecs {
     /** DataFixerUpper's own methods, whose code is not in the game jar, by what they are known to do. */
     private CodecType combinator(Value.Call call, Env env, int depth) {
         List<Value> args = call.args();
+        if (call.name().equals("recursive") && !args.isEmpty() && args.getLast() instanceof Value.Lambda lambda) {
+            return recursive(lambda, env, depth);
+        }
         List<CodecType> codecArgs = new ArrayList<>();
         for (Value arg : args) {
             if (arg instanceof Value.Lambda lambda) {
@@ -580,6 +593,12 @@ public final class GameCodecs {
             case "validate" -> {
                 if (call.receiver() != null && args.size() == 1) {
                     return validated(describe(call.receiver(), env, depth + 1), resolve(args.getFirst(), env), env);
+                }
+            }
+            case "string" -> {
+                // Codec.string(min, max): a string of limited length (book pages)
+                if (call.receiver() == null) {
+                    return new CodecType.Plain(Shape.STRING, false);
                 }
             }
             case "pair", "mapPair", "unit", "empty", "of" -> {
@@ -641,6 +660,28 @@ public final class GameCodecs {
 
     private static Double number(Value value) {
         return value instanceof Value.Const(Number n) ? n.doubleValue() : null;
+    }
+
+    /**
+     * {@code MapCodec.recursive(name, self -> …)} (an effect's {@code hidden_effect} is another effect): the lambda is
+     * given the codec it defines, which becomes the record it builds, pointing at itself.
+     */
+    private CodecType recursive(Value.Lambda lambda, Env env, int depth) {
+        CodecType.Record self = new CodecType.Record("recursive " + lambda.owner() + "." + lambda.name());
+        List<Value> values = new ArrayList<>(lambda.captured());
+        values.add(new Value.Static(SELF, Integer.toString(selves.size()), ""));
+        selves.add(self);
+        List<CodecType> returned = new ArrayList<>();
+        Env inner = new Env(values, env);
+        for (Value result : code.facts(lambda.owner(), lambda.name(), lambda.descriptor()).returns()) {
+            returned.add(describe(result, inner, depth + 1));
+        }
+        if (CodecType.union(returned) instanceof CodecType.Record record) {
+            self.fields().putAll(record.fields());
+            self.optional().addAll(record.optional());
+            return self;
+        }
+        return CodecType.union(returned);
     }
 
     private CodecType lambdaResult(Value.Lambda lambda, Env env, int depth) {
