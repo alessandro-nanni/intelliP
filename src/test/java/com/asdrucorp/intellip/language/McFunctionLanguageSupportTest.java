@@ -1,10 +1,14 @@
 package com.asdrucorp.intellip.language;
 
+import com.asdrucorp.intellip.language.argument.EntityArgument;
+import com.mojang.brigadier.StringReader;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class McFunctionLanguageSupportTest {
 
@@ -124,6 +128,29 @@ class McFunctionLanguageSupportTest {
         assertThat(result.replaceStart()).isEqualTo(text.length());
         assertThat(result.items()).extracting(CompletionItem::label).contains("@a", "@p", "@s");
         assertThat(result.items().getFirst().detail()).isEqualTo("<targets> entity");
+    }
+
+    @Test
+    void selectorForManyIsNotASingleEntity() {
+        // <destination> takes one entity, so '@a' is <targets> and the line goes on with a location, like in game
+        String text = "teleport @a ";
+        assertThat(support.complete(text, text.length()).items()).extracting(CompletionItem::label).contains("~ ~ ~", "@s");
+        String rotation = "teleport @a ~ ~ ~ ";
+        assertThat(support.complete(rotation, rotation.length()).items()).extracting(CompletionItem::label).contains("~ ~");
+        assertThat(support.diagnose("teleport @a @s")).isEmpty();
+        assertThat(support.diagnose("teleport @a[limit=1]")).isEmpty();
+        assertThat(support.diagnose("teleport @s @e[type=pig,limit=1]")).isEmpty();
+        assertThat(support.diagnose("teleport @s Steve")).isEmpty();
+        assertThat(support.diagnose("teleport @s @e")).isNotEmpty();
+        EntityArgument one = EntityArgument.entity(true, false, List.of());
+        assertThatThrownBy(() -> one.parse(new StringReader("@e[type=pig]")))
+                .hasMessageContaining("Only one entity is allowed");
+        EntityArgument players = EntityArgument.entity(false, true, List.of());
+        assertThatThrownBy(() -> players.parse(new StringReader("@e"))).hasMessageContaining("Only players");
+        assertThatCode(() -> players.parse(new StringReader("@e[type=player]"))).doesNotThrowAnyException();
+        assertThatCode(() -> players.parse(new StringReader("@s"))).doesNotThrowAnyException();
+        assertThatThrownBy(() -> one.parse(new StringReader("~"))).hasMessageContaining("Invalid name or UUID");
+        assertThat(support.diagnose("teleport @a ~ ~ ~ 90 0")).isEmpty();
     }
 
     @Test

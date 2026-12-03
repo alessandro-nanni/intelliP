@@ -538,6 +538,9 @@ class CoverageAuditTest {
                         .filter(item -> item.kind() == CompletionItem.Kind.VALUE
                                 && (item.detail().startsWith("<" + argument.getName() + ">")
                                 || argumentChildren == 1
+                                // a sibling of the same parser offered it first ('teleport ' offers '@a' once, as
+                                // <destination>'s): the item is listed once, but this node takes it as well
+                                || sameParserSibling(node, item.detail(), parser) && reads(argument.getType(), item.insertText())
                                 // a suggestion's tooltip replaces the detail: then the type must read it
                                 || !item.detail().startsWith("<") && reads(argument.getType(), item.insertText())))
                         .toList();
@@ -868,6 +871,16 @@ class CoverageAuditTest {
                 "00000000-0000-0000-0000-000000000000");
 
         /** A value to continue the line with: an offered one the type reads whole, else one of the type's examples. */
+        /** Whether {@code detail} ({@code <name> …}) names an argument child of {@code node} with parser {@code parser}. */
+        boolean sameParserSibling(CommandNode<ParseSource> node, String detail, String parser) {
+            if (!detail.startsWith("<") || detail.indexOf('>') < 0) {
+                return false;
+            }
+            CommandNode<ParseSource> sibling = node.getChild(detail.substring(1, detail.indexOf('>')));
+            return sibling instanceof ArgumentCommandNode<ParseSource, ?> argument
+                    && parser.equals(grammar.parserId(argument.getType()));
+        }
+
         static String sample(ArgumentType<?> type, List<CompletionItem> items) {
             List<String> candidates = new ArrayList<>();
             items.stream().map(CompletionItem::insertText).filter(s -> !s.isBlank()).limit(20).forEach(candidates::add);

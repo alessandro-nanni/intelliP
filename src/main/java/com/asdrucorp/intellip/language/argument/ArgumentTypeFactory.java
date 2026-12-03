@@ -147,9 +147,16 @@ public final class ArgumentTypeFactory {
             };
 
             // Entities
-            case "minecraft:entity", "minecraft:game_profile" ->
-                    new EntityArgument(false, registries.entries("minecraft:entity_type"));
-            case "minecraft:score_holder" -> new EntityArgument(true, registries.entries("minecraft:entity_type"));
+            // before 26.4 {"amount": "single", "type": "players"}; 26.4+ {"single_result": true, "players_only": true}
+            // and, for score holders, {"multiple": false}
+            case "minecraft:entity" -> EntityArgument.entity(
+                    "single".equals(stringProp(props, "amount", "")) || boolProp(props, "single_result", false),
+                    "players".equals(stringProp(props, "type", "")) || boolProp(props, "players_only", false),
+                    registries.entries("minecraft:entity_type"));
+            case "minecraft:game_profile" -> EntityArgument.gameProfile(registries.entries("minecraft:entity_type"));
+            case "minecraft:score_holder" -> EntityArgument.scoreHolder(
+                    "single".equals(stringProp(props, "amount", "")) || !boolProp(props, "multiple", true),
+                    registries.entries("minecraft:entity_type"));
 
             // Coordinates
             case "minecraft:block_pos" -> new CoordinatesArgument(3, true, true);
@@ -292,6 +299,10 @@ public final class ArgumentTypeFactory {
 
     private static int intProp(JsonObject props, String key, int fallback) {
         return props.has(key) ? props.get(key).getAsInt() : fallback;
+    }
+
+    private static boolean boolProp(JsonObject props, String key, boolean fallback) {
+        return props.has(key) && props.get(key).isJsonPrimitive() ? props.get(key).getAsBoolean() : fallback;
     }
 
     private static String stringProp(JsonObject props, String key, String fallback) {
