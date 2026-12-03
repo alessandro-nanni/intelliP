@@ -15,14 +15,26 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Insets;
 import java.awt.RenderingHints;
 
-/** JetBrains-style completion row: a kind badge, the label, and a dimmed detail on the right. */
+/**
+ * JetBrains-style completion row: a kind badge, the label, and a dimmed detail on the right.
+ *
+ * <p>Registry suggestions run to thousands of rows. A list without a fixed cell size asks the renderer for every row's
+ * size each time the choices change, so the renderer fixes both on the list it renders for (the AutoComplete library
+ * keeps its list to itself): every row is as tall as one line, and as wide as the popup, where long text is cut short.
+ */
 public final class CompletionCellRenderer extends JPanel implements ListCellRenderer<Object> {
 
     private final Badge badge = new Badge();
     private final JLabel label = new JLabel();
     private final JLabel detail = new JLabel();
+    /** The editor font the cached fonts and row height were made from. */
+    private Font editorFont;
+    private Font labelFont;
+    private Font detailFont;
+    private int rowHeight;
 
     public CompletionCellRenderer() {
         super(new BorderLayout(8, 0));
@@ -35,9 +47,14 @@ public final class CompletionCellRenderer extends JPanel implements ListCellRend
     @Override
     public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,
                                                   boolean focused) {
-        Font font = EditorTheme.editorFont().deriveFont(13f);
-        label.setFont(font);
-        detail.setFont(font.deriveFont(12f));
+        updateFonts();
+        if (list.getFixedCellHeight() != rowHeight) {
+            list.setFixedCellHeight(rowHeight);
+        }
+        if (list.getFixedCellWidth() != 1) {
+            // Narrower than any popup: the list then stretches to the popup's width.
+            list.setFixedCellWidth(1);
+        }
         Color background = selected ? UIManager.getColor("List.selectionBackground") : list.getBackground();
         Color foreground = selected ? UIManager.getColor("List.selectionForeground") : list.getForeground();
         setBackground(background);
@@ -55,6 +72,21 @@ public final class CompletionCellRenderer extends JPanel implements ListCellRend
             badge.kind = CompletionItem.Kind.VALUE;
         }
         return this;
+    }
+
+    private void updateFonts() {
+        Font font = EditorTheme.editorFont();
+        if (font == editorFont) {
+            return;
+        }
+        editorFont = font;
+        labelFont = font.deriveFont(13f);
+        detailFont = font.deriveFont(12f);
+        label.setFont(labelFont);
+        detail.setFont(detailFont);
+        Insets insets = getBorder().getBorderInsets(this);
+        int text = Math.max(label.getFontMetrics(labelFont).getHeight(), detail.getFontMetrics(detailFont).getHeight());
+        rowHeight = Math.max(text, badge.getPreferredSize().height) + insets.top + insets.bottom;
     }
 
     private static final class Badge extends JPanel {

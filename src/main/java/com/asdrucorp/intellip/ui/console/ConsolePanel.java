@@ -30,9 +30,12 @@ import javax.swing.event.DocumentListener;
 import javax.swing.text.AttributeSet;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
+import javax.swing.text.DefaultStyledDocument;
 import javax.swing.text.Position;
 import javax.swing.text.SimpleAttributeSet;
+import javax.swing.text.Style;
 import javax.swing.text.StyleConstants;
+import javax.swing.text.StyleContext;
 import javax.swing.text.StyledDocument;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -296,16 +299,21 @@ public class ConsolePanel extends JPanel implements ConsoleView {
         revealHandler.run();
     }
 
+    /**
+     * Shows {@link #lines} from scratch. The text is built in a document no view listens to, then swapped in: inserting
+     * thousands of lines into the shown document lays the pane out again after every insert.
+     */
     private void redraw() {
-        StyledDocument doc = text.getStyledDocument();
-        try {
-            doc.remove(0, doc.getLength());
-        } catch (BadLocationException e) {
-            throw new IllegalStateException(e);
-        }
+        DefaultStyledDocument doc = new DefaultStyledDocument();
+        // The pane's font and colour, which its UI keeps in the shown document's default style.
+        Style base = doc.getStyle(StyleContext.DEFAULT_STYLE);
+        StyleConstants.setFontFamily(base, text.getFont().getFamily());
+        StyleConstants.setFontSize(base, text.getFont().getSize());
+        StyleConstants.setForeground(base, text.getForeground());
         for (ConsoleLine line : lines) {
             insert(doc, line);
         }
+        text.setStyledDocument(doc);
     }
 
     private void insert(StyledDocument doc, ConsoleLine line) {

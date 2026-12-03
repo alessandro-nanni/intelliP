@@ -73,6 +73,8 @@ public class ConsolePresenter implements ConsoleView.Listener, AutoCloseable {
     private final int maxEntries;
     private final boolean revealOnSession;
     private final Duration idleAfter;
+    /** Redraws after the filter text settles: a redraw rebuilds every shown line. */
+    private final Debouncer filtering;
 
     // Touched only on the UI thread.
     private final Deque<LogEntry> entries = new ArrayDeque<>();
@@ -93,18 +95,21 @@ public class ConsolePresenter implements ConsoleView.Listener, AutoCloseable {
     @Autowired
     public ConsolePresenter(LogTailer.Factory tailers, GameKeyboard keyboard, MinecraftWorlds worlds, UiExecutor ui,
                             IntelliPProperties properties) {
-        this(tailers, keyboard, Executors.newVirtualThreadPerTaskExecutor(), ui, Clock.systemDefaultZone(),
+        this(tailers, keyboard, Executors.newVirtualThreadPerTaskExecutor(), ui,
+                Debouncer.delayed(Duration.ofMillis(150), "console-filter"), Clock.systemDefaultZone(),
                 properties.console().enabled() ? properties.console().resolvedLogFile(worlds.gameDirectory()) : null,
                 properties.console().maxEntries(), properties.console().revealOnSession(), properties.console().idleAfter());
     }
 
     ConsolePresenter(LogTailer.Factory tailers, UiExecutor ui, Clock clock, Path logFile, int maxEntries,
                      boolean revealOnSession, Duration idleAfter) {
-        this(tailers, GameKeyboard.UNSUPPORTED, Runnable::run, ui, clock, logFile, maxEntries, revealOnSession, idleAfter);
+        this(tailers, GameKeyboard.UNSUPPORTED, Runnable::run, ui, Runnable::run, clock, logFile, maxEntries,
+                revealOnSession, idleAfter);
     }
 
-    ConsolePresenter(LogTailer.Factory tailers, GameKeyboard keyboard, Executor background, UiExecutor ui, Clock clock,
-                     Path logFile, int maxEntries, boolean revealOnSession, Duration idleAfter) {
+    ConsolePresenter(LogTailer.Factory tailers, GameKeyboard keyboard, Executor background, UiExecutor ui,
+                     Debouncer filtering, Clock clock, Path logFile, int maxEntries, boolean revealOnSession,
+                     Duration idleAfter) {
         this.tailers = tailers;
         this.keyboard = keyboard;
         this.background = background;
@@ -114,6 +119,7 @@ public class ConsolePresenter implements ConsoleView.Listener, AutoCloseable {
         this.maxEntries = Math.max(100, maxEntries);
         this.revealOnSession = revealOnSession;
         this.idleAfter = idleAfter;
+        this.filtering = filtering;
     }
 
     /** Binds the view and starts following the log. Must be called on the UI thread. */
@@ -365,7 +371,7 @@ public class ConsolePresenter implements ConsoleView.Listener, AutoCloseable {
         String normalized = text == null ? "" : text.strip();
         if (!normalized.equals(filter)) {
             filter = normalized;
-            render();
+            filtering.submit(() -> ui.execute(this::render));
         }
     }
 

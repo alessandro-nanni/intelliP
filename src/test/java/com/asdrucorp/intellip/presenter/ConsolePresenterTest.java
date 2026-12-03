@@ -269,7 +269,7 @@ class ConsolePresenterTest {
     }
 
     private ConsolePresenter withKeyboard(FakeKeyboard keyboard, Path gameDirectory) {
-        return new ConsolePresenter(tailers, keyboard, Runnable::run, Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC),
+        return new ConsolePresenter(tailers, keyboard, Runnable::run, Runnable::run, Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC),
                 gameDirectory.resolve("logs").resolve("latest.log"), 100, true, Duration.ofMinutes(30));
     }
 

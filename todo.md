@@ -17,6 +17,7 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 - [ ] Interface similar to lang table but for scores
 - [ ] Autosave?
 - [ ] Create boilerplate assets for new item (loot table, model, item model definition, blank texture) 
+
 ### Explorer
 
 
@@ -50,6 +51,4 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ## Bugs
 
-- [ ] Why is it saying minecraft 26.3 when im on 26.4 pre-2. Where is this stored? Was it mistakenly specified when creating project? `Sonnet`
-  - Not stored in the project: `intellip.minecraft.version` defaults to `latest-release`, resolved at startup (26.3); a pre-release is never the latest release. Decide where the version should come from: the project's creation version, or the running game (the console already reads "Minecraft 26.4 Pre-Release 2").
 - [ ] Fix any lag issues with big lists of UI elements, HTML components, non lazy lists...

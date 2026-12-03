@@ -55,11 +55,20 @@ public final class EditorTheme {
     private EditorTheme() {
     }
 
+    /** The editor font, picked once: listing the system's font families is slow, and renderers ask for every row. */
     public static Font editorFont() {
-        Set<String> available = Set.copyOf(Arrays.asList(
-                GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
-        String family = PREFERRED_FONTS.stream().filter(available::contains).findFirst().orElse(Font.MONOSPACED);
-        return new Font(family, Font.PLAIN, 14);
+        return EditorFont.FONT;
+    }
+
+    private static final class EditorFont {
+        static final Font FONT = pick();
+
+        private static Font pick() {
+            Set<String> available = Set.copyOf(Arrays.asList(
+                    GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
+            String family = PREFERRED_FONTS.stream().filter(available::contains).findFirst().orElse(Font.MONOSPACED);
+            return new Font(family, Font.PLAIN, 14);
+        }
     }
 
     public static Color errorColor(Theme theme) {
