@@ -37,13 +37,12 @@ public final class ProjectService implements ProjectCreator {
             }
         }
         Optional<Path> world = spec.world();
-        if (world.isPresent()) {
-            link(spec, world.get(), notes, warnings);
-        }
-        return new CreatedProject(spec.name(), spec.root(), mainFunction, notes, warnings);
+        boolean linked = world.isPresent() && link(spec, world.get(), notes, warnings);
+        return new CreatedProject(spec.name(), spec.root(), mainFunction, notes, warnings, linked);
     }
 
-    private void link(ProjectSpec spec, Path world, List<String> notes, List<String> warnings)
+    /** Links the packs into {@code world}; true when new links were created. */
+    private boolean link(ProjectSpec spec, Path world, List<String> notes, List<String> warnings)
             throws InterruptedException {
         List<PackFolder> packs = new ArrayList<>();
         packs.add(new PackFolder(spec.datapackDir(), PackFolder.Kind.DATA));
@@ -53,5 +52,6 @@ public final class ProjectService implements ProjectCreator {
         WorldLinker.Outcome outcome = links.link(WorldLinker.plan(spec.name(), packs, world), world);
         notes.addAll(outcome.notes());
         warnings.addAll(outcome.warnings());
+        return outcome.linked();
     }
 }

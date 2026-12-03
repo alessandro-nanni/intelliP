@@ -296,6 +296,11 @@ public class ProjectSettingsPanel extends JPanel implements ProjectSettingsView 
     }
 
     @Override
+    public void showWarning(String title, String message) {
+        javax.swing.JOptionPane.showMessageDialog(this, message, title, javax.swing.JOptionPane.WARNING_MESSAGE);
+    }
+
+    @Override
     public void open() {
         openHandler.run();
     }

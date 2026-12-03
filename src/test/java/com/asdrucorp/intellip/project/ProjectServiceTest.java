@@ -28,6 +28,7 @@ class ProjectServiceTest {
                 ProjectGeneratorTest.MODERN, true, false, world));
 
         assertThat(created.warnings()).isEmpty();
+        assertThat(created.linked()).isTrue();
         assertThat(created.notes()).hasSize(2);
         assertThat(world.resolve("datapacks/Graph Thing/pack.mcmeta")).isRegularFile();
         assertThat(gameDir.resolve("resourcepacks/Graph Thing/pack.mcmeta")).isRegularFile();
@@ -50,6 +51,7 @@ class ProjectServiceTest {
 
         assertThat(created.mainFunction()).isRegularFile();
         assertThat(created.warnings()).singleElement().asString().startsWith("Git:");
+        assertThat(created.linked()).isFalse();
     }
 
     @Test
@@ -64,6 +66,7 @@ class ProjectServiceTest {
 
         assertThat(created.mainFunction()).isRegularFile();
         assertThat(created.warnings()).singleElement().asString().startsWith("Links:").contains("already exists");
+        assertThat(created.linked()).isFalse();
         assertThat(gameDir.resolve("resourcepacks/p")).doesNotExist();
         assertThat(gameDir.resolve("allowed_symlinks.txt")).doesNotExist();
     }

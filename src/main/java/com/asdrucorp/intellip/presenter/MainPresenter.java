@@ -548,6 +548,9 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             status.append(". Warnings: ").append(String.join("; ", created.warnings()));
         }
         view.setBackgroundStatus(status.toString(), false);
+        if (created.linked()) {
+            view.showWarning(RelaunchWarning.TITLE, RelaunchWarning.MESSAGE);
+        }
     }
 
     @EventListener

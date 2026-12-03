@@ -75,6 +75,9 @@ public interface ProjectSettingsView {
     /** A one-line status under the page (what the last action did), or {@code null} to clear it. */
     void setMessage(String message, boolean error);
 
+    /** Shows a warning the user must acknowledge; blocks until closed. */
+    void showWarning(String title, String message);
+
     /** Opens the Settings tab on this page. */
     void open();
 }

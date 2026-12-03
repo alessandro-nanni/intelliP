@@ -36,12 +36,20 @@ public final class WorldLinker {
     public record PlannedLink(PackFolder pack, Path link, State state) {
     }
 
-    /** What linking did, as short lowercase phrases ("linked the data pack into world 'Test' (symbolic link)"). */
-    public record Outcome(List<String> notes, List<String> warnings) {
+    /**
+     * What linking did, as short lowercase phrases ("linked the data pack into world 'Test' (symbolic link)").
+     *
+     * @param linked whether new links were created (Minecraft reads {@code allowed_symlinks.txt} only on start)
+     */
+    public record Outcome(List<String> notes, List<String> warnings, boolean linked) {
 
         public Outcome {
             notes = List.copyOf(notes);
             warnings = List.copyOf(warnings);
+        }
+
+        public Outcome(List<String> notes, List<String> warnings) {
+            this(notes, warnings, false);
         }
     }
 
@@ -133,7 +141,7 @@ public final class WorldLinker {
                 warnings.add("allowed_symlinks.txt: " + e.getMessage());
             }
         }
-        return new Outcome(notes, warnings);
+        return new Outcome(notes, warnings, true);
     }
 
     /** Removes the {@link State#LINKED} links of {@code planned}: only the links, never the packs they lead to. */

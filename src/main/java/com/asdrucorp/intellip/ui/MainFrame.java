@@ -400,6 +400,11 @@ public class MainFrame extends JFrame implements MainView {
     }
 
     @Override
+    public void showWarning(String title, String message) {
+        javax.swing.JOptionPane.showMessageDialog(this, message, title, javax.swing.JOptionPane.WARNING_MESSAGE);
+    }
+
+    @Override
     public boolean confirm(String title, String message, String confirmLabel) {
         Object[] options = {confirmLabel, "Cancel"};
         return javax.swing.JOptionPane.showOptionDialog(this, message, title, javax.swing.JOptionPane.YES_NO_OPTION,

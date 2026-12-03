@@ -281,6 +281,9 @@ public class ProjectSettingsPresenter implements ProjectSettingsView.Listener {
                 String text = parts.isEmpty() ? "Nothing to do" : String.join("; ", parts);
                 view.setMessage(Character.toUpperCase(text.charAt(0)) + text.substring(1), !done.warnings().isEmpty());
                 scan();
+                if (done.linked()) {
+                    view.showWarning(RelaunchWarning.TITLE, RelaunchWarning.MESSAGE);
+                }
             });
         });
     }

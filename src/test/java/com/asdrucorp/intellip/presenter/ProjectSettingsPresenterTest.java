@@ -26,6 +26,7 @@ class ProjectSettingsPresenterTest {
 
     static final class FakeView implements ProjectSettingsView {
         Listener listener;
+        final List<String> warnings = new java.util.ArrayList<>();
         String project = "unset";
         List<String> versions = List.of();
         String selectedVersion;
@@ -81,6 +82,11 @@ class ProjectSettingsPresenterTest {
         public void setMessage(String message, boolean error) {
             this.message = message;
             this.error = error;
+        }
+
+        @Override
+        public void showWarning(String title, String message) {
+            warnings.add(title);
         }
 
         @Override
@@ -224,11 +230,13 @@ class ProjectSettingsPresenterTest {
         assertThat(view.links).extracting(ProjectSettingsView.Link::linked).containsExactly(true, true);
         assertThat(view.canLink).isFalse();
         assertThat(view.message).startsWith("Linked the data pack");
+        assertThat(view.warnings).containsExactly("Relaunch Minecraft");
 
         view.listener.onUnlinkRequested();
         assertThat(world.resolve("datapacks/Graph Thing")).doesNotExist();
         assertThat(root.resolve("datapack/pack.mcmeta")).isRegularFile();
         assertThat(view.links).extracting(ProjectSettingsView.Link::linked).containsExactly(false, false);
+        assertThat(view.warnings).hasSize(1);
     }
 
     @Test

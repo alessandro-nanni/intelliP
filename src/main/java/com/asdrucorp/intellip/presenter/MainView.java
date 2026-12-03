@@ -69,6 +69,9 @@ public interface MainView {
     /** Asks for a folder to open; blocks until chosen or cancelled. */
     Optional<Path> chooseFolder(String title, Path start);
 
+    /** Shows a warning the user must acknowledge; blocks until closed. */
+    void showWarning(String title, String message);
+
     /** Asks a yes/no question; blocks until answered. */
     boolean confirm(String title, String message, String confirmLabel);
 
