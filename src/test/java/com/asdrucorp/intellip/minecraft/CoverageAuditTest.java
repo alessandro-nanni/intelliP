@@ -651,8 +651,11 @@ class CoverageAuditTest {
                         overlap.merge(shape, 1, Integer::sum);
                     }
                 }
-                Shape best = overlap.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey)
-                        .orElse(null);
+                // most fields in common, then fewest keys the record does not have (tightest fit)
+                Shape best = overlap.entrySet().stream()
+                        .max(Comparator.<Map.Entry<Shape, Integer>>comparingInt(Map.Entry::getValue)
+                                .thenComparingInt(entry -> -entry.getKey().fields().size()))
+                        .map(Map.Entry::getKey).orElse(null);
                 for (String field : record.fields().keySet()) {
                     fields.checked++;
                     if (best != null && best.fields().containsKey(field)) {
@@ -660,7 +663,8 @@ class CoverageAuditTest {
                     } else if (best == null) {
                         gap("codec-record", recordName(record) + " [never placed]", field);
                     } else {
-                        gap("codec-field", recordName(record) + "." + field, null);
+                        gap("codec-field", recordName(record) + "." + field,
+                                "paired with {" + String.join(", ", best.fields().keySet().stream().limit(10).toList()) + "}");
                     }
                 }
             }

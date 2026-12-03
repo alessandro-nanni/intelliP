@@ -216,6 +216,93 @@ class CodecSchemaTest {
                 .map(DocumentLink::path).contains("demo/tags/block/ores.json");
     }
 
+    /**
+     * What vanilla leaves empty or writes in one form only still gets what the codec reads: an empty list's element, an
+     * empty map's value, map values written under free names, the other form of an either, a field whose codec is not
+     * read (as a bare key).
+     */
+    private static Shape partlyWritten() {
+        CodecType.Record occupant = record("occupant", Map.of("entity_data", new CodecType.Ref("minecraft:entity_type", false),
+                "ticks", new CodecType.Plain(Shape.NUMBER, false)));
+        CodecType.Record decoration = record("decoration", Map.of("x", new CodecType.Plain(Shape.NUMBER, false)));
+        CodecType.Record texture = record("texture", Map.of("location", new CodecType.Plain(Shape.STRING, true)));
+        CodecType.Record internal = record("internal", Map.of("width", new CodecType.Plain(Shape.NUMBER, false)));
+        CodecType.Record preset = record("preset", Map.of("preset", new CodecType.Plain(Shape.STRING, true)));
+        CodecType.Record direct = record("direct", Map.of("biomes", new CodecType.ListOf(new CodecType.Plain(Shape.NUMBER, false))));
+        CodecType.Record root = record("root", Map.of(
+                "bees", new CodecType.ListOf(occupant),
+                "decorations", new CodecType.MapOf(decoration),
+                "targets", new CodecType.MapOf(CodecType.union(List.of(texture, internal))),
+                "source", CodecType.union(List.of(direct, preset)),
+                "offset", CodecType.UNKNOWN));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        builder.addCodecs(List.of(occupant, decoration, texture, internal, preset, direct, root),
+                Map.of("minecraft:item_modifier", root));
+        builder.add("minecraft/item_modifier/a.json", JsonParser.parseString("{\"bees\": [], \"decorations\": {},"
+                + " \"targets\": {\"swap\": {}}, \"source\": {\"preset\": \"minecraft:overworld\"}}"));
+        return builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES).root("minecraft:item_modifier");
+    }
+
+    @Test
+    void emptyListsAndMapsGetWhatTheCodecReadsInThem() {
+        Shape root = partlyWritten();
+
+        assertThat(root.fields().get("bees").items().fields()).containsOnlyKeys("entity_data", "ticks");
+        assertThat(root.fields().get("decorations").any().fields()).containsOnlyKeys("x");
+    }
+
+    @Test
+    void mapValuesWrittenUnderFreeNamesAndOtherFormsGetTheirFields() {
+        Shape root = partlyWritten();
+
+        assertThat(root.fields().get("targets").fields().get("swap").fields()).containsOnlyKeys("location", "width");
+        assertThat(root.fields().get("source").fields()).containsOnlyKeys("preset", "biomes");
+        assertThat(root.fields().get("source").fields().get("biomes").items().types()).isEqualTo(Shape.NUMBER);
+    }
+
+    @Test
+    void aFieldWhoseCodecIsNotReadIsStillAKey() {
+        assertThat(partlyWritten().fields()).containsKey("offset");
+    }
+
+    /** A dispatched type registered with two forms: the variant vanilla wrote picks one, the other completes too. */
+    @Test
+    void aTypeRegisteredWithTwoFormsOffersBoth() {
+        CodecType.Dispatch source = new CodecType.Dispatch("type", new CodecType.Ref("minecraft:worldgen/biome_source", false));
+        CodecType.Record preset = record("preset", Map.of("preset", new CodecType.Plain(Shape.STRING, true)));
+        CodecType.Record direct = record("direct", Map.of("biomes", new CodecType.ListOf(new CodecType.Plain(Shape.NUMBER, false))));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        builder.addCodecs(List.of(preset, direct), Map.of("minecraft:item_modifier", source),
+                Map.of("minecraft:worldgen/biome_source", Map.of("minecraft:multi_noise", CodecType.union(List.of(direct, preset)))));
+        builder.add("minecraft/item_modifier/a.json", JsonParser.parseString(
+                "{\"type\": \"minecraft:multi_noise\", \"preset\": \"minecraft:overworld\"}"));
+        Shape root = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES).root("minecraft:item_modifier");
+
+        assertThat(root.variants().get("type=minecraft:multi_noise").fields()).containsKeys("preset", "biomes");
+    }
+
+    /** Regression: a default value shows only what some item has ({@code "potion_contents": {}}). */
+    @Test
+    void componentDefaultsGetEveryFieldOfTheComponentsCodec() {
+        CodecType.Record contents = record("potion_contents", Map.of("potion", new CodecType.Ref("minecraft:potion", false),
+                "custom_color", new CodecType.Plain(Shape.NUMBER, false)));
+        CodecType.Record cooldown = record("use_cooldown", Map.of("seconds", new CodecType.Plain(Shape.NUMBER, false),
+                "cooldown_group", new CodecType.Plain(Shape.STRING, true)));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VanillaSample.FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        builder.addItemComponents(JsonParser.parseString(
+                "{\"minecraft:potion_contents\": {}, \"minecraft:use_cooldown\": {\"seconds\": 1.0}}"));
+        builder.addItemComponentCodecs(Map.of("potion_contents", contents, "use_cooldown", cooldown));
+        builder.addCodecs(List.of(STACK, SHAPED_WITH_STACK), Map.of());
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
+
+        Shape components = schema.root("minecraft:recipe").variants().get("type=minecraft:crafting_shaped").fields()
+                .get("result").fields().get("components");
+
+        assertThat(components.fields().get("minecraft:potion_contents").fields()).containsKeys("potion", "custom_color");
+        assertThat(components.fields().get("minecraft:use_cooldown").fields()).containsKeys("seconds", "cooldown_group");
+    }
+
     @Test
     void variantTablesSurviveTheCache() throws Exception {
         JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());

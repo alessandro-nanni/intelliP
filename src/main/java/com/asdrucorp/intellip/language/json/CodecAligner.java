@@ -98,6 +98,11 @@ final class CodecAligner {
         });
     }
 
+    /** Fills in what {@code codec} reads at a learned shape: missing fields, references, ranges and names. */
+    void apply(Shape shape, CodecType codec) {
+        apply(shape, codec, 0);
+    }
+
     private void apply(Shape shape, CodecType codec, int depth) {
         if (depth > MAX_DEPTH) {
             return;
@@ -106,6 +111,17 @@ final class CodecAligner {
             return;
         }
         codec = expand(codec);
+        if (shape.types == 0 && codec != null) {
+            // vanilla wrote nothing here (the element of an empty list): the codec says it all
+            Shape made = shapeOf(codec, "", NEW_DEPTH);
+            if (made != null) {
+                int count = shape.count;
+                shape.mergeFrom(made);
+                copyReferences(made, shape);
+                shape.count = count;
+                return;
+            }
+        }
         CodecType.Dispatch dispatch = dispatch(codec);
         CodecType.Ref dispatchRef = dispatch == null ? null : ref(dispatch.type());
         if (dispatchRef != null && shape.dispatchRegistry == null && (shape.has(Shape.OBJECT) || shape.types == 0)) {
@@ -138,17 +154,32 @@ final class CodecAligner {
         if (shape.variants != null) {
             for (Map.Entry<String, Shape> variant : shape.variants.entrySet()) {
                 String typeKey = Discriminators.keyOf(variant.getKey());
-                CodecType.Record exact = typeKey.equals(shape.dispatchKey)
-                        ? registered(shape.dispatchRegistry, Discriminators.valueOf(variant.getKey())) : null;
-                applyObject(variant.getValue(), exact != null ? exact : match(variant.getValue(), typeKey, null),
-                        typeKey, depth);
+                boolean dispatched = typeKey.equals(shape.dispatchKey);
+                String id = Discriminators.valueOf(variant.getKey());
+                CodecType.Record exact = dispatched ? registered(shape.dispatchRegistry, id) : null;
+                // a type registered with several forms (multi-noise: biomes or preset) picks one by the keys written
+                CodecType forms = dispatched && exact == null ? registeredCodec(shape.dispatchRegistry, id) : null;
+                CodecType.Record record = exact != null ? exact : match(variant.getValue(), typeKey, forms);
+                applyObject(variant.getValue(), record, typeKey, depth);
+                otherForms(variant.getValue(), forms, record, depth);
             }
         }
-        if (shape.fields != null) {
-            applyObject(shape, match(shape, null, codec), null, depth);
+        if (shape.fields != null || (codec != null && shape.has(Shape.OBJECT))) {
+            // an empty object ({"potion_contents": {}}) still gets the fields its codec reads
+            CodecType.Record record = match(shape, null, codec);
+            // no record: the keys may be a map's free names ("targets": {"swap": {…}}), each value what the map reads
+            applyObject(shape, record, null, depth, record == null ? mapValue(codec) : null);
+            otherForms(shape, codec, record, depth);
         }
         if (shape.any != null) {
             apply(shape.any, mapValue(codec), depth + 1);
+        } else if (codec != null && shape.has(Shape.OBJECT) && (shape.fields == null || shape.fields.isEmpty())
+                && mapValue(codec) != null) {
+            // an empty map ({"map_decorations": {}}): its values are what the codec reads
+            Shape any = shapeOf(mapValue(codec), "", NEW_DEPTH - 1);
+            if (any != null) {
+                shape.any = any;
+            }
         }
         if (shape.items != null) {
             apply(shape.items, listElement(codec), depth + 1);
@@ -188,7 +219,39 @@ final class CodecAligner {
         }
     }
 
+    /**
+     * The fields of the forms of an either vanilla never wrote: a multi-noise biome source reads {@code preset} or
+     * {@code biomes}, a post effect input a target or a texture. The game reads either, so both complete.
+     */
+    private void otherForms(Shape object, CodecType codec, CodecType.Record written, int depth) {
+        List<CodecType.Record> forms = new ArrayList<>();
+        collectRecords(codec, forms, 0);
+        if (forms.size() < 2) {
+            return;
+        }
+        for (CodecType.Record form : forms) {
+            if (form == written) {
+                continue;
+            }
+            form.fields().forEach((name, type) -> {
+                Shape field = object.fields == null ? null : object.fields.get(name);
+                if (field == null) {
+                    Shape added = shapeOf(type, name, NEW_DEPTH);
+                    put(object, name, added != null ? added : new Shape());
+                } else if (written == null || !written.fields().containsKey(name)) {
+                    apply(field, named(type, name), depth + 1);
+                }
+            });
+        }
+        object.types |= Shape.OBJECT;
+    }
+
     private void applyObject(Shape object, CodecType.Record record, String typeKey, int depth) {
+        applyObject(object, record, typeKey, depth, null);
+    }
+
+    /** {@code values}: what each key reads when the object is a map rather than a record. */
+    private void applyObject(Shape object, CodecType.Record record, String typeKey, int depth, CodecType values) {
         if (record != null) {
             record.fields().forEach((name, type) -> {
                 if (name.equals(typeKey)) {
@@ -196,10 +259,9 @@ final class CodecAligner {
                 }
                 Shape field = object.fields == null ? null : object.fields.get(name);
                 if (field == null) {
+                    // a field whose codec is not read is still a key the game reads
                     Shape added = shapeOf(type, name, NEW_DEPTH);
-                    if (added != null) {
-                        put(object, name, added);
-                    }
+                    put(object, name, added != null ? added : new Shape());
                 } else {
                     apply(field, named(type, name), depth + 1);
                 }
@@ -208,7 +270,7 @@ final class CodecAligner {
         if (object.fields != null) {
             for (Map.Entry<String, Shape> field : List.copyOf(object.fields.entrySet())) {
                 if (record == null || !record.fields().containsKey(field.getKey())) {
-                    apply(field.getValue(), null, depth + 1);
+                    apply(field.getValue(), record == null ? values : null, depth + 1);
                 }
             }
         }
@@ -275,6 +337,12 @@ final class CodecAligner {
             }
         }
         return ambiguous ? null : best;
+    }
+
+    /** The codec the game registers for type {@code id} of {@code registry}, or null. */
+    private CodecType registeredCodec(String registry, String id) {
+        Map<String, CodecType> types = registry == null ? null : variants.get(registry);
+        return types == null ? null : types.get(id);
     }
 
     /** The record the game registers for type {@code id} of {@code registry}, or null. */
@@ -455,9 +523,7 @@ final class CodecAligner {
                 if (depth > 0) {
                     record.fields().forEach((field, fieldType) -> {
                         Shape child = shapeOf(fieldType, field, depth - 1);
-                        if (child != null) {
-                            put(shape, field, child);
-                        }
+                        put(shape, field, child != null ? child : new Shape());
                     });
                 }
             }

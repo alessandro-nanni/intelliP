@@ -390,10 +390,14 @@ public final class JsonSchemaBuilder {
         }
         CodecAligner aligner = new CodecAligner(codecRecords, Map.of(), allVariants(), registries, layout, textCodec);
         for (String name : names) {
+            CodecType codec = componentCodecs.get(name.startsWith("minecraft:") ? name.substring(10) : name);
             if (itemComponents.fields != null && itemComponents.fields.containsKey(name)) {
+                // a default value shows only what some item has ({"potion": …}): the codec adds the rest
+                if (codec != null) {
+                    aligner.apply(itemComponents.fields.get(name), codec);
+                }
                 continue;
             }
-            CodecType codec = componentCodecs.get(name.startsWith("minecraft:") ? name.substring(10) : name);
             Shape shape = codec == null ? null : aligner.shapeOf(codec);
             Shape field = itemComponents.field(name);
             if (shape != null) {

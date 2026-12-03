@@ -84,7 +84,6 @@ json-link: assets/waypoint_style sprites[] | by-design | the IDE links textures/
 
 # ------------------------------------------------------------------------------------------------ codec fields
 codec-field: * | bug | field of a record reachable from a pack file is missing from the schema shape matching its record best; check one by one (some may be the audit pairing the record with the wrong shape)
-codec-record: * [never placed] | bug | record reachable from a pack file (written book pages, bee occupants) whose fields no shape holds; check one by one
 codec-unknown: * | unreadable | the codec of this field is built in a way GameCodecs does not follow
 dispatch-missing: minecraft:worldgen/density_function_type * | unreadable | density function types are registered in loops; vanilla files still teach them
 dispatch-missing: minecraft:dialog_action_type * | unreadable | dialog action types are registered through a helper GameCodecs does not follow
