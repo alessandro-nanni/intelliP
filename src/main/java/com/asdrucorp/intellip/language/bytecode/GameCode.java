@@ -88,9 +88,17 @@ final class GameCode {
      */
     List<String> enumNames(String enumClass) {
         Set<String> names = new LinkedHashSet<>();
+        int serialized = serializedNameArgument(enumClass);
         for (Value call : classes.staticInit(enumClass).calls()) {
             if (call instanceof Value.New(String owner, List<Value> args)
                     && (owner.equals(enumClass) || classes.superclass(owner).filter(enumClass::equals).isPresent())) {
+                String exact = owner.equals(enumClass) && serialized >= 0 && serialized < args.size()
+                        ? Value.string(args.get(serialized)) : null;
+                if (exact != null) {
+                    // getSerializedName() returns the field this constructor argument is stored in
+                    names.add(exact);
+                    continue;
+                }
                 List<String> strings = new ArrayList<>();
                 for (Value arg : args) {
                     String s = Value.string(arg);
@@ -109,6 +117,30 @@ final class GameCode {
             }
         }
         return List.copyOf(names);
+    }
+
+    /**
+     * Which argument of the enum's constructor (counted without {@code this}, so the constant's name is 0) its
+     * {@code getSerializedName()} hands back, when it returns a field the constructor stores an argument in
+     * ({@code HumanoidArm("LEFT", 0, 0, "left", "options.mainHand.left")}: 3); -1 when it does something else.
+     */
+    private int serializedNameArgument(String enumClass) {
+        List<Value> returns = facts(enumClass, "getSerializedName", "()Ljava/lang/String;").returns();
+        if (returns.size() != 1 || !(returns.getFirst() instanceof Value.Field(Value.Param(int self), String _, String field))
+                || self != 0) {
+            return -1;
+        }
+        int found = -1;
+        for (var method : classes.methods(enumClass)) {
+            if (method.methodName().stringValue().equals("<init>")
+                    && classes.facts(enumClass, method).fields().get(field) instanceof Value.Param(int index) && index > 0) {
+                if (found >= 0 && found != index - 1) {
+                    return -1;
+                }
+                found = index - 1;
+            }
+        }
+        return found;
     }
 
     /**

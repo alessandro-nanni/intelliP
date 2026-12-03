@@ -80,7 +80,7 @@ public final class GameCodecs {
     /** What a bootstrap method takes since 26.4 ({@code LootItemFunctions.bootstrap(WritableRegistry)}). */
     private static final String WRITABLE_REGISTRY = "net/minecraft/core/WritableRegistry";
     private static final String FILE_TO_ID = "net/minecraft/resources/FileToIdConverter";
-    private static final int MAX_DEPTH = 24;
+    private static final int MAX_DEPTH = 40;
 
     private final GameCode code;
     private final ClassIndex classes;
@@ -331,6 +331,19 @@ public final class GameCodecs {
         };
         for (Value arg : parts) {
             CodecType type = describe(arg, null, 0);
+            if (!(type instanceof CodecType.Unknown)) {
+                return type;
+            }
+        }
+        if (resolved instanceof Value.Call call && call.receiver() == null && classes.model(call.owner()).isPresent()) {
+            // a type object made by a factory of the game's: SelectItemModelProperty.Type.create(MapCodec, Codec) returns
+            // new Type(RecordCodecBuilder.mapCodec(…)) built from its arguments
+            Env env = new Env(call.args(), null);
+            List<CodecType> returned = new ArrayList<>();
+            for (Value result : classes.facts(call.owner(), call.name(), call.descriptor()).returns()) {
+                returned.add(describe(result, env, 1));
+            }
+            CodecType type = CodecType.union(returned);
             if (!(type instanceof CodecType.Unknown)) {
                 return type;
             }
@@ -797,8 +810,10 @@ public final class GameCodecs {
                         }
                     });
                 } else if (part instanceof CodecType.Dispatch(String key, CodecType type)) {
-                    // an inlined dispatch map codec ("property": …): its key is a field naming the type
+                    // an inlined dispatch map codec ("property": …): its key is a field naming the type, whose codec
+                    // adds the rest of the fields
                     record.fields().putIfAbsent(key, type);
+                    record.inlined().putIfAbsent(key, type);
                 }
             } else if (helpers < 3 && call.receiver() == null && call.descriptor().contains("RecordCodecBuilder$Instance")
                     && classes.model(call.owner()).isPresent()) {

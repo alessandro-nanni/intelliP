@@ -2,6 +2,7 @@ package com.asdrucorp.intellip.language.argument;
 
 import com.asdrucorp.intellip.language.BlockStates;
 import com.asdrucorp.intellip.language.DataPackLayout;
+import com.asdrucorp.intellip.language.DataResources;
 import com.asdrucorp.intellip.language.RegistryData;
 import com.asdrucorp.intellip.language.TokenKind;
 import com.asdrucorp.intellip.language.component.ComponentChecker;
@@ -46,7 +47,6 @@ public final class ArgumentTypeFactory {
             "dark_red", "gold", "gray", "green", "light_purple", "red", "reset", "white", "yellow");
     private static final List<String> SWIZZLE_ALL = List.of(
             "x", "y", "z", "xy", "yx", "xz", "zx", "yz", "zy", "xyz", "xzy", "yxz", "yzx", "zxy", "zyx");
-    private static final List<String> DIMENSIONS = List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end");
     private static final String NUMBER = "-?\\d+(\\.\\d+)?";
     private static final String INT = "-?\\d+";
 
@@ -176,7 +176,7 @@ public final class ArgumentTypeFactory {
             case "minecraft:loot_modifier" -> idOrInline(parser, info, "minecraft:item_modifier");
             case "minecraft:dialog" -> idOrInline(parser, info, "minecraft:dialog");
             case "minecraft:function" -> ResourceArgument.id(true, List.of(), DataPackLayout.FUNCTION);
-            case "minecraft:dimension" -> ResourceArgument.id(false, DIMENSIONS, "minecraft:dimension");
+            case "minecraft:dimension" -> ResourceArgument.id(false, DataResources.BUILT_IN_DIMENSIONS, "minecraft:dimension");
             case "minecraft:entity_summon" ->
                     ResourceArgument.id(false, registries.entries(NbtTargets.ENTITY_TYPE), NbtTargets.ENTITY_TYPE);
             case "minecraft:mob_effect" -> ResourceArgument.id(false, registries.entries("minecraft:mob_effect"));

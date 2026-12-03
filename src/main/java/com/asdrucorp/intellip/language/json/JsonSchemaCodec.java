@@ -33,7 +33,7 @@ import java.util.TreeMap;
 public final class JsonSchemaCodec {
 
     /** Bumped whenever learning changes, so caches of older builds are learned again. */
-    public static final int FORMAT = 23;
+    public static final int FORMAT = 24;
 
     private JsonSchemaCodec() {
     }
@@ -73,6 +73,11 @@ public final class JsonSchemaCodec {
             writer.endArray();
         }
         writer.endObject();
+        writer.name("sprites").beginArray();
+        for (String sprite : schema.textureVariables().sprites()) {
+            writer.value(sprite);
+        }
+        writer.endArray();
         writer.endObject();
         writer.flush();
     }
@@ -230,6 +235,7 @@ public final class JsonSchemaCodec {
         Map<String, Map<String, Shape>> tables = new HashMap<>();
         List<Shape> shared = new ArrayList<>();
         Map<String, TextureVariables.Model> models = new HashMap<>();
+        java.util.Set<String> sprites = new java.util.TreeSet<>();
         reader.beginObject();
         while (reader.hasNext()) {
             String name = reader.nextName();
@@ -270,11 +276,19 @@ public final class JsonSchemaCodec {
                     }
                     reader.endObject();
                 }
+                case "sprites" -> {
+                    reader.beginArray();
+                    while (reader.hasNext()) {
+                        sprites.add(reader.nextString());
+                    }
+                    reader.endArray();
+                }
                 default -> reader.skipValue();
             }
         }
         reader.endObject();
-        TextureVariables textureVariables = models.isEmpty() ? TextureVariables.EMPTY : new TextureVariables(models);
+        TextureVariables textureVariables = models.isEmpty() && sprites.isEmpty() ? TextureVariables.EMPTY
+                : new TextureVariables(models, sprites);
         return format == FORMAT ? Optional.of(new JsonSchema(roots, tables, textureVariables)) : Optional.empty();
     }
 

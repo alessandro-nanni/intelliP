@@ -21,8 +21,23 @@ public record DataResources(DataPackLayout layout, DataPackContents contents) {
     /** Ids of the elements of a kind ({@code function}, {@code minecraft:loot_table} …), sorted. */
     public List<String> elements(String kind) {
         DataPackLayout.Kind resolved = layout.kind(kind);
-        return resolved.folder() == null ? List.of() : contents.ids(resolved.folder(), resolved.extension());
+        List<String> files = resolved.folder() == null ? List.of() : contents.ids(resolved.folder(), resolved.extension());
+        if (!DIMENSION.equals(kind)) {
+            return files;
+        }
+        java.util.Set<String> all = new java.util.TreeSet<>(files);
+        all.addAll(BUILT_IN_DIMENSIONS);
+        return List.copyOf(all);
     }
+
+    private static final String DIMENSION = "minecraft:dimension";
+
+    /**
+     * The game's own dimensions ({@code LevelStem.OVERWORLD} …): built in, never files of the vanilla data pack, so
+     * dimension ids complete with these and the project's {@code dimension/} files.
+     */
+    public static final List<String> BUILT_IN_DIMENSIONS =
+            List.of("minecraft:overworld", "minecraft:the_end", "minecraft:the_nether");
 
     /** Ids of the tags of a kind, without the leading {@code #}, sorted. */
     public List<String> tags(String kind) {

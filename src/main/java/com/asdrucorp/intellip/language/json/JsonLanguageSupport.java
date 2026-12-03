@@ -805,12 +805,15 @@ public final class JsonLanguageSupport implements LanguageSupport {
         Set<Reference> references = new LinkedHashSet<>();
         Set<String> strings = new LinkedHashSet<>();
         boolean booleans = false;
+        // the names a codec reads (an enum) are all there is: strings vanilla wrote at the same path for other types
+        // (a select's "when" under every property) are left out then
+        boolean enumerated = shapes.stream().anyMatch(shape -> shape.reference == null && shape.allowed != null);
         for (Shape shape : shapes) {
             if (shape.reference != null) {
                 references.add(shape.reference);
             } else if (shape.allowed != null) {
                 strings.addAll(shape.allowed);
-            } else if (shape.strings != null && !shape.manyStrings) {
+            } else if (shape.strings != null && !shape.manyStrings && !enumerated) {
                 strings.addAll(shape.strings);
             }
             booleans |= shape.has(Shape.BOOLEAN);
@@ -823,6 +826,17 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 if (assetFolder == null) {
                     continue;
                 }
+            }
+            if (assetFolder != null && AssetKinds.qualified(assetFolder)) {
+                // the file's whole path below its namespace: minecraft:textures/entity/copper_golem/copper_golem.png
+                String folder = AssetKinds.bare(assetFolder);
+                for (String id : assets.fileIds(folder)) {
+                    addValue(items, qualify(id, folder), folder + " · resource pack", typed, quoted, closed);
+                }
+                for (String id : json.vanillaAssets().fileIds(folder)) {
+                    addValue(items, qualify(id, folder), folder + " · vanilla", typed, quoted, closed);
+                }
+                continue;
             }
             if (assetFolder != null) {
                 // a resource pack file: the project's first, then the client jar's
@@ -852,10 +866,19 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 }
             }
         }
-        AssetFolder folder = namesAssets(shapes) ? assetFolder(context.path()) : null;
-        if (folder != null) {
-            for (String id : assets.ids(folder.name(), folder.extension())) {
-                addValue(items, id, folder.name() + " · resource pack", typed, quoted, closed);
+        // every folder the keys around suggest, innermost first, as links try them ("particle" in a model's
+        // "textures" is no particles/ file but a texture)
+        List<AssetFolder> folders = namesAssets(shapes) ? assetFolders(context.path()) : List.of();
+        AssetFolder folder = folders.isEmpty() ? null : folders.getFirst();
+        for (AssetFolder guessed : folders) {
+            for (String id : assets.ids(guessed.name(), guessed.extension())) {
+                addValue(items, id, guessed.name() + " · resource pack", typed, quoted, closed);
+            }
+            if (guessed.name().equals("textures")) {
+                // textures an atlas makes (trim permutations): no file, named like one
+                for (String sprite : json.schema().textureVariables().sprites()) {
+                    addValue(items, sprite, "textures · atlas", typed, quoted, closed);
+                }
             }
         }
         // a folder guessed from the keys around ("texture" in a .mcmeta) does not hide names vanilla writes that are
@@ -868,6 +891,12 @@ public final class JsonLanguageSupport implements LanguageSupport {
         }
         for (String variable : textureVariables(context)) {
             addValue(items, "#" + variable, "texture variable", typed, quoted, closed);
+        }
+        for (String criterion : requiredCriteria(context)) {
+            addValue(items, criterion, "criterion", typed, quoted, closed);
+        }
+        for (String value : blockStateCaseValues(context)) {
+            addValue(items, value, "block state value", typed, quoted, closed);
         }
         if (ComponentReferences.TRANSLATE.equals(last.key()) && inText(context.path())) {
             for (String key : home.projectSymbols().translations()) {
@@ -893,6 +922,12 @@ public final class JsonLanguageSupport implements LanguageSupport {
         List<CompletionItem> sorted = new ArrayList<>(items.values());
         sorted.sort(Comparator.comparing(CompletionItem::label, String.CASE_INSENSITIVE_ORDER));
         return sorted;
+    }
+
+    /** {@code minecraft:copper_golem/a.png} in {@code textures/entity} → {@code minecraft:textures/entity/copper_golem/a.png}. */
+    private static String qualify(String id, String folder) {
+        int colon = id.indexOf(':');
+        return id.substring(0, colon + 1) + folder + "/" + id.substring(colon + 1);
     }
 
     private static void addValue(Map<String, CompletionItem> items, String value, String detail, String typed,
@@ -1139,7 +1174,9 @@ public final class JsonLanguageSupport implements LanguageSupport {
             }
             if (assetFolder != null && !string.value().startsWith("#")) {
                 String normalized = RegistryData.normalize(string.value());
-                Optional<String> asset = reference.extension()
+                Optional<String> asset = AssetKinds.qualified(assetFolder)
+                        ? Optional.of(normalized.replaceFirst(":", "/")).filter(assets::contains)
+                        : reference.extension()
                         ? Optional.of(normalized.replaceFirst(":", "/" + assetFolder + "/")).filter(assets::contains)
                         : assets.file(assetFolder, normalized);
                 if (asset.isPresent()) {
@@ -1178,7 +1215,13 @@ public final class JsonLanguageSupport implements LanguageSupport {
      */
     private boolean namesAssets(List<Shape> shapes) {
         boolean strict = shapes.stream().anyMatch(shape -> shape.reference != null && shape.reference.strict());
-        return !strict && (file == null || !shapes.isEmpty());
+        // what goes here is named otherwise: enum names (a select's "when" of charge_type) or a data pack kind's ids
+        // (trim_material), never a file the enclosing key's name suggests. Registry ids may be learned by chance
+        // ("item_model": "minecraft:stone" is an item too), so they do not count.
+        boolean named = shapes.stream().anyMatch(shape -> shape.allowed != null
+                || shape.reference != null && !shape.reference.registry() && !shape.reference.id().startsWith("mapper:")
+                && AssetKinds.folder(shape.reference.id()) == null);
+        return !strict && !named && (file == null || !shapes.isEmpty());
     }
 
     /** A folder below {@code assets/<namespace>/} and the extension of the files a reference names there. */
@@ -1192,16 +1235,10 @@ public final class JsonLanguageSupport implements LanguageSupport {
     }
 
     /**
-     * The resource pack folder the value at the end of {@code path} names: by its key, else by the keys around it,
-     * innermost first ({@code "textures": {"layer0": "demo:item/wand"}} names a texture). A model's {@code parent} names
-     * a file of the folder the open file is in.
+     * Every resource pack folder the value at the end of {@code path} may name, without repeats: by its key, then by
+     * the keys around it, innermost first ({@code "textures": {"layer0": "demo:item/wand"}} names a texture). A model's
+     * {@code parent} names a file of the folder the open file is in.
      */
-    AssetFolder assetFolder(List<Step> path) {
-        List<AssetFolder> folders = assetFolders(path);
-        return folders.isEmpty() ? null : folders.getFirst();
-    }
-
-    /** Every folder {@link #assetFolder(List)} would consider, innermost key first, without repeats. */
     List<AssetFolder> assetFolders(List<Step> path) {
         List<AssetFolder> found = new ArrayList<>();
         for (int i = path.size() - 1; i >= 0; i--) {
@@ -1236,12 +1273,56 @@ public final class JsonLanguageSupport implements LanguageSupport {
             variables.addAll(json.schema().textureVariables().inherited(own.parent()));
         }
         if (texture) {
+            // a variable may be left to the models built on this one: any name models use
             variables.remove(steps.getLast().key());
+            // vanilla writes "up": "#up" too: the variable is the children's to set
+            variables.addAll(json.schema().textureVariables().names());
         }
         return variables;
     }
 
     /** The folder below {@code assets/<namespace>/} the open file is in ({@code models}), if it has files of its type. */
+    /**
+     * The criteria an advancement's {@code requirements[][]} may name: the keys of its own {@code criteria} (the game's
+     * {@code AdvancementRequirements.validate}), which no codec spells out. Empty anywhere else.
+     */
+    private List<String> requiredCriteria(Context context) {
+        List<Step> path = context.path();
+        if (file == null || !ADVANCEMENT.equals(file.kind().id()) || path.size() != 3
+                || !"requirements".equals(path.getFirst().key())
+                || !(path.getFirst().container() instanceof ObjectNode advancement)
+                || !(advancement.get("criteria") instanceof ObjectNode criteria)) {
+            return List.of();
+        }
+        return criteria.members().stream().map(member -> member.key().value()).toList();
+    }
+
+    private static final String ADVANCEMENT = "minecraft:advancement";
+
+    /**
+     * The values a {@code select} item model's {@code cases[].when} compares the held block's state with, when it selects
+     * on {@code minecraft:block_state}: the values of its {@code block_state_property} in any block
+     * ({@code reports/blocks.json}). The property's codec reads any string, so only these say what fits.
+     */
+    private List<String> blockStateCaseValues(Context context) {
+        List<Step> path = context.path();
+        for (int i = path.size() - 1; i >= 0; i--) {
+            Step step = path.get(i);
+            if (!"cases".equals(step.key())) {
+                continue;
+            }
+            boolean atWhen = i + 2 < path.size() && "when".equals(path.get(i + 2).key()) && path.size() - i <= 4;
+            if (!atWhen || !(step.container() instanceof ObjectNode select)
+                    || !(select.get("property") instanceof StringNode property)
+                    || !RegistryData.normalize(property.value()).equals("minecraft:block_state")
+                    || !(select.get("block_state_property") instanceof StringNode name)) {
+                return List.of();
+            }
+            return json.blocks().anyBlock().getOrDefault(name.value(), List.of());
+        }
+        return List.of();
+    }
+
     private AssetFolder ownAssetFolder() {
         if (path == null) {
             return null;
@@ -1338,7 +1419,7 @@ public final class JsonLanguageSupport implements LanguageSupport {
                 result.addAll(json.schema().variants(variant));
             }
             if (!result.isEmpty()) {
-                return result;
+                return inlinedVariants(result, object);
             }
         }
         for (Shape shape : shapes) {
@@ -1352,7 +1433,29 @@ public final class JsonLanguageSupport implements LanguageSupport {
             result.addAll(shape.variants().values());
             result.addAll(inferredVariants(shape, object));
         }
-        return result;
+        return inlinedVariants(result, object);
+    }
+
+    /**
+     * Adds, for each shape whose codec inlines a dispatch ({@code select} model's {@code "property"}), the variant the
+     * object names by that key: its fields ({@code cases} of that property's values) come from that variant.
+     */
+    private List<Shape> inlinedVariants(List<Shape> shapes, ObjectNode object) {
+        List<Shape> result = null;
+        for (Shape shape : shapes) {
+            String own = dispatchedVariant(shape, object);
+            if (own == null || Discriminators.keyOf(own).equals(Discriminators.keyOf(object))) {
+                continue;
+            }
+            Shape inlined = variantAt(shape, own);
+            if (inlined != null && !shapes.contains(inlined)) {
+                if (result == null) {
+                    result = new ArrayList<>(shapes);
+                }
+                result.add(inlined);
+            }
+        }
+        return result == null ? shapes : result;
     }
 
     /** The variant key of {@code object} by the key {@code shape}'s codec dispatches on, or null. */

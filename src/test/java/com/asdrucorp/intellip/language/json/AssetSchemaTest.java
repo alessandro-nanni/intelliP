@@ -131,9 +131,10 @@ class AssetSchemaTest {
         assertThat(labels(file(model), "{\"parent\": \"minecraft:block/cube_all\", \"textures\": {\"glow\": \"demo:block/glow\"},"
                 + " \"elements\": [{\"faces\": {\"up\": {\"texture\": \"|\"}}}]}"))
                 .contains("#glow", "#all", "#down", "#north", "#particle");
-        // a value of textures: not the key itself, nor the string being written
-        assertThat(labels(file(model), "{\"parent\": \"block/cube\", \"textures\": {\"down\": \"#|\", \"side\": \"x\"}}"))
-                .contains("#north", "#particle", "#side").doesNotContain("#down");
+        // a value of textures: not the key itself, nor the string being written, unless some vanilla model leaves that
+        // variable to its children too ("down": "#down")
+        assertThat(labels(file(model), "{\"parent\": \"block/cube\", \"textures\": {\"side\": \"#|\", \"glow\": \"x\"}}"))
+                .contains("#north", "#particle", "#glow", "#down").doesNotContain("#side");
         // elsewhere, and in other kinds of file, none
         assertThat(labels(file(model), "{\"parent\": \"block/cube\", \"textures\": {\"side\": \"x\"}, \"gui_light\": \"|\"}"))
                 .noneMatch(label -> label.startsWith("#"));

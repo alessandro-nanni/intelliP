@@ -16,5 +16,6 @@ public final class ItemModels {
     public static void bootstrap() {
         ID_MAPPER.put(Identifier.withDefaultNamespace("model"), ModelWrapper.CODEC);
         ID_MAPPER.put(Identifier.withDefaultNamespace("empty"), Codec.STRING);
+        ID_MAPPER.put(Identifier.withDefaultNamespace("select"), SelectItemModel.Unbaked.MAP_CODEC);
     }
 }

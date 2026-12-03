@@ -22,7 +22,6 @@ argument-info: minecraft:resource_selector [not described by the game's code] | 
 dispatch-table: minecraft:block [no variant table] | by-design | Block.CODEC dispatches on block types: game state, never written in packs
 dispatch-table: minecraft:fluid [no variant table] | by-design | fluid state codec dispatch: game state, never written in packs
 dispatch-table: minecraft:test_instance_type [no variant table] | unreadable | test instance types are registered through a helper GameCodecs does not follow
-json-value: assets/items model.cases[].model.type [not among suggestions] | bug | 26.3: item model types not offered inside select cases
 json-link: minecraft:worldgen/placed_feature placement[].predicate.tag | by-design | a tag written without '#' (TagKey.codec) links to the block tag; the audit only knows the same-named block_sound_set file
 
 # ----------------------------------------------------------------------------------------------------- commands
@@ -39,7 +38,6 @@ command-completion: minecraft:resource_location | free-form | storage, bossbar, 
 command-completion: minecraft:nbt_path | free-form | storage paths come from the project's symbols; vanilla has none
 command-completion: minecraft:nbt_tag | free-form | the value after a probe path the audit made up ('x'), which names nothing
 command-completion: minecraft:function | by-design | vanilla ships no functions; project functions are offered
-command-completion: minecraft:style | bug | 'numberformat styled ' offers nothing: SnbtArgument STYLE does not suggest '{' on an empty value
 command-parser: * [lenient: any token] | unreadable | the game's code gives the registry or words, not the syntax (context providers, feature, slot_source, swing_animation)
 command-link: minecraft:function [no vanilla file offered] | by-design | vanilla ships no functions
 command-link: minecraft:loot_modifier [no vanilla file offered] | by-design | vanilla ships no item modifiers
@@ -54,12 +52,9 @@ json-key: assets/lang * | free-form | translation keys are free names
 json-value: assets/lang * | free-form | translated texts
 text-component-value: * color [not among suggestions] | free-form | any #RRGGBB; the named colors (TextColor's NAMED_COLORS) are offered
 json-key: minecraft:advancement criteria.* [no keys offered] | free-form | criterion names are free
-json-value: minecraft:advancement requirements[][] [no suggestions] | bug | requirements name the file's own criteria, which could be offered
 json-key: assets/blockstates variants.* [no keys offered] | by-design | item frame blockstates (map=true/false): item frames are entities, blocks.json has no states for them
-json-value: assets/models textures.* [not among suggestions] | bug | namespace-less or atlas-generated ids (trims/items/…, missingno) are not offered; '#var' named once (left to children) has nothing to offer
+json-value: assets/models textures.* [not among suggestions] | by-design | minecraft:missingno is the game's built-in missing texture sprite, not a file of the client jar
 json-value: assets/models parent [not among suggestions] | by-design | builtin/generated is built in, not a file
-json-value: assets/items model*.when* [not among suggestions] | bug | select case values depend on the select's property; not offered
-json-value: assets/items model*.texture [not among suggestions] | bug | special model textures (textures/entity/…) are not offered
 json-value: assets/texts * | free-form | credits text
 json-value: assets/font providers[].chars[] [no suggestions] | free-form | glyph rows
 json-value: minecraft:worldgen/structure pool_aliases* [not among suggestions] | free-form | alias names need not be files

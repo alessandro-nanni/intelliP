@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -649,11 +650,16 @@ public final class JsonSchemaBuilder {
 
         /** {@code minecraft:flame} → the folders it is in below the namespace ({@code textures/particle}). */
         private final Map<String, Set<String>> folders = new HashMap<>();
+        /** Every file as its whole path below the namespace: {@code minecraft:textures/entity/x.png}. */
+        private final Set<String> paths = new HashSet<>();
 
         AssetFolders(DataPackContents assets) {
             for (String file : assets.files()) {
                 String[] parts = file.split("/");
                 int dot = parts[parts.length - 1].lastIndexOf('.');
+                if (parts.length >= 3 && dot > 0 && !file.endsWith(".mcmeta")) {
+                    paths.add(parts[0] + ":" + file.substring(parts[0].length() + 1));
+                }
                 if (parts.length < 4 || dot <= 0 || file.endsWith(".mcmeta")) {
                     continue;
                 }
@@ -697,12 +703,48 @@ public final class JsonSchemaBuilder {
                 return null;
             }
             int needed = (idLike * 9 + 9) / 10;
+            Reference qualified = qualified(values, needed);
+            if (qualified != null) {
+                return qualified;
+            }
             // a template that names an enclosing key wins a tie: it holds for the map's other keys too
             String best = votes.entrySet().stream().filter(vote -> vote.getValue() >= needed)
                     .max(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
                             .thenComparing(vote -> vote.getKey().contains("{")))
                     .map(Map.Entry::getKey).orElse(null);
             return best == null ? null : new Reference(AssetKinds.PREFIX + best, false, false, false);
+        }
+
+        /**
+         * Values written as whole paths below the namespace, extension included ({@code
+         * "minecraft:textures/entity/copper_golem/copper_golem.png"}): the folder they share, whose ids keep it
+         * ({@link AssetKinds#QUALIFIED}). Null when fewer than {@code needed} are such files.
+         */
+        private Reference qualified(Collection<String> values, int needed) {
+            String common = null;
+            int hits = 0;
+            for (String value : values) {
+                String id = RegistryData.normalize(value);
+                if (!paths.contains(id)) {
+                    continue;
+                }
+                hits++;
+                String path = id.substring(id.indexOf(':') + 1);
+                String folder = path.substring(0, Math.max(path.lastIndexOf('/'), 0));
+                common = common == null ? folder : commonFolder(common, folder);
+            }
+            return hits < needed || common == null || common.isEmpty() ? null
+                    : new Reference(AssetKinds.PREFIX + AssetKinds.QUALIFIED + common, false, false, false, true);
+        }
+
+        private static String commonFolder(String a, String b) {
+            String[] x = a.split("/");
+            String[] y = b.split("/");
+            int n = 0;
+            while (n < x.length && n < y.length && x[n].equals(y[n])) {
+                n++;
+            }
+            return String.join("/", java.util.Arrays.copyOf(x, n));
         }
 
         /** {@code textures/entity/equipment/humanoid} with enclosing keys [texture, humanoid, layers] → {@code …/{1}}. */

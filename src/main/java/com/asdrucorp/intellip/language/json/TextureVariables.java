@@ -1,5 +1,7 @@
 package com.asdrucorp.intellip.language.json;
 
+import com.asdrucorp.intellip.language.RegistryData;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -38,9 +40,42 @@ public final class TextureVariables {
     }
 
     private final Map<String, Model> models;
+    private final Set<String> sprites;
+    private volatile Set<String> names;
 
     public TextureVariables(Map<String, Model> models) {
+        this(models, Set.of());
+    }
+
+    /** @param sprites the sprites atlases make that are no file ({@link #sprites()}) */
+    public TextureVariables(Map<String, Model> models, Set<String> sprites) {
         this.models = Map.copyOf(models);
+        this.sprites = java.util.Collections.unmodifiableSet(new java.util.TreeSet<>(sprites));
+    }
+
+    /**
+     * The textures atlases make that are no file of the client jar, sorted: each texture of a {@code
+     * paletted_permutations} source recolored by each permutation ({@code minecraft:trims/items/boots_trim} with {@code
+     * amethyst} is {@code minecraft:trims/items/boots_trim_amethyst}). Models name them like files.
+     */
+    public Set<String> sprites() {
+        return sprites;
+    }
+
+    /**
+     * Every variable some model names, sorted: what a model may leave to the models built on it ({@code "up": "#top"}
+     * in a parent, whose children set {@code top}).
+     */
+    public Set<String> names() {
+        Set<String> all = names;
+        if (all == null) {
+            all = new java.util.TreeSet<>();
+            for (Model model : models.values()) {
+                all.addAll(model.variables());
+            }
+            names = all = java.util.Collections.unmodifiableSet(all);
+        }
+        return all;
     }
 
     /** Every model, by id with namespace ({@code minecraft:block/cube_all}). */
@@ -163,16 +198,47 @@ public final class TextureVariables {
     static final class Collector {
 
         private final Map<String, Model> models = new HashMap<>();
+        private final Set<String> sprites = new java.util.TreeSet<>();
 
         void add(String assetPath, JsonElement json) {
             String id = idOfAssetPath(assetPath);
             if (id != null) {
                 models.put(id, of(json));
             }
+            String path = assetPath.replace('\\', '/');
+            int slash = path.indexOf('/');
+            if (slash > 0 && path.startsWith("atlases/", slash + 1) && json != null && json.isJsonObject()) {
+                atlas(json.getAsJsonObject());
+            }
+        }
+
+        /** The {@code paletted_permutations} sources of an atlas: texture × permutation, joined by the separator. */
+        private void atlas(com.google.gson.JsonObject atlas) {
+            if (!(atlas.get("sources") instanceof com.google.gson.JsonArray sources)) {
+                return;
+            }
+            for (JsonElement element : sources) {
+                if (!(element instanceof com.google.gson.JsonObject source)
+                        || !(source.get("type") instanceof com.google.gson.JsonPrimitive type)
+                        || !RegistryData.normalize(type.getAsString()).equals("minecraft:paletted_permutations")
+                        || !(source.get("textures") instanceof com.google.gson.JsonArray textures)
+                        || !(source.get("permutations") instanceof com.google.gson.JsonObject permutations)) {
+                    continue;
+                }
+                String separator = source.get("separator") instanceof com.google.gson.JsonPrimitive written
+                        ? written.getAsString() : "_";
+                for (JsonElement texture : textures) {
+                    if (texture instanceof com.google.gson.JsonPrimitive name && name.isString()) {
+                        for (String permutation : permutations.keySet()) {
+                            sprites.add(RegistryData.normalize(name.getAsString()) + separator + permutation);
+                        }
+                    }
+                }
+            }
         }
 
         TextureVariables build() {
-            return models.isEmpty() ? EMPTY : new TextureVariables(models);
+            return models.isEmpty() && sprites.isEmpty() ? EMPTY : new TextureVariables(models, sprites);
         }
     }
 }

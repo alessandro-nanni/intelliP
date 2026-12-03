@@ -119,12 +119,39 @@ class GameCodecsTest {
     void typesKeptInAnIdMapperAreAVariantTableOfTheirOwn() {
         Map<String, CodecType> types = codecs.variants().get("mapper:item_models");
 
-        assertThat(types).containsOnlyKeys("minecraft:model", "minecraft:empty");
+        assertThat(types).containsOnlyKeys("minecraft:model", "minecraft:empty", "minecraft:select");
         assertThat(((CodecType.Record) types.get("minecraft:model")).fields()).containsOnlyKeys("model");
         // a type whose codec says nothing is still a type
         assertThat(((CodecType.Record) types.get("minecraft:empty")).fields()).isEmpty();
         assertThat(record("net/minecraft/client/renderer/item/ClientItem").fields().get("model"))
                 .isEqualTo(new CodecType.Dispatch("type", new CodecType.Ref("mapper:item_models", false)));
+    }
+
+    /**
+     * Select properties are {@code Type} objects made by {@code Type.create(propertyCodec, valueCodec)}, not codecs: the
+     * factory is followed with its arguments bound, so each property's {@code cases[].when} reads its own values.
+     */
+    @Test
+    void typesMadeByAFactoryOfTheGamesAreReadThroughIt() {
+        Map<String, CodecType> properties = codecs.variants().get("mapper:select_item_model_properties");
+
+        assertThat(properties).containsOnlyKeys("minecraft:main_hand");
+        CodecType.Record mainHand = (CodecType.Record) properties.get("minecraft:main_hand");
+        CodecType.ListOf cases = (CodecType.ListOf) mainHand.fields().get("cases");
+        CodecType.ListOf when = (CodecType.ListOf) ((CodecType.Record) cases.element()).fields().get("when");
+        // the serialized name, not the translation key the constructor also takes
+        assertThat(((CodecType.Plain) when.element()).values()).containsExactly("left", "right");
+    }
+
+    /** {@code PROPERTIES.dispatchMap("property", …)} inside a record: a field, and a dispatch the record inlines. */
+    @Test
+    void aDispatchMapInsideARecordIsInlined() {
+        CodecType.Record select = (CodecType.Record) codecs.variants().get("mapper:item_models").get("minecraft:select");
+
+        assertThat(select.fields()).containsKeys("property", "fallback");
+        assertThat(select.inlined()).containsOnlyKeys("property");
+        assertThat(select.inlined().get("property"))
+                .isEqualTo(new CodecType.Ref("mapper:select_item_model_properties", false));
     }
 
     @Test

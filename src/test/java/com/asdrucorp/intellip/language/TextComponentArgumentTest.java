@@ -1,7 +1,9 @@
 package com.asdrucorp.intellip.language;
 
 import com.asdrucorp.intellip.language.argument.ArgumentTypeFactory;
+import com.asdrucorp.intellip.language.component.ComponentCompletion;
 import com.asdrucorp.intellip.language.component.ComponentFixtures;
+import com.asdrucorp.intellip.language.nbt.NbtCompletion;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -115,6 +117,9 @@ class TextComponentArgumentTest {
     @Test
     void anEmptyComponentOffersItsBrackets() {
         assertThat(complete("tellraw @a ")).contains("{", "[");
+        // a style (numberformat styled) is an object only
+        assertThat(new ComponentCompletion(ComponentFixtures.info()).complete("", true, null).items())
+                .extracting(NbtCompletion.Item::text).containsExactly("{");
     }
 
     @Test

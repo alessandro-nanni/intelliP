@@ -14,6 +14,10 @@ public class MapCodec<A> {
         return new MapCodec<>();
     }
 
+    public static <A> MapCodec<A> unit(A value) {
+        return new MapCodec<>();
+    }
+
     public <O> RecordCodecBuilder<O, A> forGetter(Function<O, A> getter) {
         return new RecordCodecBuilder<>();
     }

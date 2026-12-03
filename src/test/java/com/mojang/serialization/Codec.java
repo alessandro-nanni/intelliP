@@ -59,6 +59,10 @@ public interface Codec<A> {
         return new MapCodec<>();
     }
 
+    default <E> MapCodec<E> dispatchMap(String key, Function<E, A> type, Function<A, ? extends MapCodec<? extends E>> codec) {
+        return new MapCodec<>();
+    }
+
     default <E> Codec<E> dispatch(Function<E, A> type, Function<A, Object> codec) {
         return new Codec<>() { };
     }

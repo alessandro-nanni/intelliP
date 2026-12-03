@@ -123,15 +123,23 @@ public sealed interface CodecType {
      *
      * @param name     where it was read from ({@code net/minecraft/advancements/AdvancementRewards.lambda$static$0}), for logs
      * @param optional the fields that may be left out ({@code optionalFieldOf}); the others ({@code fieldOf}) are required
+     * @param inlined  dispatches inlined into the record ({@code SelectItemModel}'s
+     *                 {@code PROPERTIES.dispatchMap("property", …)}): their key is also a field, and the type named there
+     *                 adds the fields of its own codec, so the object is a variant of the table by that key too
      */
-    record Record(String name, Map<String, CodecType> fields, Set<String> optional) implements CodecType {
+    record Record(String name, Map<String, CodecType> fields, Set<String> optional, Map<String, CodecType> inlined)
+            implements CodecType {
 
         public Record(String name) {
-            this(name, new LinkedHashMap<>(), new LinkedHashSet<>());
+            this(name, new LinkedHashMap<>(), new LinkedHashSet<>(), new LinkedHashMap<>());
         }
 
         public Record(String name, Map<String, CodecType> fields) {
-            this(name, fields, new LinkedHashSet<>());
+            this(name, fields, new LinkedHashSet<>(), new LinkedHashMap<>());
+        }
+
+        public Record(String name, Map<String, CodecType> fields, Set<String> optional) {
+            this(name, fields, optional, new LinkedHashMap<>());
         }
 
         /** The fields that must be there. */

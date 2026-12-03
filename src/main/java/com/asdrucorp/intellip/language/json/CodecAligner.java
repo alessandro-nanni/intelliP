@@ -253,6 +253,7 @@ final class CodecAligner {
     /** {@code values}: what each key reads when the object is a map rather than a record. */
     private void applyObject(Shape object, CodecType.Record record, String typeKey, int depth, CodecType values) {
         if (record != null) {
+            markInlined(object, record);
             record.fields().forEach((name, type) -> {
                 if (name.equals(typeKey)) {
                     return;
@@ -370,6 +371,23 @@ final class CodecAligner {
             }
         }
         return null;
+    }
+
+    /**
+     * A record with a dispatch inlined ({@code select}'s {@code "property"}): its objects are also variants of that
+     * dispatch's table, picked by the key, like objects at a dispatching position.
+     */
+    private void markInlined(Shape object, CodecType.Record record) {
+        if (object.dispatchRegistry != null) {
+            return;
+        }
+        record.inlined().forEach((key, type) -> {
+            CodecType.Ref ref = ref(type);
+            if (object.dispatchRegistry == null && ref != null && variants.containsKey(ref.kind())) {
+                object.dispatchKey = key;
+                object.dispatchRegistry = ref.kind();
+            }
+        });
     }
 
     /** The dispatch a codec is, or one of its forms is. */
@@ -506,7 +524,9 @@ final class CodecAligner {
             }
             case CodecType.ListOf(CodecType element) -> {
                 shape.types = Shape.ARRAY;
-                Shape items = depth > 0 ? shapeOf(element, name, depth - 1) : null;
+                // a list of names or ids costs nothing however deep (a select case's "when": ["gui", "fixed"])
+                boolean leaf = expand(element) instanceof CodecType.Plain || expand(element) instanceof CodecType.Ref;
+                Shape items = depth > 0 || leaf ? shapeOf(element, name, Math.max(depth - 1, 0)) : null;
                 if (items != null) {
                     shape.items = items;
                 }
@@ -520,6 +540,7 @@ final class CodecAligner {
             }
             case CodecType.Record record -> {
                 shape.types = Shape.OBJECT;
+                markInlined(shape, record);
                 if (depth > 0) {
                     record.fields().forEach((field, fieldType) -> {
                         Shape child = shapeOf(fieldType, field, depth - 1);

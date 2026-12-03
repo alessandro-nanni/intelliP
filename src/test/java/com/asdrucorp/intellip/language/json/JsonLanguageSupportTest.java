@@ -33,6 +33,14 @@ class JsonLanguageSupportTest {
         return complete(support, text).items().stream().map(CompletionItem::insertText).toList();
     }
 
+    @Test
+    void advancementRequirementsOfferTheFilesOwnCriteria() {
+        JsonLanguageSupport support = VanillaSample.json(ADVANCEMENT);
+        String text = "{\"criteria\": {\"a\": {}, \"b\": {}}, \"requirements\": [[\"a\"], [\"|\"]]}";
+        assertThat(labels(support, text)).contains("a", "b");
+        assertThat(labels(support, "{\"criteria\": {\"a\": {}}, \"rewards\": {\"function\": \"|\"}}")).doesNotContain("a");
+    }
+
     // ---- highlighting ----
 
     @Test

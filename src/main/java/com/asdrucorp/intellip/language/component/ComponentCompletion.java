@@ -59,9 +59,10 @@ public final class ComponentCompletion {
         SnbtCursor cursor = SnbtCursor.at(text);
         List<SnbtCursor.Frame> frames = cursor.frames();
         if (frames.isEmpty()) {
-            if (text.isBlank() && !style) {
-                return new NbtCompletion.Suggestions(text.length(),
-                        List.of(new NbtCompletion.Item("{", "text component"), new NbtCompletion.Item("[", "list of text components")));
+            if (text.isBlank()) {
+                return new NbtCompletion.Suggestions(text.length(), style
+                        ? List.of(new NbtCompletion.Item("{", "style"))
+                        : List.of(new NbtCompletion.Item("{", "text component"), new NbtCompletion.Item("[", "list of text components")));
             }
             return NbtCompletion.Suggestions.NONE;
         }

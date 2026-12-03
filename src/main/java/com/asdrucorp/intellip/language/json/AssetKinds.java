@@ -54,4 +54,21 @@ public final class AssetKinds {
         return kind != null && kind.startsWith(PREFIX) && kind.indexOf('.', PREFIX.length()) < 0
                 ? kind.substring(PREFIX.length()) : null;
     }
+
+    /**
+     * Marks a folder whose ids keep it: a value written as the file's whole path below its namespace, extension included
+     * ({@code "minecraft:textures/entity/copper_golem/copper_golem.png"} of a copper golem statue's special model) names
+     * {@code assets/=textures/entity/copper_golem}.
+     */
+    static final String QUALIFIED = "=";
+
+    /** Whether a folder from {@link #folder} keeps its path in the ids ({@link #QUALIFIED}). */
+    public static boolean qualified(String folder) {
+        return folder != null && folder.startsWith(QUALIFIED);
+    }
+
+    /** The folder itself, without {@link #QUALIFIED}. */
+    public static String bare(String folder) {
+        return qualified(folder) ? folder.substring(QUALIFIED.length()) : folder;
+    }
 }
