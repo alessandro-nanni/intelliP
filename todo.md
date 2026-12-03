@@ -51,5 +51,4 @@ Model tags: `Haiku` trivial edits, `Sonnet` bounded features in the existing MVP
 
 ## Bugs
 
-- [ ] Inline item modifiers still no suggestions
-- [ ] Did any of the last commits affect performance? more options, more searches?
+- [ ] DeathLootTable no autocompletion/suggestions, look for similar cases
