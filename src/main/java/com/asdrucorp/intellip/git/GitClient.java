@@ -50,6 +50,12 @@ public interface GitClient {
     /** The changes of one file against the last commit, as a unified diff; a new file shows whole. */
     String diff(Path root, String path) throws IOException;
 
+    /**
+     * The text {@code path} (relative to {@code root}) has in the last commit, line ends as {@code \n}; empty when the
+     * last commit lacks it, it is binary, or there is no commit yet.
+     */
+    Optional<String> headText(Path root, String path) throws IOException;
+
     /** Pushes the current branch; one with no upstream yet is pushed to {@link #remote} and tracks it. */
     void push(Path root) throws IOException;
 

@@ -1,6 +1,7 @@
 package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.IntelliPProperties;
+import com.asdrucorp.intellip.git.GitStatus;
 import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.language.symbol.SymbolIndex;
@@ -164,7 +165,10 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
         editorPresenter.setLinkObserver(this::openLink);
         editorPresenter.setNewFileObserver(projectTreePresenter::onNewFileRequested);
         editorPresenter.setMessageObserver(message -> view.setBackgroundStatus(message, false));
-        editorPresenter.setTabsObserver(this::rememberOpenFiles);
+        editorPresenter.setTabsObserver(() -> {
+            rememberOpenFiles();
+            gitPresenter.openFilesChanged();
+        });
         editorPresenter.setProjectRoot(projectTreePresenter::root);
         misodePresenter.setStatusObserver(view::setBackgroundStatus);
         // Models open in Blockbench, not in misode's model generator.
@@ -292,6 +296,21 @@ public class MainPresenter implements MainView.Listener, ProjectTreePresenter.Ho
             @Override
             public void showStatus(String message, boolean busy) {
                 view.setBackgroundStatus(message, busy);
+            }
+
+            @Override
+            public void statusChanged(GitStatus status) {
+                projectTreePresenter.setGitStatus(status);
+            }
+
+            @Override
+            public List<Path> openFiles() {
+                return editorPresenter.openFiles();
+            }
+
+            @Override
+            public void baseTextChanged(Path file, String base) {
+                editorPresenter.setBaseText(file, base);
             }
         });
         view.open();

@@ -1,9 +1,11 @@
 package com.asdrucorp.intellip.presenter;
 
+import com.asdrucorp.intellip.git.GitChange;
 import com.asdrucorp.intellip.project.FileEntry;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -129,4 +131,11 @@ public interface ProjectTreeView {
      * ({@code DataPackLayout.topFolders}); other folders there are shown as likely typos.
      */
     void setDataFolders(Set<String> folders);
+
+    /**
+     * Files with uncommitted changes and the folders holding them (as {@link GitChange.Kind#MODIFIED}, or
+     * {@link GitChange.Kind#CONFLICTED} when a file inside has conflicts), by absolute path; their names are colored
+     * like JetBrains IDEs do. Replaces the previous map; empty when the project is no Git repository.
+     */
+    void setFileStatuses(Map<Path, GitChange.Kind> statuses);
 }

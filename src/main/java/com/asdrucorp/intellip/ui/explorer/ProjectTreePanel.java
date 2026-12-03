@@ -1,9 +1,11 @@
 package com.asdrucorp.intellip.ui.explorer;
 
+import com.asdrucorp.intellip.git.GitChange;
 import com.asdrucorp.intellip.presenter.ProjectTreeView;
 import com.asdrucorp.intellip.project.FileEntry;
 import com.asdrucorp.intellip.settings.KeyAction;
 import com.asdrucorp.intellip.ui.KeyBindings;
+import com.asdrucorp.intellip.ui.git.GitIcons;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.ui.FlatTreeUI;
 import com.formdev.flatlaf.util.UIScale;
@@ -134,6 +136,8 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     private int treeIndent = 18;
     /** What the active version reads below {@code data/<namespace>/}; null until the presenter says. */
     private volatile java.util.Set<String> dataFolders;
+    /** Files with uncommitted changes and the folders holding them; their names are colored. */
+    private volatile Map<Path, GitChange.Kind> fileStatuses = Map.of();
     /** Paths being dragged from a tree, so a drop knows it is a move and not an external copy. */
     private List<Path> dragging;
 
@@ -321,6 +325,12 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
     }
 
     @Override
+    public void setFileStatuses(Map<Path, GitChange.Kind> statuses) {
+        this.fileStatuses = Map.copyOf(statuses);
+        trees.values().forEach(tree -> tree.tree.repaint());
+    }
+
+    @Override
     public void setTreeIndent(int treeIndent) {
         this.treeIndent = treeIndent;
         trees.values().forEach(tree -> tree.tree.setIndent(treeIndent));
@@ -407,7 +417,7 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
             tree.setToggleClickCount(0);
             tree.setEditable(false);
             tree.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
-            tree.setCellRenderer(new Renderer(() -> dataFolders));
+            tree.setCellRenderer(new Renderer(() -> dataFolders, () -> fileStatuses));
             tree.setDragEnabled(true);
             tree.setDropMode(DropMode.ON);
             tree.setTransferHandler(new FilesTransferHandler(this));
@@ -790,9 +800,12 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
         private final Icon folder = FolderIcons.plain();
         private final Icon file = FileTypeIcons.generic();
         private final java.util.function.Supplier<java.util.Set<String>> dataFolders;
+        private final java.util.function.Supplier<Map<Path, GitChange.Kind>> statuses;
 
-        Renderer(java.util.function.Supplier<java.util.Set<String>> dataFolders) {
+        Renderer(java.util.function.Supplier<java.util.Set<String>> dataFolders,
+                 java.util.function.Supplier<Map<Path, GitChange.Kind>> statuses) {
             this.dataFolders = dataFolders;
+            this.statuses = statuses;
         }
 
         @Override
@@ -823,6 +836,11 @@ public class ProjectTreePanel extends JPanel implements ProjectTreeView {
                         }
                     } else {
                         setIcon(FileTypeIcons.forName(node.name));
+                    }
+                    GitChange.Kind status = node.path == null ? null : statuses.get().get(node.path);
+                    // A focused selection paints its own background; the status color would not read on it.
+                    if (status != null && !(selected && tree.hasFocus())) {
+                        setForeground(GitIcons.changeColor(status, com.formdev.flatlaf.FlatLaf.isLafDark()));
                     }
                 }
             }

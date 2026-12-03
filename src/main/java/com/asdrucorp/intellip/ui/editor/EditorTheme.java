@@ -153,6 +153,23 @@ public final class EditorTheme {
                 p.lineNumbers(), link, p.selection());
     }
 
+    /** Colors of the gutter marks for lines changed since the last commit ({@link LineChangeBar}). */
+    public record ChangeColors(Color added, Color modified, Color deleted) {
+    }
+
+    public static ChangeColors changeColors(Theme theme) {
+        return switch (theme) {
+            case INTELLIJ -> new ChangeColors(new Color(0xA9D7A4), new Color(0xA8C0F2), new Color(0xB4B4B4));
+            case INTELLIJ_DARK -> new ChangeColors(new Color(0x549159), new Color(0x375FAD), new Color(0x868A91));
+            case DARCULA -> new ChangeColors(new Color(0x447152), new Color(0x43698D), new Color(0x656E76));
+        };
+    }
+
+    /** The gutter's background, also behind the change marks. */
+    public static Color gutterBackground(Theme theme) {
+        return palette(theme).gutterBackground();
+    }
+
     private static Palette palette(Theme theme) {
         return switch (theme) {
             case INTELLIJ -> INTELLIJ;

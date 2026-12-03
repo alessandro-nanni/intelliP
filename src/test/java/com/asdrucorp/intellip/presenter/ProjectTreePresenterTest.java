@@ -130,6 +130,13 @@ class ProjectTreePresenterTest {
             dataFolders = folders;
         }
 
+        Map<Path, com.asdrucorp.intellip.git.GitChange.Kind> statuses = Map.of();
+
+        @Override
+        public void setFileStatuses(Map<Path, com.asdrucorp.intellip.git.GitChange.Kind> statuses) {
+            this.statuses = statuses;
+        }
+
         List<String> names(Path directory) {
             return children.getOrDefault(directory, List.of()).stream().map(FileEntry::name).toList();
         }
@@ -243,6 +250,29 @@ class ProjectTreePresenterTest {
         assertThat(view.root).isEqualTo(root);
         assertThat(view.names(root)).containsExactly("datapack", "README.md");
         assertThat(watcher.watched).containsExactly(root);
+    }
+
+    @Test
+    void colorsChangedFilesAndTheFoldersAboveThem() {
+        presenter.open(root);
+        presenter.setGitStatus(new com.asdrucorp.intellip.git.GitStatus("main", "abc", null, 0, 0, List.of(
+                new com.asdrucorp.intellip.git.GitChange("datapack/data/ns/function/load.mcfunction",
+                        com.asdrucorp.intellip.git.GitChange.Kind.MODIFIED),
+                new com.asdrucorp.intellip.git.GitChange("datapack/data/ns/gone.json",
+                        com.asdrucorp.intellip.git.GitChange.Kind.DELETED),
+                new com.asdrucorp.intellip.git.GitChange("README.md",
+                        com.asdrucorp.intellip.git.GitChange.Kind.UNTRACKED)), false));
+
+        assertThat(view.statuses).containsOnly(
+                Map.entry(root.resolve("datapack/data/ns/function/load.mcfunction"), com.asdrucorp.intellip.git.GitChange.Kind.MODIFIED),
+                Map.entry(root.resolve("datapack/data/ns/function"), com.asdrucorp.intellip.git.GitChange.Kind.MODIFIED),
+                Map.entry(root.resolve("datapack/data/ns"), com.asdrucorp.intellip.git.GitChange.Kind.MODIFIED),
+                Map.entry(root.resolve("datapack/data"), com.asdrucorp.intellip.git.GitChange.Kind.MODIFIED),
+                Map.entry(root.resolve("datapack"), com.asdrucorp.intellip.git.GitChange.Kind.MODIFIED),
+                Map.entry(root.resolve("README.md"), com.asdrucorp.intellip.git.GitChange.Kind.UNTRACKED));
+
+        presenter.setGitStatus(null);
+        assertThat(view.statuses).isEmpty();
     }
 
     @Test

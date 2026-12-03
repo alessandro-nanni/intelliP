@@ -1,5 +1,7 @@
 package com.asdrucorp.intellip.ui.git;
 
+import com.asdrucorp.intellip.git.GitChange;
+
 import javax.swing.Icon;
 import javax.swing.UIManager;
 import java.awt.BasicStroke;
@@ -14,7 +16,7 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 
 /** Small vector icons for the Git tool window, in the JetBrains style. Colors follow the current theme. */
-final class GitIcons {
+public final class GitIcons {
 
     private GitIcons() {
     }
@@ -174,6 +176,20 @@ final class GitIcons {
             public int getIconHeight() {
                 return 16;
             }
+        };
+    }
+
+    /**
+     * The color JetBrains IDEs give the name of a file of {@code kind}, in the changes list and the project tree
+     * (a folder holding changes is {@link GitChange.Kind#MODIFIED}).
+     */
+    public static Color changeColor(GitChange.Kind kind, boolean dark) {
+        return switch (kind) {
+            case MODIFIED, RENAMED -> dark ? new Color(0x6897BB) : new Color(0x0032A0);
+            case ADDED -> dark ? new Color(0x629755) : new Color(0x067D17);
+            case DELETED -> dark ? new Color(0x8C8C8C) : new Color(0x6C6C6C);
+            case UNTRACKED -> dark ? new Color(0xD1675A) : new Color(0x993300);
+            case CONFLICTED -> dark ? new Color(0xE05555) : new Color(0xD50000);
         };
     }
 

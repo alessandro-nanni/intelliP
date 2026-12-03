@@ -222,6 +222,15 @@ public final class CliGit implements GitClient {
     }
 
     @Override
+    public Optional<String> headText(Path root, String path) throws IOException {
+        Result result = run(root, LOCAL, null, "cat-file", "-p", "HEAD:" + path);
+        if (!result.ok() || result.out().indexOf('\0') >= 0) {
+            return Optional.empty();
+        }
+        return Optional.of(result.out().replace("\r\n", "\n"));
+    }
+
+    @Override
     public void push(Path root) throws IOException {
         GitStatus status = status(root);
         if (status.branch() == null) {

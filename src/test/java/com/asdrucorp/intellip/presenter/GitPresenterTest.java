@@ -42,6 +42,41 @@ class GitPresenterTest {
     }
 
     @Test
+    void sendsTheStatusAndTheCommittedTextOfOpenFiles() {
+        Path tick = root.resolve("data/ns/function/tick.mcfunction");
+        Path fresh = root.resolve("new.mcfunction");
+        Path added = root.resolve("added.json");
+        Path outside = root.resolveSibling("elsewhere.txt");
+        host.openFiles.addAll(List.of(tick, fresh, added, outside));
+        git.committed.put("data/ns/function/tick.mcfunction", "say hi\n");
+        git.status = status(null, new GitChange("new.mcfunction", GitChange.Kind.UNTRACKED),
+                new GitChange("added.json", GitChange.Kind.ADDED));
+
+        presenter.projectOpened(root);
+
+        assertThat(host.gitStatus).isSameAs(git.status);
+        assertThat(host.baseTexts).containsEntry(tick, "say hi\n").containsEntry(fresh, null)
+                .containsEntry(added, "").containsEntry(outside, null);
+        assertThat(git.calls).doesNotContain("show new.mcfunction");
+
+        // The same head: nothing is read again.
+        git.calls.clear();
+        presenter.onRefresh();
+        assertThat(git.calls).noneMatch(call -> call.startsWith("show "));
+
+        // A new commit: everything is.
+        git.committed.put("data/ns/function/tick.mcfunction", "say hello\n");
+        git.status = new GitStatus("main", "def5678", null, 0, 0, List.of(), false);
+        presenter.onRefresh();
+        assertThat(host.baseTexts).containsEntry(tick, "say hello\n");
+
+        git.repository = false;
+        presenter.onRefresh();
+        assertThat(host.gitStatus).isNull();
+        assertThat(host.baseTexts).containsEntry(tick, null);
+    }
+
+    @Test
     void showsWhyGitIsUnavailable() {
         assertThat(view.state).isEqualTo(GitView.State.NO_PROJECT);
 
@@ -279,6 +314,14 @@ class GitPresenterTest {
             return "+x";
         }
 
+        final java.util.Map<String, String> committed = new java.util.HashMap<>();
+
+        @Override
+        public Optional<String> headText(Path root, String path) {
+            calls.add("show " + path);
+            return Optional.ofNullable(committed.get(path));
+        }
+
         @Override
         public void push(Path root) throws IOException {
             call("push");
@@ -423,6 +466,25 @@ class GitPresenterTest {
         @Override
         public void showStatus(String message, boolean busy) {
             status = message;
+        }
+
+        GitStatus gitStatus;
+        final List<Path> openFiles = new ArrayList<>();
+        final java.util.Map<Path, String> baseTexts = new java.util.HashMap<>();
+
+        @Override
+        public void statusChanged(GitStatus status) {
+            gitStatus = status;
+        }
+
+        @Override
+        public List<Path> openFiles() {
+            return openFiles;
+        }
+
+        @Override
+        public void baseTextChanged(Path file, String base) {
+            baseTexts.put(file, base);
         }
     }
 }

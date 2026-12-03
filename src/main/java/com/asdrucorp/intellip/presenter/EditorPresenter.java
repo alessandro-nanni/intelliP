@@ -1,5 +1,7 @@
 package com.asdrucorp.intellip.presenter;
 
+import com.asdrucorp.intellip.git.LineChange;
+import com.asdrucorp.intellip.git.LineDiff;
 import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.language.Diagnostic;
 import com.asdrucorp.intellip.language.DocumentLink;
@@ -87,6 +89,10 @@ public class EditorPresenter implements EditorTabsView.Listener {
         boolean deleted;
         /** Needs (re-)analysis. */
         volatile boolean stale;
+        /** The text of the last commit its changed lines are marked against, or null for no marks. */
+        volatile String baseText;
+        /** Its changed lines need working out again. */
+        volatile boolean changesStale;
         int problems;
         int line = 1;
         int column = 1;
@@ -883,9 +889,24 @@ public class EditorPresenter implements EditorTabsView.Listener {
      */
     private void scheduleAnalysis(Document document) {
         document.stale = true;
+        document.changesStale = true;
+        submitAnalysis();
+    }
+
+    /** Runs the analysis job: diagnostics of stale documents, changed lines of those whose text or base text changed. */
+    private void submitAnalysis() {
         analysis.submit(() -> {
             for (Document stale : documents) {
-                if (!stale.stale || stale.view == null) {
+                if (stale.view == null) {
+                    continue;
+                }
+                if (stale.changesStale) {
+                    stale.changesStale = false;
+                    String base = stale.baseText;
+                    List<LineChange> changes = base == null ? List.of() : LineDiff.diff(base, stale.text);
+                    ui.execute(() -> stale.view.showLineChanges(changes));
+                }
+                if (!stale.stale) {
                     continue;
                 }
                 stale.stale = false;
@@ -902,6 +923,20 @@ public class EditorPresenter implements EditorTabsView.Listener {
                 });
             }
         });
+    }
+
+    /**
+     * The text {@code file} has in the last commit (null: none), which its editor marks changed lines against: added,
+     * modified and deleted lines in the gutter, like JetBrains IDEs. UI thread.
+     */
+    public void setBaseText(Path file, String base) {
+        for (Document document : documents) {
+            if (document.view != null && file.equals(document.file) && !Objects.equals(base, document.baseText)) {
+                document.baseText = base;
+                document.changesStale = true;
+                submitAnalysis();
+            }
+        }
     }
 
     private static String readText(Path path) throws IOException {

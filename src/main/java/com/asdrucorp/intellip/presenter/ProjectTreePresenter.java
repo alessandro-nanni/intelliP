@@ -1,6 +1,8 @@
 package com.asdrucorp.intellip.presenter;
 
 import com.asdrucorp.intellip.IntelliPProperties;
+import com.asdrucorp.intellip.git.GitChange;
+import com.asdrucorp.intellip.git.GitStatus;
 import com.asdrucorp.intellip.language.DataPackLayout;
 import com.asdrucorp.intellip.minecraft.MinecraftDataChangedEvent;
 import com.asdrucorp.intellip.project.FileEntry;
@@ -19,8 +21,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -152,6 +156,32 @@ public class ProjectTreePresenter implements ProjectTreeView.Listener, AutoClose
             }
             load(newRoot, gen);
         });
+    }
+
+    /**
+     * Colors the files {@code status} reports changed and the folders above them, up to the project folder; null (no
+     * repository) clears the colors. Deleted files have no row, but their folders are colored. UI thread.
+     */
+    public void setGitStatus(GitStatus status) {
+        Map<Path, GitChange.Kind> statuses = new HashMap<>();
+        Path current = root;
+        if (status != null && current != null) {
+            for (GitChange change : status.changes()) {
+                Path file = current.resolve(change.path()).normalize();
+                if (change.kind() != GitChange.Kind.DELETED) {
+                    statuses.put(file, change.kind());
+                }
+                GitChange.Kind folderKind = change.kind() == GitChange.Kind.CONFLICTED
+                        ? GitChange.Kind.CONFLICTED : GitChange.Kind.MODIFIED;
+                for (Path folder = file.getParent(); folder != null && folder.startsWith(current)
+                        && !folder.equals(current); folder = folder.getParent()) {
+                    if (statuses.get(folder) != GitChange.Kind.CONFLICTED) {
+                        statuses.put(folder, folderKind);
+                    }
+                }
+            }
+        }
+        view.setFileStatuses(statuses);
     }
 
     /** Selects {@code path} in the tree, loading the folders above it. Ignored outside the open folder. */

@@ -32,6 +32,7 @@ class EditorPresenterTest {
         String text;
         LanguageSupport languageSupport;
         List<Diagnostic> diagnostics = List.of();
+        List<com.asdrucorp.intellip.git.LineChange> lineChanges = List.of();
         int line;
         int caret;
         Hint hint;
@@ -61,6 +62,11 @@ class EditorPresenterTest {
         @Override
         public void showDiagnostics(List<Diagnostic> diagnostics) {
             this.diagnostics = diagnostics;
+        }
+
+        @Override
+        public void showLineChanges(List<com.asdrucorp.intellip.git.LineChange> changes) {
+            this.lineChanges = changes;
         }
 
         @Override
@@ -197,6 +203,25 @@ class EditorPresenterTest {
         assertThat(editor().diagnostics).singleElement()
                 .satisfies(d -> assertThat(d.message()).contains("Unknown command"));
         assertThat(counts).containsExactly(1);
+    }
+
+    @Test
+    void marksLinesChangedSinceTheBaseText(@TempDir Path dir) throws IOException {
+        Path file = Files.writeString(dir.resolve("tick.mcfunction"), "say one\nsay two\n");
+        presenter.attach(tabs);
+        presenter.openFile(file);
+        assertThat(editor().lineChanges).isEmpty();
+
+        presenter.setBaseText(file, "say one\nsay 2\n");
+        assertThat(editor().lineChanges).containsExactly(
+                new com.asdrucorp.intellip.git.LineChange(1, 1, com.asdrucorp.intellip.git.LineChange.Kind.MODIFIED));
+
+        editor().type("say one\nsay 2\nsay three\n");
+        assertThat(editor().lineChanges).containsExactly(
+                new com.asdrucorp.intellip.git.LineChange(2, 1, com.asdrucorp.intellip.git.LineChange.Kind.ADDED));
+
+        presenter.setBaseText(file, null);
+        assertThat(editor().lineChanges).isEmpty();
     }
 
     @Test

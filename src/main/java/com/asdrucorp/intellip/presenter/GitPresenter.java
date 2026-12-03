@@ -13,8 +13,10 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -39,6 +41,18 @@ public class GitPresenter implements GitView.Listener {
         void openFile(Path file);
 
         void showStatus(String message, boolean busy);
+
+        /** The working tree's changed files, or null when the project is no repository (or none is open). */
+        void statusChanged(GitStatus status);
+
+        /** The files of the open editor tabs. */
+        List<Path> openFiles();
+
+        /**
+         * The text {@code file} has in the last commit, which its editor marks changed lines against; null for none
+         * (not in a repository, untracked, ignored or binary). A new file added to the index has an empty base text.
+         */
+        void baseTextChanged(Path file, String base);
     }
 
     @FunctionalInterface
@@ -62,6 +76,8 @@ public class GitPresenter implements GitView.Listener {
     private List<String> tags = List.of();
     private String remoteUrl;
     private boolean busy;
+    /** Per open file, what its base text was read for ({@link #baseKey}); files not here have no base text sent yet. */
+    private final Map<Path, String> baseKeys = new HashMap<>();
 
     @Autowired
     public GitPresenter(GitClient git, UiExecutor ui) {
@@ -88,6 +104,7 @@ public class GitPresenter implements GitView.Listener {
     public void projectOpened(Path folder) {
         root = folder;
         status = null;
+        baseKeys.clear();
         refresh();
     }
 
@@ -104,6 +121,7 @@ public class GitPresenter implements GitView.Listener {
         Path folder = root;
         if (folder == null) {
             showState(GitView.State.NO_PROJECT, "Open a folder to use Git");
+            updateBaseTexts();
             return;
         }
         worker.execute(() -> {
@@ -142,6 +160,7 @@ public class GitPresenter implements GitView.Listener {
     private void show(Snapshot snapshot) {
         showState(snapshot.state(), snapshot.message());
         if (snapshot.state() != GitView.State.READY) {
+            updateBaseTexts();
             return;
         }
         status = snapshot.status();
@@ -151,14 +170,20 @@ public class GitPresenter implements GitView.Listener {
         view.setBranches(snapshot.branches());
         view.setHistory(snapshot.history());
         view.setRemote(remoteUrl);
+        host.statusChanged(status);
+        updateBaseTexts();
     }
 
     private void showState(GitView.State newState, String message) {
         state = newState;
         if (newState != GitView.State.READY) {
+            boolean had = status != null;
             status = null;
             tags = List.of();
             remoteUrl = null;
+            if (had || newState == GitView.State.NO_PROJECT) {
+                host.statusChanged(null);
+            }
         }
         view.setState(newState, message);
     }
@@ -217,6 +242,85 @@ public class GitPresenter implements GitView.Listener {
             default -> "The project is not a Git repository: Git > Initialize Repository creates one";
         }, false);
         return false;
+    }
+
+    /** The editor's tabs changed: files opened since get the text their changed lines are marked against. */
+    public void openFilesChanged() {
+        if (view != null) {
+            updateBaseTexts();
+        }
+    }
+
+    /**
+     * Sends every open file whose base text may have changed (another head, staged or no longer untracked) the text
+     * it has in the last commit, read on the worker. Must be called on the UI thread.
+     */
+    private void updateBaseTexts() {
+        Path folder = root;
+        GitStatus current = status;
+        List<Path> files = host.openFiles();
+        baseKeys.keySet().retainAll(files);
+        Map<Path, String> paths = new HashMap<>();
+        Set<Path> added = new java.util.HashSet<>();
+        for (Path file : files) {
+            String path = current == null ? null : relative(folder, file);
+            GitChange change = path == null ? null : current.changes().stream()
+                    .filter(candidate -> candidate.path().equals(path)).findFirst().orElse(null);
+            String key = baseKey(current, path, change);
+            if (key.equals(baseKeys.put(file, key))) {
+                continue;
+            }
+            if (path == null || change != null && change.kind() == GitChange.Kind.UNTRACKED) {
+                host.baseTextChanged(file, null);
+            } else {
+                paths.put(file, change != null && change.originalPath() != null ? change.originalPath() : path);
+                if (change != null && change.kind() == GitChange.Kind.ADDED) {
+                    added.add(file);
+                }
+            }
+        }
+        if (paths.isEmpty()) {
+            return;
+        }
+        worker.execute(() -> {
+            Map<Path, String> texts = new HashMap<>();
+            paths.forEach((file, path) -> {
+                String text;
+                try {
+                    text = git.headText(folder, path).orElse(added.contains(file) ? "" : null);
+                } catch (IOException e) {
+                    text = null;
+                }
+                texts.put(file, text);
+            });
+            ui.execute(() -> texts.forEach((file, text) -> {
+                if (folder.equals(root) && baseKeys.containsKey(file)) {
+                    host.baseTextChanged(file, text);
+                }
+            }));
+        });
+    }
+
+    /** What a file's base text depends on: the head, and whether the file is new, untracked or renamed. */
+    private static String baseKey(GitStatus status, String path, GitChange change) {
+        if (path == null) {
+            return "none";
+        }
+        String kind = change == null ? "" : switch (change.kind()) {
+            case UNTRACKED -> "untracked";
+            case ADDED -> "added";
+            case RENAMED -> "renamed:" + change.originalPath();
+            default -> "";
+        };
+        return status.head() + "|" + kind;
+    }
+
+    /** {@code file} relative to {@code folder} with {@code /} separators, or null when it is not inside it. */
+    private static String relative(Path folder, Path file) {
+        if (folder == null || !file.startsWith(folder) || file.equals(folder)) {
+            return null;
+        }
+        return folder.relativize(file).toString().replace('\\', '/');
     }
 
     @Override

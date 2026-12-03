@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.presenter;
 
+import com.asdrucorp.intellip.git.LineChange;
 import com.asdrucorp.intellip.language.Diagnostic;
 import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
@@ -59,6 +60,9 @@ public interface EditorView extends TabView {
 
     /** Replaces the problems shown as squiggles and error-strip marks. */
     void showDiagnostics(List<Diagnostic> diagnostics);
+
+    /** Replaces the lines marked in the gutter as changed since the last commit; empty for none. */
+    void showLineChanges(List<LineChange> changes);
 
     /** Moves the caret to the start of a 1-based line and scrolls it into view; out-of-range lines are clamped. */
     void goToLine(int line);

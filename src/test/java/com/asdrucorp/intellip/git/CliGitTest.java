@@ -97,6 +97,17 @@ class CliGitTest {
     }
 
     @Test
+    void readsTheCommittedTextOfAFile() throws IOException {
+        write("a.mcfunction", "say one\r\nsay two\n");
+        assertThat(git.headText(root, "a.mcfunction")).isEmpty();
+        git.commit(root, "Start", List.of("a.mcfunction"));
+        write("a.mcfunction", "changed");
+
+        assertThat(git.headText(root, "a.mcfunction")).contains("say one\nsay two\n");
+        assertThat(git.headText(root, "missing.json")).isEmpty();
+    }
+
+    @Test
     void createsSwitchesAndDeletesBranches() throws IOException {
         write("a.txt", "a");
         git.commit(root, "Start", List.of("a.txt"));

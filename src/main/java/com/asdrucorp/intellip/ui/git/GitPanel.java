@@ -621,14 +621,7 @@ public class GitPanel extends JPanel implements GitView {
 
     /** The color JetBrains IDEs give a file of {@code kind} in the changes list. */
     private Color kindColor(GitChange.Kind kind) {
-        boolean dark = dark();
-        return switch (kind) {
-            case MODIFIED, RENAMED -> dark ? new Color(0x6897BB) : new Color(0x0032A0);
-            case ADDED -> dark ? new Color(0x629755) : new Color(0x067D17);
-            case DELETED -> dark ? new Color(0x8C8C8C) : new Color(0x6C6C6C);
-            case UNTRACKED -> dark ? new Color(0xD1675A) : new Color(0x993300);
-            case CONFLICTED -> dark ? new Color(0xE05555) : new Color(0xD50000);
-        };
+        return GitIcons.changeColor(kind, dark());
     }
 
     /** The changed files with a check box each. Checked paths stay checked across refreshes; new files start checked. */

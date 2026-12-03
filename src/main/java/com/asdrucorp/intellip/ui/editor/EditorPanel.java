@@ -1,5 +1,6 @@
 package com.asdrucorp.intellip.ui.editor;
 
+import com.asdrucorp.intellip.git.LineChange;
 import com.asdrucorp.intellip.language.Diagnostic;
 import com.asdrucorp.intellip.language.DocumentLink;
 import com.asdrucorp.intellip.language.LanguageSupport;
@@ -56,6 +57,7 @@ public class EditorPanel extends JPanel implements EditorView {
     private final DiagnosticsParser diagnostics = new DiagnosticsParser();
     private final AutoCompletion autoCompletion;
     private final FindBar findBar = new FindBar(area);
+    private final LineChangeBar changeBar = new LineChangeBar(area);
     private LanguageSupport languageSupport;
     private Object hintTag;
 
@@ -109,6 +111,12 @@ public class EditorPanel extends JPanel implements EditorView {
 
         scrollPane = new RTextScrollPane(area, true);
         scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        // The change marks go between the line numbers and the text. The scroll pane keeps a row header that is not
+        // its gutter as it is (it only swaps the gutter in or out when the gutter's own parts are switched).
+        JPanel rowHeader = new JPanel(new BorderLayout());
+        rowHeader.add(scrollPane.getGutter(), BorderLayout.CENTER);
+        rowHeader.add(changeBar, BorderLayout.EAST);
+        scrollPane.setRowHeaderView(rowHeader);
         add(scrollPane, BorderLayout.CENTER);
         add(new ErrorStrip(area), BorderLayout.EAST);
         add(findBar, BorderLayout.NORTH);
@@ -344,6 +352,11 @@ public class EditorPanel extends JPanel implements EditorView {
     }
 
     @Override
+    public void showLineChanges(List<LineChange> changes) {
+        changeBar.setChanges(changes);
+    }
+
+    @Override
     public void goToLine(int line) {
         try {
             int offset = area.getLineStartOffset(Math.clamp(line - 1, 0, Math.max(0, area.getLineCount() - 1)));
@@ -368,6 +381,8 @@ public class EditorPanel extends JPanel implements EditorView {
     @Override
     public void applyTheme(Theme theme) {
         EditorTheme.apply(theme, area, scrollPane.getGutter());
+        changeBar.setBackground(EditorTheme.gutterBackground(theme));
+        changeBar.setColors(EditorTheme.changeColors(theme));
         diagnostics.setColor(EditorTheme.errorColor(theme));
         diagnostics.setWeakColor(EditorTheme.dimForeground(theme));
         area.forceReparsing(diagnostics);
