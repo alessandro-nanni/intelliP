@@ -12,6 +12,11 @@ public interface Registry<T> {
         return value;
     }
 
+    /** 26.4: bootstrap methods register into a {@link WritableRegistry}. */
+    static <T> T register(WritableRegistry<? super T> registry, String name, T value) {
+        return value;
+    }
+
     default Codec<T> byNameCodec() {
         return new Codec<>() { };
     }

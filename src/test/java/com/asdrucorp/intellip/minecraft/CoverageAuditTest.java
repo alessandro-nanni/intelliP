@@ -340,7 +340,7 @@ class CoverageAuditTest {
         String checkKey(LanguageSupport file, String text, JsonNode.StringNode key, String kind, String at) {
             Score score = score("1. JSON keys rebuilt by completion");
             String position = kind + " " + (at.isEmpty() ? "(root)" : at);
-            String cacheKey = position + " " + key.value();
+            String cacheKey = position + "\u0000" + key.value();
             Boolean known = keyResults.get(cacheKey);
             if (known == null) {
                 if (sampled.merge("K" + position, 1, Integer::sum) > SAMPLE) {
@@ -371,7 +371,7 @@ class CoverageAuditTest {
             checkLink(file, text, value, kind, at);
             Score score = score("1. JSON string values rebuilt by completion");
             String position = kind + " " + at;
-            String cacheKey = position + " " + value.value();
+            String cacheKey = position + "\u0000" + value.value();
             Boolean known = valueResults.get(cacheKey);
             if (known == null) {
                 if (sampled.merge("V" + position, 1, Integer::sum) > SAMPLE) {

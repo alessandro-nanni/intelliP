@@ -18,30 +18,21 @@ json-value: *predicates[].tag [not among suggestions] | bug | block tags not off
 json-value: *predicates[].predicate.tag [not among suggestions] | bug | block tags not offered in nested block predicates
 json-link: *banner_patterns[].* | bug | banner pattern ids inside a component value: position unknown
 
-# ---------------------------------------------------------------------------------------------- 26.4-pre-3 readers
-# GameArguments and GameCodecs' registration reading find almost nothing in 26.4-pre-3: every parser falls back to the
-# IDE defaults or GreedyTokenArgument, and most dispatch tables are missing (item model types, loot functions …).
+# ------------------------------------------------------------------------------------------- readers, both versions
 argument-info: minecraft:resource [not described by the game's code] | by-design | resource parsers carry their registry in commands.json; nothing to read
 argument-info: minecraft:resource_key [not described by the game's code] | by-design | resource parsers carry their registry in commands.json; nothing to read
 argument-info: minecraft:resource_or_tag [not described by the game's code] | by-design | resource parsers carry their registry in commands.json; nothing to read
 argument-info: minecraft:resource_or_tag_key [not described by the game's code] | by-design | resource parsers carry their registry in commands.json; nothing to read
 argument-info: minecraft:resource_selector [not described by the game's code] | by-design | resource parsers carry their registry in commands.json; nothing to read
-argument-info: * [not described by the game's code] | bug | 26.4-pre-3: GameArguments reads no parser from the jar (ArgumentTypeInfos registration not followed)
-command-parser: * [greedy fallback] | bug | 26.4-pre-3: parsers unknown to the IDE get no registry or words because GameArguments reads nothing
-command-completion: minecraft:context_float_provider | bug | 26.4-pre-3: greedy fallback, GameArguments reads nothing
-command-completion: minecraft:context_int_provider | bug | 26.4-pre-3: greedy fallback, GameArguments reads nothing
-command-completion: minecraft:slot_source | bug | 26.4-pre-3: greedy fallback, GameArguments reads nothing
-command-completion: minecraft:swing_animation | bug | 26.4-pre-3: greedy fallback, GameArguments reads nothing
-command-completion: minecraft:feature | bug | 26.4-pre-3: greedy fallback, GameArguments reads nothing
 dispatch-table: minecraft:block [no variant table] | by-design | Block.CODEC dispatches on block types: game state, never written in packs
 dispatch-table: minecraft:fluid [no variant table] | by-design | fluid state codec dispatch: game state, never written in packs
 dispatch-table: minecraft:test_instance_type [no variant table] | unreadable | test instance types are registered through a helper GameCodecs does not follow
-dispatch-table: * [no variant table] | bug | 26.4-pre-3: dispatch registrations (Registry.register in bootstrap methods, ID_MAPPER.put) not found
 json-value: assets/items model.cases[].model.type [not among suggestions] | bug | 26.3: item model types not offered inside select cases
-json-value: assets/items model*.type [not among suggestions] | bug | 26.4-pre-3: item model types (mapper:item_models) not read; 26.3 offers them except in select cases (line above)
-json-value: assets/items model*.property [not among suggestions] | bug | 26.4-pre-3: select/condition property tables (id mappers) not read
-json-value: minecraft:worldgen/placed_feature placement[].predicate*.tag [not among suggestions] | bug | 26.4-pre-3: block predicate type table missing, so the tag position is unknown
-json-link: minecraft:worldgen/placed_feature placement[].predicate.tag | bug | 26.4-pre-3: block predicate type table missing, so the tag position is unknown
+# Hashless tags (TagKey.codec: "minecraft:doors", no #) have no form in Reference: completion offers ids and #tags only,
+# and a link goes to whatever file of another kind has that name. Rule tests show it since 26.4 (their types are read).
+json-value: minecraft:worldgen/*target*.tag [not among suggestions] | bug | hashless block tags (TagKey.codec) not offered in rule tests
+json-value: minecraft:worldgen/*input_predicate.tag [not among suggestions] | bug | hashless block tags (TagKey.codec) not offered in rule tests
+json-link: minecraft:worldgen/placed_feature placement[].predicate.tag | bug | hashless block tag links to a file of another kind with that name
 
 # ----------------------------------------------------------------------------------------------------- commands
 command-completion: brigadier:* | free-form | numbers and strings: any value goes, the game suggests nothing either

@@ -14,7 +14,7 @@ class GameArgumentsTest {
     @Test
     void everyRegisteredParserIsFoundUnderItsId() {
         assertThat(arguments).containsOnlyKeys("brigadier:bool", "minecraft:swing_animation", "minecraft:slot_source",
-                "minecraft:item_slot");
+                "minecraft:item_slot", "minecraft:heightmap", "minecraft:context_int_provider");
         assertThat(arguments.get("brigadier:bool").values()).isEmpty();
         assertThat(arguments.get("brigadier:bool").registry()).isNull();
     }
@@ -38,6 +38,20 @@ class GameArgumentsTest {
         // singleSlotNames(): no ranges
         assertThat(arguments.get("minecraft:item_slot").values()).contains("hotbar.8", "weapon.mainhand")
                 .doesNotContain("hotbar.*");
+    }
+
+    /** 26.4: {@code SerializableArgumentTypes} registers each parser by its class's {@code TYPE}. */
+    @Test
+    void parsersRegisteredByTheirTypeAreFound() {
+        assertThat(arguments.get("minecraft:heightmap").values()).containsExactly("world_surface", "ocean_floor");
+        assertThat(arguments.get("minecraft:heightmap").registry()).isNull();
+    }
+
+    /** 26.4: the registry key is passed by the constructor of an object the argument creates. */
+    @Test
+    void registriesAreFoundInTheConstructorsOfCreatedObjects() {
+        assertThat(arguments.get("minecraft:context_int_provider").registry())
+                .isEqualTo("minecraft:context_int_provider");
     }
 
     @Test

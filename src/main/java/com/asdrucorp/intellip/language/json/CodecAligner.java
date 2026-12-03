@@ -398,7 +398,8 @@ final class CodecAligner {
     }
 
     private Reference reference(CodecType.Ref ref) {
-        if (ref.kind().startsWith("mapper:")) {
+        if (ref.kind().startsWith("mapper:")
+                || (!registries.registries().containsKey(ref.kind()) && variants.containsKey(ref.kind()))) {
             return typeReference(ref);
         }
         return new Reference(ref.kind(), registries.registries().containsKey(ref.kind()), ref.tags(), false);
@@ -406,11 +407,12 @@ final class CodecAligner {
 
     /**
      * The type key of a dispatching codec: strict when its types are a registry of {@code registries.json}, which lists
-     * every type the game knows (data packs cannot add types), so a misspelled type is worth a warning.
+     * every type the game knows (data packs cannot add types), so a misspelled type is worth a warning. Types the
+     * report leaves out (the client's: id mappers before 26.4, client registries since) are complete when the game's
+     * code registered them.
      */
     private Reference typeReference(CodecType.Ref ref) {
-        boolean complete = !registries.entries(ref.kind()).isEmpty()
-                || (ref.kind().startsWith("mapper:") && variants.containsKey(ref.kind()));
+        boolean complete = !registries.entries(ref.kind()).isEmpty() || variants.containsKey(ref.kind());
         return new Reference(ref.kind(), complete, false, complete);
     }
 

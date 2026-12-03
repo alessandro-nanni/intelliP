@@ -5,7 +5,9 @@
 package net.minecraft.core.registries;
 
 import net.minecraft.core.Registry;
+import net.minecraft.core.WritableRegistry;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.provider.IntProviderTypes;
 import net.minecraft.world.provider.ProviderTypes;
 
 public final class BuiltInRegistries {
@@ -15,6 +17,18 @@ public final class BuiltInRegistries {
     }
 
     public static final Registry<Object> PROVIDER_TYPE = registerSimple(Registries.PROVIDER_TYPE, ProviderTypes::bootstrap);
+
+    /** 26.4: {@code BuiltinRegistryBuilder.registerSimple(key, Types::bootstrap)}, the bootstrap taking a WritableRegistry. */
+    public interface RegistryBootstrap<T> {
+        void run(WritableRegistry<T> registry);
+    }
+
+    public static final Registry<Object> INT_PROVIDER_TYPE = registerBuilt(Registries.INT_PROVIDER_TYPE,
+            IntProviderTypes::bootstrap);
+
+    private static <T> Registry<T> registerBuilt(ResourceKey<Object> key, RegistryBootstrap<T> bootstrap) {
+        return new Registry<>() { };
+    }
 
     private static <T> Registry<T> registerSimple(ResourceKey<Object> key, Bootstrap<T> bootstrap) {
         return new Registry<>() { };

@@ -75,6 +75,8 @@ public final class GameCodecs {
     private static final String CACHEABLE_FUNCTION = "net/minecraft/commands/CacheableFunction";
     static final String COMPONENT_SERIALIZATION = "net/minecraft/network/chat/ComponentSerialization";
     private static final String REGISTRY = "net/minecraft/core/Registry";
+    /** What a bootstrap method takes since 26.4 ({@code LootItemFunctions.bootstrap(WritableRegistry)}). */
+    private static final String WRITABLE_REGISTRY = "net/minecraft/core/WritableRegistry";
     private static final String FILE_TO_ID = "net/minecraft/resources/FileToIdConverter";
     private static final int MAX_DEPTH = 24;
 
@@ -208,7 +210,8 @@ public final class GameCodecs {
     /**
      * Notes a {@code Registry.register(registry, name, value)} call, and a bootstrap method handed to a registry
      * ({@code registerSimple(Registries.LOOT_FUNCTION_TYPE, LootItemFunctions::bootstrap)}), whose {@code Registry}
-     * parameter is then that registry.
+     * parameter ({@code WritableRegistry} since 26.4, handed to {@code BuiltinRegistryBuilder.registerSimple}) is then
+     * that registry.
      */
     private void registration(String owner, MethodModel method, Value.Call call, Map<String, String> bootstraps,
                               List<Registration> found) {
@@ -226,7 +229,8 @@ public final class GameCodecs {
             if (registry == null) {
                 registry = registryKey(arg);
             }
-            if (arg instanceof Value.Lambda lambda && lambda.descriptor().startsWith("(L" + REGISTRY + ";)")) {
+            if (arg instanceof Value.Lambda lambda && (lambda.descriptor().startsWith("(L" + REGISTRY + ";)")
+                    || lambda.descriptor().startsWith("(L" + WRITABLE_REGISTRY + ";)"))) {
                 bootstrap = lambda;
             }
         }

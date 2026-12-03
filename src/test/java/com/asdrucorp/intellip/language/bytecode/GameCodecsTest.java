@@ -73,6 +73,15 @@ class GameCodecsTest {
                 new CodecType.Dispatch("type", new CodecType.Ref("minecraft:float_provider_type", false))));
     }
 
+    /** 26.4: bootstrap methods take a {@code WritableRegistry}. */
+    @Test
+    void bootstrapsTakingAWritableRegistryGiveVariantsToo() {
+        Map<String, CodecType> types = codecs.variants().get("minecraft:int_provider_type");
+
+        assertThat(types).containsOnlyKeys("minecraft:constant");
+        assertThat(((CodecType.Record) types.get("minecraft:constant")).fields()).containsOnlyKeys("value");
+    }
+
     @Test
     void typesKeptInAnIdMapperAreAVariantTableOfTheirOwn() {
         Map<String, CodecType> types = codecs.variants().get("mapper:item_models");

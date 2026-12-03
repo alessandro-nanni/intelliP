@@ -11,10 +11,12 @@ import java.util.Set;
 
 /**
  * Reads, from the game's code, what each argument parser of {@code commands.json} accepts. The game registers its
- * parsers in {@code ArgumentTypeInfos} ({@code register(registry, "slot_source", SlotSourceArgument.class, …)}); each
- * argument class then says which registry it reads (a registry key passed to a constructor:
- * {@code new ResourceOrIdArgument(context, Registries.SLOT_SOURCE, …)}) and what it suggests (the stream handed to
- * {@code SharedSuggestionProvider.suggest} in {@code listSuggestions}, or the enum given to a
+ * parsers in {@code ArgumentTypeInfos} ({@code register(registry, "slot_source", SlotSourceArgument.class, …)}), since
+ * 26.4 in {@code SerializableArgumentTypes} ({@code Registry.register(registry, "slot_source", SlotSourceArgument.TYPE)});
+ * each argument class then says which registry it reads (a registry key passed to a constructor:
+ * {@code new ResourceOrIdArgument(context, Registries.SLOT_SOURCE, …)}, also one level down, in the constructor of an
+ * object it creates) and what it suggests (the stream handed to {@code SharedSuggestionProvider.suggest}, since 26.4
+ * {@code SuggestionContext.suggest}, in {@code listSuggestions}, or the enum given to a
  * {@code StringRepresentableArgument}).
  *
  * <p>Needs a jar with readable class names (Minecraft 26.1 and later ship unobfuscated); older jars give nothing and the
@@ -23,7 +25,11 @@ import java.util.Set;
 public final class GameArguments {
 
     static final String ARGUMENT_TYPE_INFOS = "net/minecraft/commands/synchronization/ArgumentTypeInfos";
-    private static final String SUGGESTION_PROVIDER = "net/minecraft/commands/SharedSuggestionProvider";
+    /** Where 26.4 and later register the parsers. */
+    static final String SERIALIZABLE_ARGUMENT_TYPES = "net/minecraft/commands/arguments/SerializableArgumentTypes";
+    /** The classes whose static {@code suggest} methods argument types hand their words to, before and since 26.4. */
+    private static final Set<String> SUGGESTION_PROVIDERS = Set.of("net/minecraft/commands/SharedSuggestionProvider",
+            "net/minecraft/commands/suggestions/SuggestionContext");
 
     private GameArguments() {
     }
@@ -32,10 +38,12 @@ public final class GameArguments {
     public static Map<String, GameArgumentInfo> read(ClassIndex classes) {
         GameCode code = new GameCode(classes);
         Map<String, String> argumentClasses = new LinkedHashMap<>();
-        for (MethodModel method : classes.methods(ARGUMENT_TYPE_INFOS)) {
-            for (Value call : classes.facts(ARGUMENT_TYPE_INFOS, method).calls()) {
-                if (call instanceof Value.Call c) {
-                    registration(c.args(), argumentClasses);
+        for (String registrar : List.of(ARGUMENT_TYPE_INFOS, SERIALIZABLE_ARGUMENT_TYPES)) {
+            for (MethodModel method : classes.methods(registrar)) {
+                for (Value call : classes.facts(registrar, method).calls()) {
+                    if (call instanceof Value.Call c) {
+                        registration(c.args(), argumentClasses);
+                    }
                 }
             }
         }
@@ -50,11 +58,19 @@ public final class GameArguments {
         return infos;
     }
 
-    /** {@code register(registry, "name", Name.class, info)}: a string followed by a class literal. */
+    /**
+     * {@code register(registry, "name", Name.class, info)}: a string followed by a class literal; since 26.4
+     * {@code Registry.register(registry, "name", Name.TYPE)}: a string followed by the argument class's {@code TYPE}.
+     */
     private static void registration(List<Value> args, Map<String, String> found) {
         for (int i = 0; i + 1 < args.size(); i++) {
             String name = Value.string(args.get(i));
-            if (name != null && args.get(i + 1) instanceof Value.Const(Value.ClassRef(String argumentClass))) {
+            String argumentClass = switch (args.get(i + 1)) {
+                case Value.Const(Value.ClassRef(String type)) -> type;
+                case Value.Static(String owner, String field, String _) when field.equals("TYPE") -> owner;
+                default -> null;
+            };
+            if (name != null && argumentClass != null) {
                 found.putIfAbsent(name.indexOf(':') >= 0 ? name : "minecraft:" + name, argumentClass);
                 return;
             }
@@ -62,31 +78,13 @@ public final class GameArguments {
     }
 
     private static GameArgumentInfo describe(GameCode code, String parser, String argumentClass) {
-        String registry = null;
         Set<String> values = new LinkedHashSet<>();
-        for (Interpreter.Facts constructor : code.factsNamed(argumentClass, "<init>")) {
-            for (Value call : constructor.calls()) {
-                List<Value> args = switch (call) {
-                    case Value.Call c -> c.args();
-                    case Value.New n -> n.args();
-                    default -> List.of();
-                };
-                for (Value arg : args) {
-                    if (registry == null) {
-                        registry = code.registryOf(arg);
-                    }
-                    // StringRepresentableArgument(Codec, Supplier<E[]>): the values come from the supplier
-                    if (call instanceof Value.Call c && c.name().equals("<init>") && arg instanceof Value.Lambda) {
-                        values.addAll(code.strings(arg));
-                    }
-                }
-            }
-        }
+        String registry = constructors(code, argumentClass, values, 0);
         String owner = argumentClass;
         for (int depth = 0; owner != null && depth < 4; depth++) {
             for (Interpreter.Facts suggestions : code.factsNamed(owner, "listSuggestions")) {
                 for (Value call : suggestions.calls()) {
-                    if (call instanceof Value.Call c && c.owner().equals(SUGGESTION_PROVIDER)
+                    if (call instanceof Value.Call c && SUGGESTION_PROVIDERS.contains(c.owner())
                             && c.name().startsWith("suggest") && !c.args().isEmpty()) {
                         values.addAll(code.strings(c.args().getFirst()));
                     }
@@ -98,5 +96,40 @@ public final class GameArguments {
             owner = code.classes().superclass(owner).filter(name -> name.startsWith("net/minecraft/")).orElse(null);
         }
         return new GameArgumentInfo(parser, registry, List.copyOf(values));
+    }
+
+    /**
+     * The registry {@code argumentClass}'s constructors pass on, adding the words of an enum they hand to
+     * {@code StringRepresentableArgument} to {@code values}. An object a constructor creates is looked into too
+     * ({@code new RawArgument(context)} whose constructor passes {@code Registries.SLOT_SOURCE}, 26.4).
+     */
+    private static String constructors(GameCode code, String argumentClass, Set<String> values, int depth) {
+        String registry = null;
+        List<String> created = new java.util.ArrayList<>();
+        for (Interpreter.Facts constructor : code.factsNamed(argumentClass, "<init>")) {
+            for (Value call : constructor.calls()) {
+                List<Value> args = switch (call) {
+                    case Value.Call c -> c.args();
+                    case Value.New n -> n.args();
+                    default -> List.of();
+                };
+                if (call instanceof Value.New(String type, List<Value> _) && type.startsWith(argumentClass + "$")) {
+                    created.add(type);
+                }
+                for (Value arg : args) {
+                    if (registry == null) {
+                        registry = code.registryOf(arg);
+                    }
+                    // StringRepresentableArgument(Codec, Supplier<E[]>): the values come from the supplier
+                    if (call instanceof Value.Call c && c.name().equals("<init>") && arg instanceof Value.Lambda) {
+                        values.addAll(code.strings(arg));
+                    }
+                }
+            }
+        }
+        for (int i = 0; registry == null && depth == 0 && i < created.size(); i++) {
+            registry = constructors(code, created.get(i), values, depth + 1);
+        }
+        return registry;
     }
 }
