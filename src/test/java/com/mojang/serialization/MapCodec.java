@@ -21,4 +21,12 @@ public class MapCodec<A> {
     public <O> RecordCodecBuilder<O, A> forGetter(Function<O, A> getter) {
         return new RecordCodecBuilder<>();
     }
+
+    public Codec<A> codec() {
+        return new Codec<>() { };
+    }
+
+    public <S> MapCodec<S> xmap(Function<? super A, ? extends S> to, Function<? super S, ? extends A> from) {
+        return new MapCodec<>();
+    }
 }

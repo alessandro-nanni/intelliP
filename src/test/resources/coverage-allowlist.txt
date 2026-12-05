@@ -70,6 +70,7 @@ json-link: assets/particles textures[] | by-design | the IDE links textures/part
 json-link: assets/waypoint_style sprites[] | by-design | the IDE links textures/gui/sprites/hud/locator_bar_dot/…; the audit only knows same-named files of other kinds
 
 # ------------------------------------------------------------------------------------------------ codec fields
+codec-field: map mainhand|offhand|feet|legs|chest|head|body|saddle.saddle | bug | EquipmentTable slot_drop_chances is either(float, map keyed by EquipmentSlot); vanilla writes neither form, so the object form is never aligned and completes nothing (the audit pairs it with the entity predicate equipment, which has every slot but saddle)
 codec-unknown: * | unreadable | the codec of this field is built in a way GameCodecs does not follow
 dispatch-missing: minecraft:worldgen/density_function_type * | unreadable | density function types are registered in loops; vanilla files still teach them
 dispatch-missing: minecraft:dialog_action_type * | unreadable | dialog action types are registered through a helper GameCodecs does not follow

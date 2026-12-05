@@ -209,7 +209,8 @@ public final class SnbtArgument extends TextArgument {
                 NbtCompletion.Suggestions found = pathMode
                         ? NbtCompletion.path(typed, target.type(), nbt.schemas())
                         : NbtCompletion.snbt(typed, target.type(), nbt.schemas(),
-                        TextCompletions.of(nbt.components(), registries, context.getSource()));
+                        TextCompletions.of(nbt.components(), registries, context.getSource()),
+                        TextCompletions.lookup(registries, context.getSource()).ids());
                 return suggest(found, builder);
             }
         }

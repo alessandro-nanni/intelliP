@@ -50,6 +50,16 @@ public final class NbtCompletion {
      */
     public static Suggestions snbt(String text, NbtType root, NbtSchemas schemas,
                                    java.util.function.Function<String, Suggestions> textCompletion) {
+        return snbt(text, root, schemas, textCompletion, kind -> List.of());
+    }
+
+    /**
+     * Like {@link #snbt(String, NbtType, NbtSchemas, java.util.function.Function)}; where the game reads an id of a
+     * registry or data pack kind ({@code DeathLootTable}, an item's {@code id}), {@code ids} gives the ids to offer.
+     */
+    public static Suggestions snbt(String text, NbtType root, NbtSchemas schemas,
+                                   java.util.function.Function<String, Suggestions> textCompletion,
+                                   java.util.function.Function<String, List<String>> ids) {
         SnbtCursor cursor = SnbtCursor.at(text);
         SnbtCursor.Frame top = cursor.top();
         if (top == null) {
@@ -91,7 +101,7 @@ public final class NbtCompletion {
         if (value instanceof NbtType.Text) {
             return text(text, start, textCompletion);
         }
-        return new Suggestions(start, values(value));
+        return new Suggestions(start, values(value, ids));
     }
 
     /** The completion of the text component that starts at {@code from}, as offsets into the whole text. */
@@ -103,8 +113,10 @@ public final class NbtCompletion {
         return new Suggestions(from + found.start(), found.items());
     }
 
-    private static List<Item> values(NbtType type) {
+    private static List<Item> values(NbtType type, java.util.function.Function<String, List<String>> ids) {
         return switch (type) {
+            case NbtType.Ref(String registry) ->
+                    ids.apply(registry).stream().map(id -> new Item(quoteKey(id), type.describe())).toList();
             case NbtType.Scalar(NbtType.Kind kind, boolean _) when kind == NbtType.Kind.BOOLEAN ->
                     List.of(new Item("true", "boolean"), new Item("false", "boolean"));
             case NbtType.Compound _, NbtType.MapOf _ -> List.of(new Item("{", "compound"));

@@ -78,4 +78,20 @@ public interface Codec<A> {
     static <K, V> Codec<Map<K, V>> unboundedMap(Codec<K> key, Codec<V> value) {
         return new Codec<>() { };
     }
+
+    static <A> Codec<A> lazyInitialized(java.util.function.Supplier<Codec<A>> delegate) {
+        return new Codec<>() { };
+    }
+
+    static <A> MapCodec<Optional<A>> optionalField(String name, Codec<A> elementCodec, boolean lenient) {
+        return new MapCodec<>();
+    }
+
+    static <K, V> Codec<Map<K, V>> dispatchedMap(Codec<K> keyCodec, Function<K, Codec<? extends V>> valueCodec) {
+        return new Codec<>() { };
+    }
+
+    default <S> Codec<S> xmap(Function<? super A, ? extends S> to, Function<? super S, ? extends A> from) {
+        return new Codec<>() { };
+    }
 }

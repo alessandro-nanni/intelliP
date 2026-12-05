@@ -50,6 +50,8 @@ class EntityNbtAuditTest {
             "summon villager ~ ~ ~ {VillagerData:{profession:\"minecraft:farmer\",level:2,type:\"minecraft:plains\"},"
                     + "Offers:{Recipes:[]}}",
             "summon item ~ ~ ~ {Item:{id:\"minecraft:diamond\",count:1},PickupDelay:10s,Age:-32768s}",
+            "summon zombie ~ ~ ~ {equipment:{mainhand:{id:\"minecraft:diamond_sword\",count:1}},"
+                    + "drop_chances:{mainhand:0f},DeathLootTable:\"minecraft:entities/zombie\"}",
             "summon creeper ~ ~ ~ {powered:1b,Fuse:30s,ExplosionRadius:3b,ignited:1b}",
             "summon pig ~ ~ ~ {Passengers:[{id:\"minecraft:zombie\",NoAI:1b,IsBaby:1b}]}",
             "summon falling_block ~ ~ ~ {BlockState:{Name:\"minecraft:sand\"},Time:1}",
@@ -117,6 +119,24 @@ class EntityNbtAuditTest {
                     .map(CompletionItem::label).toList();
             assertThat(labels).contains("NoAI");
         }
+    }
+
+    /** Where the game reads an id or a map keyed by an enum's names, those are completed. */
+    @Test
+    void idsAndEquipmentSlotsAreCompleted() throws IOException {
+        for (Path version : cachedVersions()) {
+            LanguageSupport support = support(version, read(version));
+            assertThat(labels(support, "summon zombie ~ ~ ~ {equipment:{")).contains("mainhand", "head");
+            assertThat(labels(support, "summon zombie ~ ~ ~ {equipment:{mainhand:{")).contains("id", "count");
+            assertThat(labels(support, "summon zombie ~ ~ ~ {equipment:{mainhand:{id:\"diamond_s"))
+                    .contains("\"minecraft:diamond_sword");
+            assertThat(labels(support, "summon item ~ ~ ~ {Item:{id:")).contains("\"minecraft:diamond\"");
+            assertThat(labels(support, "summon zombie ~ ~ ~ {Passengers:[{id:")).contains("\"minecraft:zombie\"");
+        }
+    }
+
+    private static List<String> labels(LanguageSupport support, String line) {
+        return support.complete(line, line.length()).items().stream().map(CompletionItem::label).toList();
     }
 
     @Test

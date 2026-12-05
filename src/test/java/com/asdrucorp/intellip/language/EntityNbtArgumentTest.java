@@ -173,6 +173,22 @@ class EntityNbtArgumentTest {
     }
 
     @Test
+    void idsTheGameReadsAreCompleted() {
+        LanguageSupport project = support.withDataPackFiles(List.of("my_pack/loot_table/boss.json"));
+        String summon = "summon zombie ~ ~ ~ {DeathLootTable:";
+        String quoted = "summon zombie ~ ~ ~ {DeathLootTable:\"my";
+        String block = "setblock ~ ~ ~ chest{LootTable:";
+
+        assertThat(project.complete(summon, summon.length()).items()).extracting(CompletionItem::label)
+                .contains("\"my_pack:boss\"");
+        assertThat(project.complete(quoted, quoted.length()).items()).extracting(CompletionItem::label)
+                .containsExactly("\"my_pack:boss");
+        assertThat(project.complete(block, block.length()).items()).extracting(CompletionItem::label)
+                .contains("\"my_pack:boss\"");
+        assertThat(complete("summon zombie ~ ~ ~ {Passengers:[{id:")).contains("\"minecraft:zombie\"");
+    }
+
+    @Test
     void pathsAndBlockDataAreCompleted() {
         assertThat(complete("data get entity @e[type=zombie,limit=1] Br")).containsExactly("Brain");
         assertThat(complete("data get entity @e[type=zombie,limit=1] Brain.")).containsExactly("memories");

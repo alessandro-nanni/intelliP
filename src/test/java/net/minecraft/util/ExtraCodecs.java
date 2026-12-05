@@ -42,6 +42,12 @@ public final class ExtraCodecs {
                 ? DataResult.success(value) : DataResult.error(() -> error.apply(value)));
     }
 
+    /** Like the game's: a field always written, read through DataFixerUpper's static {@code Codec.optionalField}. */
+    public static <A> com.mojang.serialization.MapCodec<A> optionalAlwaysPresentFieldOf(Codec<A> codec, String name,
+                                                                                         A defaultValue) {
+        return Codec.optionalField(name, codec, false).xmap(value -> value.orElse(defaultValue), java.util.Optional::of);
+    }
+
     /** Written the other way round: the failing comparison first. */
     public static Codec<Integer> atMost(int max) {
         return Codec.INT.validate(value -> {

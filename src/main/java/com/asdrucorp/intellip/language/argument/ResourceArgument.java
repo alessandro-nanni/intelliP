@@ -532,7 +532,8 @@ public final class ResourceArgument extends TextArgument {
             com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions found =
                     com.asdrucorp.intellip.language.nbt.NbtCompletion.snbt(typed.substring(brace),
                             blockEntity(typed, 0), nbt.schemas(),
-                            TextCompletions.of(nbt.components(), registries, context.getSource()));
+                            TextCompletions.of(nbt.components(), registries, context.getSource()),
+                            TextCompletions.lookup(registries, context.getSource()).ids());
             return SnbtArgument.suggest(new com.asdrucorp.intellip.language.nbt.NbtCompletion.Suggestions(
                     brace + found.start(), found.items()), builder);
         }

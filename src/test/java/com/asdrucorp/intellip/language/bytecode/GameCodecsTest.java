@@ -64,6 +64,32 @@ class GameCodecsTest {
     }
 
     @Test
+    void aLazilyInitializedCodecIsTheMapCodecItWraps() {
+        // ItemStack.CODEC = Codec.lazyInitialized(MAP_CODEC::codec): a bound method reference into DataFixerUpper
+        CodecType type = GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/world/item/ItemStack", "CODEC");
+
+        assertThat(type).isInstanceOf(CodecType.Record.class);
+        CodecType.Record item = (CodecType.Record) type;
+        assertThat(item.fields()).containsOnlyKeys("id", "count", "components");
+        // ExtraCodecs.optionalAlwaysPresentFieldOf → Codec.optionalField(name, codec, lenient)
+        assertThat(item.fields().get("count")).isEqualTo(CodecType.Plain.number(new NumberRange(true, 1.0, false, 99.0, false)));
+        assertThat(item.optional()).contains("count", "components");
+        // keys parsed from strings say nothing about the object: unknown, not a string
+        assertThat(item.fields().get("components")).isEqualTo(CodecType.UNKNOWN);
+    }
+
+    @Test
+    void aMapKeyedByAnEnumsNamesIsARecordOfThoseNames() {
+        CodecType type = GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/world/entity/EntityEquipment", "CODEC");
+
+        assertThat(type).isInstanceOf(CodecType.Record.class);
+        CodecType.Record equipment = (CodecType.Record) type;
+        assertThat(equipment.fields()).containsOnlyKeys("common", "uncommon", "rare", "epic");
+        assertThat(equipment.optional()).containsExactlyInAnyOrder("common", "uncommon", "rare", "epic");
+        assertThat(equipment.fields().get("rare")).isInstanceOf(CodecType.Record.class);
+    }
+
+    @Test
     void checksWrittenAsIfStatementsGiveTheirBounds() {
         CodecType type = GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/util/ExtraCodecs", "AT_MOST_TEN");
 

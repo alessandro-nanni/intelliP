@@ -496,6 +496,16 @@ public final class GameCodecs {
                 }
                 return single;
             }
+            case "optionalField" -> {
+                // Codec.optionalField(name, codec, lenient), behind ExtraCodecs.optionalAlwaysPresentFieldOf (item count)
+                String field = receiver == null && args.size() >= 2 ? resolveString(args.getFirst(), env) : null;
+                if (field != null) {
+                    CodecType.Record single = new CodecType.Record("field");
+                    single.fields().put(field, describe(args.get(1), env, depth + 1));
+                    single.optional().add(field);
+                    return single;
+                }
+            }
             case "listOf", "sizeLimitedListOf" -> {
                 return new CodecType.ListOf(describe(receiver, env, depth + 1));
             }
@@ -505,6 +515,8 @@ public final class GameCodecs {
                 if (keyCodec != null && describe(keyCodec, env, depth + 1) instanceof CodecType.Ref keys) {
                     return new CodecType.KeyedMap(keys);
                 }
+                // keys parsed from strings (DataComponentPatch's "!name"): an object, but not one the key codec says
+                return CodecType.UNKNOWN;
             }
             case "dispatch", "dispatchMap", "partialDispatch", "dispatchStable" -> {
                 String key = args.isEmpty() ? null : resolveString(args.getFirst(), env);
@@ -595,7 +607,18 @@ public final class GameCodecs {
                 return codecArgs.isEmpty() ? CodecType.UNKNOWN : new CodecType.ListOf(codecArgs.getFirst());
             }
             case "unboundedMap", "simpleMap" -> {
-                return codecArgs.size() < 2 ? CodecType.UNKNOWN : new CodecType.MapOf(codecArgs.get(1));
+                if (codecArgs.size() < 2) {
+                    return CodecType.UNKNOWN;
+                }
+                if (args.size() == 2 && codecArgs.size() == 2 && codecArgs.getFirst() instanceof CodecType.Plain keys && !keys.open()
+                        && !keys.values().isEmpty()) {
+                    // keyed by an enum's names (EntityEquipment: EquipmentSlot → item): a record of optional fields
+                    CodecType.Record record = new CodecType.Record("map " + String.join("|", keys.values()));
+                    keys.values().forEach(key -> record.fields().put(key, codecArgs.get(1)));
+                    record.optional().addAll(keys.values());
+                    return record;
+                }
+                return new CodecType.MapOf(codecArgs.get(1));
             }
             case "intRange", "floatRange", "doubleRange" -> {
                 // Codec.intRange(min, max): both inclusive
@@ -731,6 +754,13 @@ public final class GameCodecs {
     }
 
     private CodecType lambdaResult(Value.Lambda lambda, Env env, int depth) {
+        if (lambda.owner().startsWith(DFU) && !lambda.captured().isEmpty()) {
+            // a bound method reference into DataFixerUpper, whose code is not in the game jar
+            // (Codec.lazyInitialized(MAP_CODEC::codec), ItemStack.CODEC): that call on the captured receiver
+            List<Value> captured = lambda.captured();
+            return describe(new Value.Call(lambda.owner(), lambda.name(), lambda.descriptor(), captured.getFirst(),
+                    captured.subList(1, captured.size())), env, depth + 1);
+        }
         List<CodecType> returned = new ArrayList<>();
         Env inner = new Env(lambda.captured(), env);
         for (Value result : code.facts(lambda.owner(), lambda.name(), lambda.descriptor()).returns()) {
