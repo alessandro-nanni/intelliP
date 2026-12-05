@@ -62,7 +62,15 @@ class GameArgumentsTest {
         assertThat(modifier.registry()).isEqualTo("minecraft:item_modifier");
         assertThat(modifier.codecOwner()).isEqualTo("net/minecraft/world/level/storage/loot/functions/LootItemFunctions");
         assertThat(modifier.codecField()).isEqualTo("DIRECT_CODEC");
-        assertThat(arguments.get("minecraft:slot_source").codec()).isNull();
+        assertThat(arguments.get("minecraft:slot_source").codec()).isNotNull();
+    }
+
+    /** {@code SwingAnimationType.values()}: only an enum's names, so nothing else is taken. */
+    @Test
+    void parsersSuggestingOnlyAnEnumsNamesAreClosed() {
+        assertThat(arguments.get("minecraft:swing_animation").closed()).isTrue();
+        assertThat(arguments.get("minecraft:item_slot").closed()).isFalse();
+        assertThat(arguments.get("minecraft:slot_source").closed()).isFalse();
     }
 
     @Test

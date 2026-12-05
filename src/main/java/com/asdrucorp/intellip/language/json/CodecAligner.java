@@ -191,6 +191,21 @@ final class CodecAligner {
                 shape.types |= Shape.ARRAY;
             }
         }
+        if (codec instanceof CodecType.Union && shape.types != 0 && !shape.has(Shape.OBJECT) && shape.reference == null) {
+            // the codec also reads an object here, which vanilla never wrote (slot_drop_chances: a number or a map
+            // of slots): its fields complete too
+            List<CodecType.Record> forms = new ArrayList<>();
+            collectRecords(codec, forms, 0);
+            for (CodecType.Record form : forms) {
+                form.fields().forEach((name, type) -> {
+                    if (shape.fields == null || !shape.fields.containsKey(name)) {
+                        Shape added = shapeOf(type, name, NEW_DEPTH);
+                        put(shape, name, added != null ? added : new Shape());
+                    }
+                });
+                shape.types |= Shape.OBJECT;
+            }
+        }
         if (shape.reference == null && shape.has(Shape.STRING)) {
             CodecType.Ref ref = ref(codec);
             if (ref != null) {

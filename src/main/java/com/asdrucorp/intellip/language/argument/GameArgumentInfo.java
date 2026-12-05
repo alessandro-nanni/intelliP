@@ -13,15 +13,21 @@ import java.util.List;
  * @param codec    the static codec field the parser reads inline values with, as {@code owner.FIELD} with the owner's
  *                 internal name ({@code net/minecraft/world/level/storage/loot/functions/LootItemFunctions.DIRECT_CODEC}),
  *                 or null
+ * @param closed   whether {@code values} are all the parser takes: only an enum's names are suggested
+ *                 ({@code swing_animation}), and no registry
  */
-public record GameArgumentInfo(String parser, String registry, List<String> values, String codec) {
+public record GameArgumentInfo(String parser, String registry, List<String> values, String codec, boolean closed) {
 
     public GameArgumentInfo {
         values = List.copyOf(values);
     }
 
     public GameArgumentInfo(String parser, String registry, List<String> values) {
-        this(parser, registry, values, null);
+        this(parser, registry, values, null, false);
+    }
+
+    public GameArgumentInfo(String parser, String registry, List<String> values, String codec) {
+        this(parser, registry, values, codec, false);
     }
 
     /** The class (internal name) of {@link #codec}, or null. */

@@ -24,7 +24,7 @@ import java.util.Optional;
  */
 public final class NbtSchemaCodec {
 
-    public static final int FORMAT = 3;
+    public static final int FORMAT = 4;
 
     private NbtSchemaCodec() {
     }
@@ -137,6 +137,7 @@ public final class NbtSchemaCodec {
                 }
                 case NbtType.ListOf(NbtType element, boolean _) -> pending.add(element);
                 case NbtType.MapOf(NbtType value) -> pending.add(value);
+                case NbtType.OneOf(List<NbtType> forms) -> pending.addAll(forms);
                 default -> {
                 }
             }
@@ -163,6 +164,11 @@ public final class NbtSchemaCodec {
                 object.addProperty("strict", strict);
             }
             case NbtType.MapOf(NbtType value) -> object.add("map", encode(value, ids));
+            case NbtType.OneOf(List<NbtType> forms) -> {
+                com.google.gson.JsonArray array = new com.google.gson.JsonArray();
+                forms.forEach(form -> array.add(encode(form, ids)));
+                object.add("one", array);
+            }
         }
         return object;
     }
@@ -186,6 +192,11 @@ public final class NbtSchemaCodec {
         }
         if (object.has("map")) {
             return new NbtType.MapOf(decode(object.get("map"), table));
+        }
+        if (object.has("one")) {
+            List<NbtType> forms = new ArrayList<>();
+            object.getAsJsonArray("one").forEach(form -> forms.add(decode(form, table)));
+            return new NbtType.OneOf(forms);
         }
         return NbtType.ANY;
     }

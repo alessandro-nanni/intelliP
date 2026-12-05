@@ -132,6 +132,25 @@ class GameCodecsTest {
         assertThat(((CodecType.Record) types.get("minecraft:tag_match")).fields()).containsOnlyKeys("tag");
     }
 
+    /** Density function types: registered in loops over an enum's constants, by getter or by field. */
+    @Test
+    void typesRegisteredInALoopOverAnEnumAreOnePerConstant() {
+        Map<String, CodecType> types = codecs.variants().get("minecraft:looped_type");
+
+        assertThat(types).containsOnlyKeys("minecraft:floor", "minecraft:ceil", "minecraft:abs");
+        assertThat(((CodecType.Record) types.get("minecraft:floor")).fields()).containsOnlyKeys("value");
+    }
+
+    /**
+     * Dialog actions: {@code WRAPPED_CODECS.forEach((action, codec) -> Registry.register(registry, …))} over a map
+     * filled in a loop. The loop's guard is not followed: the registry report drops what it lets through wrongly.
+     */
+    @Test
+    void typesRegisteredFromTheEntriesOfAMapAreOnePerEntry() {
+        assertThat(codecs.variants().get("minecraft:action_type"))
+                .containsOnlyKeys("minecraft:open_url", "minecraft:open_file");
+    }
+
     /** 26.4: bootstrap methods take a {@code WritableRegistry}. */
     @Test
     void bootstrapsTakingAWritableRegistryGiveVariantsToo() {

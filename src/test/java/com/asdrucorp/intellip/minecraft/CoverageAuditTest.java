@@ -918,9 +918,9 @@ class CoverageAuditTest {
 
         static boolean isLenient(ResourceArgument resource) {
             try {
-                Field words = ResourceArgument.class.getDeclaredField("words");
-                words.setAccessible(true);
-                return words.get(resource) != null;
+                Field open = ResourceArgument.class.getDeclaredField("open");
+                open.setAccessible(true);
+                return (boolean) open.get(resource);
             } catch (ReflectiveOperationException e) {
                 return false;
             }

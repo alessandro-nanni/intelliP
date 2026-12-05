@@ -20,6 +20,8 @@ final class GameCode {
     private static final int MAX_DEPTH = 8;
 
     private final ClassIndex classes;
+    /** Set while reading strings when one did not come from an enum's names (a constant, a registered string). */
+    private boolean plainSeen;
 
     GameCode(ClassIndex classes) {
         this.classes = classes;
@@ -154,12 +156,25 @@ final class GameCode {
         return found;
     }
 
+    /**
+     * Whether every string {@code value} holds is an enum constant's name ({@code SwingAnimationType.values()}), so a
+     * parser suggesting them takes nothing else; false when it holds none.
+     */
+    boolean onlyEnumNames(Value value) {
+        plainSeen = false;
+        Set<String> found = strings(value);
+        return !plainSeen && !found.isEmpty();
+    }
+
     private void strings(Value value, Set<String> found, int depth) {
         if (depth > MAX_DEPTH) {
             return;
         }
         switch (value) {
-            case Value.Const(String s) -> found.add(s);
+            case Value.Const(String s) -> {
+                plainSeen = true;
+                found.add(s);
+            }
             case Value.Array(List<Value> elements) -> elements.forEach(e -> strings(e, found, depth + 1));
             case Value.New(String _, List<Value> args) -> args.forEach(a -> strings(a, found, depth + 1));
             case Value.Static(String owner, String name, String descriptor) -> {
@@ -172,6 +187,7 @@ final class GameCode {
                 strings(classes.staticValue(owner, name), inner, depth + 1);
                 if (inner.isEmpty()) {
                     inner.addAll(registered(owner));
+                    plainSeen |= !inner.isEmpty();
                 }
                 found.addAll(inner);
             }
@@ -204,6 +220,7 @@ final class GameCode {
             if (arg instanceof Value.Lambda lambda && call.receiver() == null) {
                 // Util.make(collection, consumer): what the consumer registers
                 builder = true;
+                plainSeen = true;
                 inner.addAll(registeredBy(lambda));
             } else if (!(arg instanceof Value.Lambda)) {
                 strings(arg, inner, depth + 1);

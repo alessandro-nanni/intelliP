@@ -71,6 +71,8 @@ public final class GameCodecs {
 
     private static final String RECORD_BUILDER = "com/mojang/serialization/codecs/RecordCodecBuilder";
     private static final String DFU = "com/mojang/serialization/";
+    /** {@code CompoundTag.CODEC}: a compound with any keys. */
+    private static final CodecType.Record ANY_COMPOUND = new CodecType.Record("net/minecraft/nbt/CompoundTag.CODEC");
     private static final String CODEC = "com/mojang/serialization/Codec";
     /** Owner of the marker a recursive codec's lambda is given for the codec itself; its name is an index. */
     private static final String SELF = "<recursive>";
@@ -260,7 +262,8 @@ public final class GameCodecs {
         boolean helper = registration.name() instanceof Value.Param || registration.value() instanceof Value.Param
                 || (registration.registry() instanceof Value.Param && registry == null);
         if (helper) {
-            if (depth > 1) {
+            // game rules: registerInteger(name, …) → registerInteger(6 args) → register(…) → Registry.register
+            if (depth > 4) {
                 return;
             }
             String name = registration.method().methodName().stringValue();
@@ -274,6 +277,32 @@ public final class GameCodecs {
                                 substitute(registration.name(), call.args()),
                                 substitute(registration.value(), call.args())), bootstraps, variants, depth + 1);
                     }
+                    if (value instanceof Value.Call call && call.name().equals("forEach") && call.args().size() == 1
+                            && call.args().getFirst() instanceof Value.Lambda lambda
+                            && lambda.owner().equals(registration.owner()) && lambda.name().equals(name)
+                            && lambda.descriptor().equals(descriptor)) {
+                        // MAP.forEach((key, codec) -> Registry.register(registry, name(key), codec)): once per entry
+                        for (List<Value> entry : mapEntries(call.receiver())) {
+                            List<Value> args = new ArrayList<>(lambda.captured());
+                            args.addAll(entry);
+                            resolve(new Registration(registration.owner(), caller,
+                                    substitute(registration.registry(), args),
+                                    substitute(registration.name(), args),
+                                    substitute(registration.value(), args)), bootstraps, variants, depth + 1);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        String constants = enumLooped(registration.name());
+        if (constants != null && depth <= 4) {
+            // for (SimpleDensityFunction f : SimpleDensityFunction.values()) register(registry, f.id(), f.codec())
+            for (Value constant : classes.staticInit(constants).statics().values()) {
+                if (constant instanceof Value.New created && created.owner().equals(constants)) {
+                    resolve(new Registration(registration.owner(), registration.method(), registration.registry(),
+                            ofConstant(registration.name(), created, 0),
+                            ofConstant(registration.value(), created, 0)), bootstraps, variants, depth + 1);
                 }
             }
             return;
@@ -283,8 +312,10 @@ public final class GameCodecs {
             return;
         }
         CodecType codec = registeredCodec(registration.value());
-        if (!(codec instanceof CodecType.Record || codec instanceof CodecType.Union || codec instanceof CodecType.Dispatch)) {
-            // A type without fields (MapCodec.unit) or one this cannot read: still a valid type.
+        if (!(codec instanceof CodecType.Record || codec instanceof CodecType.Union || codec instanceof CodecType.Dispatch
+                || codec instanceof CodecType.Plain && registration.value() instanceof Value.New)) {
+            // A type without fields (MapCodec.unit) or one this cannot read: still a valid type. A plain value an
+            // object wraps (new GameRule(…, Codec.BOOL, …)) is kept: keyed maps of the registry shape each entry by it.
             codec = new CodecType.Record(registry + " " + id);
         }
         variants.computeIfAbsent(registry, r -> new LinkedHashMap<>()).putIfAbsent(RegistryData.normalize(id), codec);
@@ -296,7 +327,103 @@ public final class GameCodecs {
             // RuleTestType.register(name, codec): Registry.register(RULE_TEST, name, () -> codec)
             return new Value.Lambda(owner, name, descriptor, captured.stream().map(c -> substitute(c, args)).toList());
         }
-        return value instanceof Value.Param(int index) && index < args.size() ? args.get(index) : value;
+        return switch (value) {
+            case Value.Param(int index) when index < args.size() -> args.get(index);
+            // a parameter inside an argument: new GameRule(…, Codec.intRange(min, max), …), ResourceKey.create(…, name)
+            case Value.Call call -> new Value.Call(call.owner(), call.name(), call.descriptor(),
+                    call.receiver() == null ? null : substitute(call.receiver(), args),
+                    call.args().stream().map(arg -> substitute(arg, args)).toList());
+            case Value.New(String owner, List<Value> created) ->
+                    new Value.New(owner, new ArrayList<>(created.stream().map(arg -> substitute(arg, args)).toList()));
+            default -> value;
+        };
+    }
+
+    /** The enum whose constants a name reads in a loop ({@code values[i].id}, {@code values[i].id()}), or null. */
+    private static String enumLooped(Value value) {
+        return switch (value) {
+            case Value.Element(Value.Call(String owner, String name, String _, Value _, List<Value> _))
+                    when name.equals("values") -> owner;
+            // Action.class.getEnumConstants()
+            case Value.Element(Value.Call(String _, String name, String _, Value.Const(Value.ClassRef(String owner)),
+                    List<Value> _)) when name.equals("getEnumConstants") -> owner;
+            case Value.Field(Value receiver, String _, String _) -> enumLooped(receiver);
+            case Value.Call call -> {
+                String found = call.receiver() == null ? null : enumLooped(call.receiver());
+                for (int i = 0; found == null && i < call.args().size(); i++) {
+                    found = enumLooped(call.args().get(i));
+                }
+                yield found;
+            }
+            default -> null;
+        };
+    }
+
+    /**
+     * {@code value} with an enum constant put in for the loop element: its fields as its constructor sets them,
+     * getters by the field they return.
+     */
+    private Value ofConstant(Value value, Value.New constant, int depth) {
+        if (depth > 8) {
+            return Value.UNKNOWN;
+        }
+        return switch (value) {
+            case Value.Element _ -> constant;
+            case Value.Field(Value receiver, String owner, String name) when receiver instanceof Value.Element ->
+                    fieldOf(constant, name);
+            case Value.Call call when call.receiver() instanceof Value.Element && call.args().isEmpty() -> {
+                List<Value> returns = classes.facts(constant.owner(), call.name(), call.descriptor()).returns();
+                yield returns.size() == 1 && returns.getFirst() instanceof Value.Field(Value.Param(int index), String _,
+                        String name) && index == 0 ? fieldOf(constant, name)
+                        : returns.size() == 1 && returns.getFirst() instanceof Value.Const c ? c : Value.UNKNOWN;
+            }
+            case Value.Call call -> new Value.Call(call.owner(), call.name(), call.descriptor(),
+                    call.receiver() == null ? null : ofConstant(call.receiver(), constant, depth + 1),
+                    call.args().stream().map(arg -> ofConstant(arg, constant, depth + 1)).toList());
+            case Value.New(String owner, List<Value> args) ->
+                    new Value.New(owner, new ArrayList<>(args.stream().map(a -> ofConstant(a, constant, depth + 1)).toList()));
+            default -> value;
+        };
+    }
+
+    /**
+     * The {@code put(key, value)} calls that fill a static map, built by a supplier
+     * ({@code Util.make(() -> { Map map = new EnumMap(…); …; map.put(k, v); … })}).
+     */
+    private List<List<Value>> mapEntries(Value map) {
+        if (!(map instanceof Value.Static(String owner, String name, String _))) {
+            return List.of();
+        }
+        List<List<Value>> entries = new ArrayList<>();
+        if (classes.staticValue(owner, name) instanceof Value.Call make) {
+            for (Value arg : make.args()) {
+                if (arg instanceof Value.Lambda supplier) {
+                    for (Value put : classes.facts(supplier.owner(), supplier.name(), supplier.descriptor()).calls()) {
+                        if (put instanceof Value.Call call && call.name().equals("put") && call.args().size() == 2) {
+                            entries.add(call.args());
+                        }
+                    }
+                }
+            }
+        }
+        return entries;
+    }
+
+    /** The value an enum constant's constructor stores in a field, its parameters replaced by the constant's arguments. */
+    private Value fieldOf(Value.New constant, String field) {
+        for (MethodModel method : classes.methods(constant.owner())) {
+            if (!method.methodName().equalsString("<init>")) {
+                continue;
+            }
+            Value stored = classes.facts(constant.owner(), method).fields().get(field);
+            if (stored != null && method.methodTypeSymbol().parameterCount() == constant.args().size()) {
+                List<Value> args = new ArrayList<>();
+                args.add(constant);
+                args.addAll(constant.args());
+                return substitute(stored, args);
+            }
+        }
+        return Value.UNKNOWN;
     }
 
     /** The id a registration names: {@code "abs"}, {@code Identifier.withDefaultNamespace("abs")}, a key of it. */
@@ -408,6 +535,9 @@ public final class GameCodecs {
                     ? describe(env.values().get(index), env.parent(), depth + 1) : CodecType.UNKNOWN;
             case Value.Static s -> describeStatic(s, depth);
             case Value.Call call -> describeCall(call, env, depth);
+            case Value.New(String type, List<Value> _) when type.startsWith(COMPONENT_SERIALIZATION + "$") ->
+                    // ComponentSerialization.flatRestrictedCodec(max): an anonymous codec decoding with CODEC
+                    CodecType.TEXT;
             case Value.New(String _, List<Value> args) -> {
                 // a wrapper built from codecs (KeyDispatchDataCodec, a type object): what they read
                 List<CodecType> parts = new ArrayList<>();
@@ -435,6 +565,10 @@ public final class GameCodecs {
                         new CodecType.ListOf(CodecType.Plain.number(NumberRange.INTEGER));
                 default -> CodecType.UNKNOWN;
             };
+        }
+        if (field.owner().equals("net/minecraft/nbt/CompoundTag") && field.name().equals("CODEC")) {
+            // any compound (a spawner's entity, a falling block's block entity): open, nothing known about its keys
+            return ANY_COMPOUND;
         }
         if (field.owner().equals(CACHEABLE_FUNCTION)) {
             return new CodecType.Ref(DataPackLayout.FUNCTION, false);
@@ -483,9 +617,17 @@ public final class GameCodecs {
                 return matcher;
             }
         }
+        if (call.owner().equals("java/util/Optional") && name.equals("of") && args.size() == 1) {
+            // new MemoryModuleType(Optional.of(codec))
+            return describe(args.getFirst(), env, depth + 1);
+        }
         switch (name) {
             case "fieldOf", "optionalFieldOf", "lenientOptionalFieldOf" -> {
-                String field = args.isEmpty() ? null : resolveString(args.getFirst(), env);
+                // a static helper of the game's with the same name (ItemStack.lenientOptionalFieldOf(key)) is followed below
+                String field = args.isEmpty() || receiver == null ? null : resolveString(args.getFirst(), env);
+                if (field == null && receiver == null) {
+                    break;
+                }
                 if (field == null) {
                     return CodecType.UNKNOWN;
                 }
@@ -512,11 +654,21 @@ public final class GameCodecs {
             case "dispatchedMap" -> {
                 // Codec.dispatchedMap(keyCodec, valueCodecOf): an object keyed by the key codec's registry
                 Value keyCodec = receiver != null ? receiver : args.isEmpty() ? null : args.getFirst();
-                if (keyCodec != null && describe(keyCodec, env, depth + 1) instanceof CodecType.Ref keys) {
+                CodecType keyType = keyCodec == null ? CodecType.UNKNOWN : describe(keyCodec, env, depth + 1);
+                if (keyType instanceof CodecType.Ref keys) {
                     return new CodecType.KeyedMap(keys);
                 }
-                // keys parsed from strings (DataComponentPatch's "!name"): an object, but not one the key codec says
-                return CodecType.UNKNOWN;
+                if (keyType instanceof CodecType.Union(List<CodecType> members)) {
+                    // either of two registries (component predicate types or component types): the first
+                    for (CodecType member : members) {
+                        if (member instanceof CodecType.Ref keys) {
+                            return new CodecType.KeyedMap(new CodecType.Ref(keys.kind(), false));
+                        }
+                    }
+                }
+                // keys parsed from strings (DataComponentPatch's "!name"): the registry the parse function looks up
+                String parsed = keyCodec == null ? null : parsedRegistry(resolve(keyCodec, env), 0);
+                return parsed == null ? CodecType.UNKNOWN : new CodecType.KeyedMap(new CodecType.Ref(parsed, false));
             }
             case "dispatch", "dispatchMap", "partialDispatch", "dispatchStable" -> {
                 String key = args.isEmpty() ? null : resolveString(args.getFirst(), env);
@@ -545,6 +697,19 @@ public final class GameCodecs {
             CodecType names = enumCodec(call, env);
             if (names != null) {
                 return names;
+            }
+        }
+        if (classes.model(call.owner()).isPresent() && !returnsCodec(call)) {
+            // Util.make(value, consumer): a game method handing back one of its arguments
+            List<Value> values = new ArrayList<>();
+            if (receiver != null) {
+                values.add(receiver);
+            }
+            values.addAll(args);
+            List<Value> returns = classes.facts(call.owner(), call.name(), call.descriptor()).returns();
+            if (!returns.isEmpty() && returns.stream().allMatch(r -> r instanceof Value.Param(int index)
+                    && index == ((Value.Param) returns.getFirst()).index() && index < values.size())) {
+                return describe(values.get(((Value.Param) returns.getFirst()).index()), env, depth + 1);
             }
         }
         if (classes.model(call.owner()).isPresent() && returnsCodec(call)) {
@@ -591,6 +756,13 @@ public final class GameCodecs {
         if (call.name().equals("recursive") && !args.isEmpty() && args.getLast() instanceof Value.Lambda lambda) {
             return recursive(lambda, env, depth);
         }
+        if (call.name().equals("lazyInitialized") && args.size() == 1
+                && resolve(args.getFirst(), env) instanceof Value.Static holder) {
+            CodecType held = heldCodec(holder, depth);
+            if (held != null) {
+                return held;
+            }
+        }
         List<CodecType> codecArgs = new ArrayList<>();
         for (Value arg : args) {
             if (arg instanceof Value.Lambda lambda) {
@@ -631,11 +803,15 @@ public final class GameCodecs {
                     return validated(describe(call.receiver(), env, depth + 1), resolve(args.getFirst(), env), env);
                 }
             }
-            case "string" -> {
-                // Codec.string(min, max): a string of limited length (book pages)
+            case "string", "sizeLimitedString" -> {
+                // Codec.string(min, max), Codec.sizeLimitedString(max): a string of limited length (book pages)
                 if (call.receiver() == null) {
                     return new CodecType.Plain(Shape.STRING, false);
                 }
+            }
+            case "stringResolver" -> {
+                // Codec.stringResolver(toString, fromString): a name the game looks up (SkullBlock.Type)
+                return new CodecType.Plain(Shape.STRING, false);
             }
             case "pair", "mapPair", "unit", "empty", "of" -> {
                 return CodecType.UNKNOWN;
@@ -722,6 +898,14 @@ public final class GameCodecs {
                     return null;
                 }
                 return call.args().size() == 1 ? CodecType.Plain.names(names) : new CodecType.Plain(Shape.STRING, false);
+            }
+        }
+        if (call.name().equals("fromValues") && call.args().size() == 1
+                && resolve(call.args().getFirst(), env) instanceof Value.Lambda supplier) {
+            // StringRepresentable.fromValues(() -> SLOTS.toArray(…)): the names the values were built with
+            List<String> names = List.copyOf(code.strings(supplier));
+            if (!names.isEmpty()) {
+                return CodecType.Plain.names(names);
             }
         }
         return null;
@@ -839,6 +1023,16 @@ public final class GameCodecs {
                             });
                         }
                     });
+                } else if (part instanceof CodecType.Union(List<CodecType> members)) {
+                    // Codec.mapEither(a, b): the fields of either form, each optional
+                    for (CodecType member : members) {
+                        if (member instanceof CodecType.Record fields && fields != record) {
+                            fields.fields().forEach((name, type) -> {
+                                record.fields().putIfAbsent(name, type);
+                                record.optional().add(name);
+                            });
+                        }
+                    }
                 } else if (part instanceof CodecType.Dispatch(String key, CodecType type)) {
                     // an inlined dispatch map codec ("property": …): its key is a field naming the type, whose codec
                     // adds the rest of the fields
@@ -852,6 +1046,61 @@ public final class GameCodecs {
                         record, depth + 1, helpers + 1);
             }
         }
+    }
+
+    /**
+     * The codec a {@code MutableObject} static field is given in its class's static initializer
+     * ({@code CODEC = Util.make(…, CODEC_REFERENCE::setValue)}, or {@code CODEC_REFERENCE.setValue(…)}), for
+     * {@code Codec.lazyInitialized(CODEC_REFERENCE)}; null when nothing sets it.
+     */
+    private CodecType heldCodec(Value.Static holder, int depth) {
+        if (!(classes.staticValue(holder.owner(), holder.name()) instanceof Value.New(String type, List<Value> _))
+                || !type.endsWith("/MutableObject")) {
+            return null;
+        }
+        Interpreter.Facts init = classes.staticInit(holder.owner());
+        for (Value value : init.calls()) {
+            if (!(value instanceof Value.Call call)) {
+                continue;
+            }
+            if (call.name().equals("setValue") && holder.equals(call.receiver()) && call.args().size() == 1) {
+                return describe(call.args().getFirst(), null, depth + 1);
+            }
+            boolean sets = call.args().stream().anyMatch(arg -> arg instanceof Value.Lambda(String _, String name,
+                    String _, List<Value> captured) && name.equals("setValue") && captured.contains(holder));
+            if (sets) {
+                // CODEC = Util.make(codec, holder::setValue): the field make's result is stored in, read (cycle-guarded)
+                for (Map.Entry<String, Value> stored : init.statics().entrySet()) {
+                    if (stored.getValue() == call) {
+                        String key = stored.getKey();
+                        int dot = key.lastIndexOf('.');
+                        return describeStatic(new Value.Static(key.substring(0, dot), key.substring(dot + 1),
+                                "Lcom/mojang/serialization/Codec;"), depth + 1);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The registry a string codec's parse function looks its value up in ({@code Codec.STRING.flatXmap(s ->
+     * BuiltInRegistries.DATA_COMPONENT_TYPE.getValue(…))}), or null.
+     */
+    private String parsedRegistry(Value codec, int depth) {
+        Value value = codec instanceof Value.Static(String owner, String name, String _) && depth == 0
+                ? classes.staticValue(owner, name) : codec;
+        if (!(value instanceof Value.Call call) || call.args().isEmpty()
+                || !(call.name().equals("flatXmap") || call.name().equals("comapFlatMap"))
+                || !(call.args().getFirst() instanceof Value.Lambda parse)) {
+            return null;
+        }
+        for (Value inner : code.facts(parse.owner(), parse.name(), parse.descriptor()).calls()) {
+            if (inner instanceof Value.Call get && get.name().equals("getValue") && registryKey(get.receiver()) != null) {
+                return registryKey(get.receiver());
+            }
+        }
+        return null;
     }
 
     /** The registry a value is the key of ({@code Registries.ITEM}) or a registry of ({@code BuiltInRegistries.ITEM}). */

@@ -252,6 +252,16 @@ public final class ArgumentTypeFactory {
         if (kind == null && words.isEmpty()) {
             return new GreedyTokenArgument();
         }
+        if (info != null && info.codec() != null && kind != null) {
+            // a registry next to the codec of its values: the game's ResourceOrIdArgument (an id or the value inline),
+            // tried after the parser's own words when it has any (slot_source: slot names first)
+            return (words.isEmpty() ? ResourceArgument.idOrInline(registries.entries(kind), kind)
+                    : ResourceArgument.wordsOrIdOrInline(words, registries.entries(kind), kind)).withParser(parser);
+        }
+        if (info != null && info.closed() && kind == null) {
+            // only the names of an enum: the game rejects any other word (swing_animation)
+            return WordArgument.oneOf(TokenKind.LITERAL, words);
+        }
         return ResourceArgument.lenient(words, kind == null ? List.of() : registries.entries(kind), kind)
                 .withParser(parser);
     }

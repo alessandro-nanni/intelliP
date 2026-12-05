@@ -68,6 +68,10 @@ public sealed interface Value {
     record Lambda(String owner, String name, String descriptor, List<Value> captured) implements Value {
     }
 
+    /** An element read from an array ({@code values[i]} in a loop over an enum's constants). */
+    record Element(Value array) implements Value {
+    }
+
     /** An array built in place ({@code new String[]{"a", "b"}}); unknown elements stay {@link #UNKNOWN}. */
     record Array(List<Value> elements) implements Value {
 

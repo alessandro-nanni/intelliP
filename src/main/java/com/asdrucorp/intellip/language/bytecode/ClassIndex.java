@@ -120,8 +120,26 @@ public final class ClassIndex {
 
     /** The value the static initializer of {@code owner} stores in its field {@code name}, or {@link Value#UNKNOWN}. */
     public Value staticValue(String owner, String name) {
-        Value value = staticInit(owner).statics().get(owner + "." + name);
+        Value value = staticValue(owner, name, 0);
         return value == null ? Value.UNKNOWN : value;
+    }
+
+    /**
+     * The field as the JVM finds it: declared by {@code owner}, else by its interfaces, else by its superclass
+     * ({@code DialogListDialog.WIDTH_CODEC} is {@code Dialog}'s).
+     */
+    private Value staticValue(String owner, String name, int depth) {
+        Value value = staticInit(owner).statics().get(owner + "." + name);
+        if (value != null || depth > 6 || model(owner).isEmpty()) {
+            return value;
+        }
+        for (String type : interfaces(owner)) {
+            Value inherited = staticValue(type, name, depth + 1);
+            if (inherited != null) {
+                return inherited;
+            }
+        }
+        return superclass(owner).map(type -> staticValue(type, name, depth + 1)).orElse(null);
     }
 
     private static int indexOf(byte[] haystack, byte[] needle) {

@@ -11,6 +11,7 @@ import com.asdrucorp.intellip.language.LanguageSupport;
 import com.asdrucorp.intellip.language.LanguageSupportProvider;
 import com.asdrucorp.intellip.language.McFunctionLanguageSupport;
 import com.asdrucorp.intellip.language.RegistryData;
+import com.asdrucorp.intellip.language.json.CodecType;
 import com.asdrucorp.intellip.language.argument.ArgumentTypeFactory;
 import com.asdrucorp.intellip.language.argument.GameArgumentInfo;
 import com.asdrucorp.intellip.language.bytecode.ClassIndex;
@@ -504,6 +505,32 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
      * Learns the version's JSON schema: its vanilla data and asset files, the item components report, then the game's
      * codecs laid over them, text components read with the game's text codec ({@code components}).
      */
+    /**
+     * The variants of each registry the report lists, without types it does not hold: registrations read from a loop
+     * whose guard is not followed ({@code if (action.isAllowedFromServer())} keeps {@code open_file} out of dialog
+     * actions).
+     */
+    static Map<String, Map<String, CodecType>> registered(Map<String, Map<String, CodecType>> variants,
+                                                          RegistryData registries) {
+        Map<String, Map<String, CodecType>> kept = new java.util.LinkedHashMap<>();
+        variants.forEach((registry, types) -> {
+            List<String> entries = registries.entries(registry);
+            if (entries.isEmpty()) {
+                kept.put(registry, types);
+                return;
+            }
+            java.util.Set<String> known = new java.util.HashSet<>(entries.stream().map(RegistryData::normalize).toList());
+            Map<String, CodecType> filtered = new java.util.LinkedHashMap<>();
+            types.forEach((id, type) -> {
+                if (known.contains(RegistryData.normalize(id))) {
+                    filtered.put(id, type);
+                }
+            });
+            kept.put(registry, filtered);
+        });
+        return kept;
+    }
+
     static JsonSchema learnJsonSchema(Path versionDir, RegistryData registries, DataResources resources,
                                       ClassIndex classes, DataPackContents vanillaAssets, ComponentInfo components)
             throws IOException {
@@ -512,8 +539,8 @@ public class MinecraftDataService implements LanguageSupportProvider, GameVersio
         // codecs first: the keys their dispatches use split the vanilla objects learned below into types
         GameCodecs.Result codecs = GameCodecs.read(classes);
         Map<String, String> argumentKinds = new java.util.HashMap<>();
-        builder.addCodecs(codecs.records(), argumentRoots(classes, codecs.roots(), argumentKinds), codecs.variants(),
-                codecs.folders());
+        builder.addCodecs(codecs.records(), argumentRoots(classes, codecs.roots(), argumentKinds),
+                registered(codecs.variants(), registries), codecs.folders());
         builder.addArgumentKinds(argumentKinds);
         VanillaDataPack.readJsonFiles(versionDir, (path, content) -> {
             try {

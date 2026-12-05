@@ -15,6 +15,8 @@ public final class Registries {
     public static final ResourceKey<Object> SLOT_SOURCE = ResourceKey.createRegistryKey("slot_source");
     public static final ResourceKey<Object> PROVIDER_TYPE = ResourceKey.createRegistryKey("float_provider_type");
     public static final ResourceKey<Object> INT_PROVIDER_TYPE = ResourceKey.createRegistryKey("int_provider_type");
+    public static final ResourceKey<Object> LOOPED_TYPE = ResourceKey.createRegistryKey("looped_type");
+    public static final ResourceKey<Object> ACTION_TYPE = ResourceKey.createRegistryKey("action_type");
     public static final ResourceKey<Object> RULE_TEST = ResourceKey.createRegistryKey("rule_test");
     public static final ResourceKey<Object> CONTEXT_INT_PROVIDER = ResourceKey.createRegistryKey("context_int_provider");
 }

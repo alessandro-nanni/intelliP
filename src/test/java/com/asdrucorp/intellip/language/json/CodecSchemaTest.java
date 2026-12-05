@@ -101,6 +101,28 @@ class CodecSchemaTest {
         assertThat(source.fields().get("minecraft:flags").fields()).containsKey("is_baby");
     }
 
+    /**
+     * Regression: equipment {@code slot_drop_chances} is a number or a map of slots; vanilla writes only the number, and
+     * the object form completed nothing.
+     */
+    @Test
+    void theObjectFormOfAnEitherVanillaWritesAsAScalarCompletesToo() {
+        CodecType frameObject = record("frame object", Map.of("style", new CodecType.Plain(Shape.STRING, false)));
+        CodecType.Record display = record("display", Map.of(
+                "frame", new CodecType.Union(List.of(new CodecType.Plain(Shape.STRING, false), frameObject))));
+        CodecType.Record root = record("advancement", Map.of("display", display));
+        JsonSchemaBuilder builder = new JsonSchemaBuilder(FallbackGrammar.layout());
+        VanillaSample.FILES.forEach((path, json) -> builder.add(path, JsonParser.parseString(json)));
+        builder.addCodecs(List.of(root, display), Map.of("minecraft:advancement", root));
+        JsonSchema schema = builder.build(VanillaSample.REGISTRIES, VanillaSample.RESOURCES);
+
+        Shape frame = schema.root("minecraft:advancement").fields().get("display").fields().get("frame");
+
+        assertThat(frame.has(Shape.STRING)).isTrue();
+        assertThat(frame.has(Shape.OBJECT)).isTrue();
+        assertThat(frame.fields()).containsOnlyKeys("style");
+    }
+
     @Test
     void fieldsVanillaNeverWritesComeFromTheCodec() {
         Shape rewards = schema().root("minecraft:advancement").fields().get("rewards");

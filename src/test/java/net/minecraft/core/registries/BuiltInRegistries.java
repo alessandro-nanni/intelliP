@@ -8,6 +8,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.WritableRegistry;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.provider.IntProviderTypes;
+import net.minecraft.world.provider.LoopedTypes;
 import net.minecraft.world.provider.ProviderTypes;
 
 public final class BuiltInRegistries {
@@ -25,6 +26,10 @@ public final class BuiltInRegistries {
 
     public static final Registry<Object> INT_PROVIDER_TYPE = registerBuilt(Registries.INT_PROVIDER_TYPE,
             IntProviderTypes::bootstrap);
+
+    public static final Registry<Object> LOOPED_TYPE = registerSimple(Registries.LOOPED_TYPE, LoopedTypes::bootstrap);
+
+    public static final Registry<Object> ACTION_TYPE = registerSimple(Registries.ACTION_TYPE, LoopedTypes::actions);
 
     public static final Registry<Object> RULE_TEST = registerSimple(Registries.RULE_TEST, registry -> null);
 

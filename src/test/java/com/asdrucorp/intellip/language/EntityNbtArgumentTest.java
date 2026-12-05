@@ -26,6 +26,13 @@ class EntityNbtArgumentTest {
         brain.put("memories", new NbtType.MapOf(NbtType.ANY));
         zombie.put("Brain", brain);
         zombie.put("id", new NbtType.Ref("minecraft:entity_type"));
+        NbtType.Compound uuid = new NbtType.Compound(false, false);
+        uuid.put("UUID", new NbtType.ListOf(new NbtType.Scalar(NbtType.Kind.NUMBER, false), false));
+        zombie.put("leash", new NbtType.OneOf(List.of(uuid,
+                new NbtType.ListOf(new NbtType.Scalar(NbtType.Kind.NUMBER, false), false))));
+        NbtType.Compound state = new NbtType.Compound(false, false);
+        state.put("id", new NbtType.Ref("minecraft:block"));
+        zombie.put("DisplayState", new NbtType.OneOf(List.of(new NbtType.Ref("minecraft:block"), state)));
         NbtType.Compound passenger = new NbtType.Compound(true, true);
         passenger.dispatch(NbtType.Dispatch.ENTITY);
         zombie.put("Passengers", new NbtType.ListOf(passenger, true));
@@ -186,6 +193,28 @@ class EntityNbtArgumentTest {
         assertThat(project.complete(block, block.length()).items()).extracting(CompletionItem::label)
                 .contains("\"my_pack:boss\"");
         assertThat(complete("summon zombie ~ ~ ~ {Passengers:[{id:")).contains("\"minecraft:zombie\"");
+    }
+
+    @Test
+    void valuesTakingSeveralFormsCompleteAndCheckEach() {
+        assertThat(complete("summon zombie ~ ~ ~ {leash:{")).containsExactly("UUID");
+        assertThat(complete("summon zombie ~ ~ ~ {leash:")).contains("{", "[");
+        assertThat(complete("summon zombie ~ ~ ~ {DisplayState:")).contains("{", "\"minecraft:stone\"");
+        assertThat(complete("summon zombie ~ ~ ~ {DisplayState:{id:\"minecraft:st")).contains("\"minecraft:stone");
+        assertThat(diagnose("summon zombie ~ ~ ~ {leash:[I;1,2,3],DisplayState:\"minecraft:stone\"}")).isEmpty();
+        assertThat(diagnose("summon zombie ~ ~ ~ {leash:{UUID:[I;1,2,3,4]},DisplayState:{id:\"stone\"}}")).isEmpty();
+        assertThat(diagnose("summon zombie ~ ~ ~ {leash:5b}")).isEmpty();
+        assertThat(complete("data get entity @e[type=zombie,limit=1] leash.")).containsExactly("UUID");
+    }
+
+    @Test
+    void severalFormsSurviveTheCache() throws java.io.IOException {
+        java.io.StringWriter written = new java.io.StringWriter();
+        com.asdrucorp.intellip.language.nbt.NbtSchemaCodec.write(schemas(), written);
+        NbtSchemas back = com.asdrucorp.intellip.language.nbt.NbtSchemaCodec
+                .read(new java.io.StringReader(written.toString())).orElseThrow();
+        assertThat(back.entity("zombie").field("leash")).isInstanceOf(NbtType.OneOf.class);
+        assertThat(back.entity("zombie").field("DisplayState").describe()).isEqualTo("minecraft:block id | compound");
     }
 
     @Test

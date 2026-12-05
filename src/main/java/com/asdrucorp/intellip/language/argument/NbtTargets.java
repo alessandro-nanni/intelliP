@@ -71,7 +71,7 @@ final class NbtTargets {
             return root;
         }
         NbtType type = NbtCompletion.typeAt(pathText, root.type(), schemas);
-        if (element && type instanceof NbtType.ListOf(NbtType elementType, boolean _)) {
+        if (element && NbtType.listForm(type) instanceof NbtType.ListOf(NbtType elementType, boolean _)) {
             type = elementType;
         }
         return type == null ? null : new Target(type, root.owner());

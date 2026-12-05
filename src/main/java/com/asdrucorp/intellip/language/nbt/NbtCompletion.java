@@ -97,7 +97,7 @@ public final class NbtCompletion {
             return new Suggestions(start, items);
         }
         NbtType value = top.compound() ? field(resolve(container, id, schemas), top.key())
-                : container instanceof NbtType.ListOf(NbtType element, boolean _) ? element : null;
+                : elementOf(container);
         if (value instanceof NbtType.Text) {
             return text(text, start, textCompletion);
         }
@@ -115,6 +115,8 @@ public final class NbtCompletion {
 
     private static List<Item> values(NbtType type, java.util.function.Function<String, List<String>> ids) {
         return switch (type) {
+            case NbtType.OneOf(List<NbtType> forms) -> forms.stream().flatMap(form -> values(form, ids).stream())
+                    .distinct().toList();
             case NbtType.Ref(String registry) ->
                     ids.apply(registry).stream().map(id -> new Item(quoteKey(id), type.describe())).toList();
             case NbtType.Scalar(NbtType.Kind kind, boolean _) when kind == NbtType.Kind.BOOLEAN ->
@@ -226,7 +228,7 @@ public final class NbtCompletion {
         NbtType current = root;
         for (Segment segment : parsePath(text).segments()) {
             if (segment.key() == null) {
-                current = current instanceof NbtType.ListOf(NbtType element, boolean _) ? element : null;
+                current = elementOf(current);
             } else if (resolve(current, null, schemas) instanceof NbtType.Compound compound) {
                 if (compound.dispatch() != null && compound != root) {
                     return problems;
@@ -238,7 +240,7 @@ public final class NbtCompletion {
                     return problems;
                 }
                 current = next;
-            } else if (current instanceof NbtType.MapOf(NbtType value)) {
+            } else if (resolve(current, null, schemas) instanceof NbtType.MapOf(NbtType value)) {
                 current = value;
             } else {
                 return problems;
@@ -282,7 +284,7 @@ public final class NbtCompletion {
                 return null;
             }
             if (step.key() == null) {
-                current = current instanceof NbtType.ListOf(NbtType element, boolean _) ? element : null;
+                current = elementOf(current);
             } else {
                 current = field(resolve(current, step.id(), schemas), step.key());
             }
@@ -300,7 +302,14 @@ public final class NbtCompletion {
 
     /** A compound keyed by its own {@code id} resolved to that id's compound; anything else as it is. */
     private static NbtType resolve(NbtType type, String id, NbtSchemas schemas) {
-        return type instanceof NbtType.Compound compound ? schemas.resolve(compound, id) : type;
+        NbtType form = NbtType.compoundForm(type);
+        return form instanceof NbtType.Compound compound ? schemas.resolve(compound, id) : form;
+    }
+
+    /** What a list (or the list form of a {@link NbtType.OneOf}) holds; null for anything else. */
+    private static NbtType elementOf(NbtType type) {
+        NbtType.ListOf list = NbtType.listForm(type);
+        return list == null ? null : list.element();
     }
 
     private static int skipGroup(String text, int open) {

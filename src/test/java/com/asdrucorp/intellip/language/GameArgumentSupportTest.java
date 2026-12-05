@@ -32,11 +32,12 @@ class GameArgumentSupportTest {
 
     private static final Map<String, GameArgumentInfo> GAME = Map.of(
             "minecraft:slot_source", new GameArgumentInfo("minecraft:slot_source", "minecraft:slot_source",
-                    List.of("contents", "armor.*", "armor.head", "weapon.mainhand")),
+                    List.of("contents", "armor.*", "armor.head", "weapon.mainhand"), "x/SlotSources.DIRECT_CODEC"),
             "minecraft:swing_animation", new GameArgumentInfo("minecraft:swing_animation", null,
-                    List.of("none", "whack", "stab")),
+                    List.of("none", "whack", "stab"), null, true),
             "minecraft:team_color", new GameArgumentInfo("minecraft:team_color", null, List.of("black", "dark_blue")),
-            "minecraft:feature", new GameArgumentInfo("minecraft:feature", "minecraft:worldgen/feature", List.of()));
+            "minecraft:feature", new GameArgumentInfo("minecraft:feature", "minecraft:worldgen/feature", List.of(),
+                    "x/Feature.DIRECT_CODEC"));
 
     /** A 26.x layout: the registries these parsers read are data pack kinds. */
     private static final DataPackLayout LAYOUT = DataPackLayout.fromReport(JsonParser.parseString("""
@@ -66,6 +67,15 @@ class GameArgumentSupportTest {
         assertThat(support.diagnose("item armor.*\nitem demo:hands\nitem {type: \"minecraft:empty\"}\nswing whack"))
                 .isEmpty();
         assertThat(support.highlightLine("item armor.*").getLast().kind()).isEqualTo(TokenKind.IDENTIFIER);
+    }
+
+    @Test
+    void whatTheGameRejectsIsAnError() {
+        assertThat(support.diagnose("swing wiggle")).isNotEmpty();
+        assertThat(support.diagnose("item #demo:hands")).isNotEmpty();
+        assertThat(support.diagnose("item armor.bogus")).isEmpty();
+        assertThat(support.diagnose("place #demo:trees")).isNotEmpty();
+        assertThat(support.diagnose("place demo:tree\nplace {type: \"minecraft:tree\"}")).isEmpty();
     }
 
     @Test

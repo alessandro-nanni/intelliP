@@ -127,7 +127,35 @@ public final class NbtChecker {
             }
             case NbtType.Any _ -> {
             }
+            case NbtType.OneOf(List<NbtType> forms) -> {
+                NbtType form = formFor(node, forms);
+                if (form != null) {
+                    check(node, form, owner, problems, refs, depth + 1);
+                }
+            }
         }
+    }
+
+    /** The form of a {@link NbtType.OneOf} a value is written as; null when none fits (nothing is checked then). */
+    private static NbtType formFor(SnbtNode node, List<NbtType> forms) {
+        for (NbtType form : forms) {
+            boolean fits = switch (form) {
+                case NbtType.Compound _, NbtType.MapOf _ -> node instanceof SnbtNode.Compound;
+                case NbtType.ListOf _ -> node instanceof SnbtNode.ListNode || node instanceof SnbtNode.ArrayNode;
+                case NbtType.Ref _ -> node instanceof SnbtNode.Text;
+                case NbtType.Scalar(NbtType.Kind kind, boolean _) -> fits(node, kind);
+                default -> false;
+            };
+            if (fits) {
+                return form;
+            }
+        }
+        for (NbtType form : forms) {
+            if (form instanceof NbtType.Text) {
+                return form;
+            }
+        }
+        return null;
     }
 
     /** "Unknown key 'NoAi' of minecraft:zombie, did you mean 'NoAI'?" */

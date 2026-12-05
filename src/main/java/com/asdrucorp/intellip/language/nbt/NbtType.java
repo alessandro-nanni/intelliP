@@ -79,6 +79,50 @@ public sealed interface NbtType {
         }
     }
 
+    /**
+     * Any of several forms, as a codec that takes either reads them ({@code leash}: a UUID compound or a position;
+     * a block state: an id or {@code {id, properties}}). Never strict: a value no form fits is left alone.
+     */
+    record OneOf(java.util.List<NbtType> forms) implements NbtType {
+
+        public OneOf {
+            forms = java.util.List.copyOf(forms);
+        }
+
+        @Override
+        public String describe() {
+            return String.join(" | ", forms.stream().map(NbtType::describe).distinct().toList());
+        }
+    }
+
+    /** The compound (or map) form of {@code type}: itself, or the first such form of a {@link OneOf}; else null. */
+    public static NbtType compoundForm(NbtType type) {
+        if (type instanceof OneOf(java.util.List<NbtType> forms)) {
+            for (NbtType form : forms) {
+                if (form instanceof Compound || form instanceof MapOf) {
+                    return form;
+                }
+            }
+            return null;
+        }
+        return type;
+    }
+
+    /** The list form of {@code type}: itself, or the first list form of a {@link OneOf}; else null. */
+    public static ListOf listForm(NbtType type) {
+        if (type instanceof ListOf list) {
+            return list;
+        }
+        if (type instanceof OneOf(java.util.List<NbtType> forms)) {
+            for (NbtType form : forms) {
+                if (form instanceof ListOf list) {
+                    return list;
+                }
+            }
+        }
+        return null;
+    }
+
     /** A list; {@code strict} as for {@link Scalar}. */
     record ListOf(NbtType element, boolean strict) implements NbtType {
         @Override

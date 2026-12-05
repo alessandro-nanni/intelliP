@@ -20,7 +20,7 @@ public class SlotSourceArgument implements ArgumentType<String> {
     private final ResourceOrIdArgument inner;
 
     public SlotSourceArgument() {
-        this.inner = new ResourceOrIdArgument(Registries.SLOT_SOURCE);
+        this.inner = new ResourceOrIdArgument(Registries.SLOT_SOURCE, net.minecraft.world.level.storage.loot.functions.LootItemFunctions.DIRECT_CODEC);
     }
 
     @Override

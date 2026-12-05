@@ -83,6 +83,7 @@ public final class GameArguments {
         Set<String> values = new LinkedHashSet<>();
         String[] codec = new String[1];
         String registry = constructors(code, argumentClass, values, codec, 0);
+        Boolean[] closed = {values.isEmpty() ? null : false};
         String owner = argumentClass;
         for (int depth = 0; owner != null && depth < 4; depth++) {
             for (Interpreter.Facts suggestions : code.factsNamed(owner, "listSuggestions")) {
@@ -90,6 +91,8 @@ public final class GameArguments {
                     if (call instanceof Value.Call c && SUGGESTION_PROVIDERS.contains(c.owner())
                             && c.name().startsWith("suggest") && !c.args().isEmpty()) {
                         values.addAll(code.strings(c.args().getFirst()));
+                        closed[0] = closed[0] == null ? code.onlyEnumNames(c.args().getFirst())
+                                : closed[0] && code.onlyEnumNames(c.args().getFirst());
                     }
                 }
             }
@@ -98,7 +101,8 @@ public final class GameArguments {
             }
             owner = code.classes().superclass(owner).filter(name -> name.startsWith("net/minecraft/")).orElse(null);
         }
-        return new GameArgumentInfo(parser, registry, List.copyOf(values), codec[0]);
+        return new GameArgumentInfo(parser, registry, List.copyOf(values), codec[0],
+                registry == null && Boolean.TRUE.equals(closed[0]));
     }
 
     /**

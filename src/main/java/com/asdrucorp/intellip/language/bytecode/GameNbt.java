@@ -41,6 +41,7 @@ public final class GameNbt {
 
     static final String VALUE_INPUT = "net/minecraft/world/level/storage/ValueInput";
     static final String VALUE_OUTPUT = "net/minecraft/world/level/storage/ValueOutput";
+    private static final String DATA_COMPONENT_TYPE = "minecraft:data_component_type";
     private static final String NBT_PREDICATE = "net/minecraft/advancements/predicates/NbtPredicate";
     static final String ENTITY = "net/minecraft/world/entity/Entity";
     static final String BLOCK_ENTITY = "net/minecraft/world/level/block/entity/BlockEntity";
@@ -48,6 +49,8 @@ public final class GameNbt {
     private static final String ENTITY_TYPE = "net/minecraft/world/entity/EntityType";
     private static final String BLOCK_ENTITY_SUPPLIER = "BlockEntityType$BlockEntitySupplier";
     private static final String BLOCK = "Lnet/minecraft/world/level/block/Block;";
+    private static final String COLOR_COLLECTION = "net/minecraft/world/level/block/ColorCollection";
+    private static final String DYE_COLOR = "net/minecraft/world/item/DyeColor";
     private static final String REGISTRIES = "net/minecraft/core/registries/Registries";
     private static final String LOAD_DESCRIPTOR = "(L" + VALUE_INPUT + ";)V";
     private static final int MAX_DEPTH = 40;
@@ -60,9 +63,19 @@ public final class GameNbt {
     /** The compound an output created during a save walk writes to ({@code TagValueOutput.createWithContext}). */
     private NbtType.Compound outputRoot;
 
+    /** The codec of every item component ({@code custom_name} …), for compounds keyed by component type. */
+    private Map<String, CodecType> components;
+
     private GameNbt(ClassIndex classes) {
         this.classes = classes;
         this.codecs = GameCodecs.describer(classes);
+    }
+
+    private Map<String, CodecType> components() {
+        if (components == null) {
+            components = GameComponents.itemComponents(classes);
+        }
+        return components;
     }
 
     /** What every entity and block entity of the jar reads; {@link NbtSchemas#EMPTY} when the jar cannot be read. */
@@ -286,6 +299,8 @@ public final class GameNbt {
                     found.add(id);
                 }
             }
+            case Value.Static(String owner, String name, String descriptor)
+                    when descriptor.equals("L" + COLOR_COLLECTION + ";") -> found.addAll(colored(classes.staticValue(owner, name), 0));
             case Value.Array(List<Value> elements) -> elements.forEach(e -> blockIds(e, found, depth + 1));
             case Value.Call call -> {
                 if (call.receiver() != null) {
@@ -296,6 +311,32 @@ public final class GameNbt {
             default -> {
             }
         }
+    }
+
+    /**
+     * The ids of a block per dye color ({@code Blocks.BANNER = ColorCollection.registerBlocks(BlockItemIds.BANNER, …)},
+     * {@code BANNER = createSimpleColored("banner")}, which calls {@code prefixWithColor}): {@code white_banner} ….
+     */
+    private List<String> colored(Value value, int depth) {
+        if (depth > 4 || !(value instanceof Value.Call call)) {
+            return List.of();
+        }
+        if (call.owner().equals(COLOR_COLLECTION) && call.name().startsWith("register") && !call.args().isEmpty()
+                && call.args().getFirst() instanceof Value.Static(String owner, String name, String _)) {
+            return colored(classes.staticValue(owner, name), depth + 1);
+        }
+        boolean prefixed = classes.facts(call.owner(), call.name(), call.descriptor()).calls().stream()
+                .anyMatch(c -> c instanceof Value.Call inner && inner.owner().equals(COLOR_COLLECTION)
+                        && inner.name().equals("prefixWithColor"));
+        String base = call.args().isEmpty() ? null : Value.string(call.args().getFirst());
+        if (!prefixed || base == null) {
+            return List.of();
+        }
+        List<String> ids = new ArrayList<>();
+        for (String color : new GameCode(classes).enumNames(DYE_COLOR)) {
+            ids.add(color + "_" + base);
+        }
+        return ids;
     }
 
     /**
@@ -812,6 +853,38 @@ public final class GameNbt {
         return null;
     }
 
+    /**
+     * The forms of a codec that takes either: compounds merged into one (a value may mix keys of both), any form
+     * dropped; one form is that form.
+     */
+    private NbtType union(List<CodecType> members, int depth) {
+        List<NbtType> forms = new ArrayList<>();
+        NbtType.Compound merged = null;
+        for (CodecType member : members) {
+            NbtType form = convert(member, depth + 1);
+            if (form instanceof NbtType.Any) {
+                continue;
+            }
+            if (form instanceof NbtType.Compound compound) {
+                if (merged == null) {
+                    merged = compound;
+                    forms.add(compound);
+                } else if (merged != compound) {
+                    NbtType.Compound both = new NbtType.Compound(false, false);
+                    both.addAll(merged);
+                    both.addAll(compound);
+                    forms.set(forms.indexOf(merged), both);
+                    merged = both;
+                }
+                continue;
+            }
+            if (!forms.contains(form)) {
+                forms.add(form);
+            }
+        }
+        return forms.isEmpty() ? NbtType.ANY : forms.size() == 1 ? forms.getFirst() : new NbtType.OneOf(forms);
+    }
+
     /** What a codec reads, as NBT; records become compounds that are never complete (codecs may take other forms). */
     private NbtType convert(CodecType type, int depth) {
         if (depth > 16) {
@@ -832,7 +905,23 @@ public final class GameNbt {
             case CodecType.Ref(String kind, boolean _, boolean _) -> new NbtType.Ref(kind);
             case CodecType.ListOf(CodecType element) -> new NbtType.ListOf(convert(element, depth + 1), false);
             case CodecType.MapOf(CodecType value) -> new NbtType.MapOf(convert(value, depth + 1));
+            case CodecType.KeyedMap(CodecType.Ref keys) when keys.kind().equals(DATA_COMPONENT_TYPE)
+                    && !components().isEmpty() -> {
+                // components by name (block entity components, item predicates): each read by its own codec
+                NbtType.Compound compound = new NbtType.Compound(false, false);
+                converted.put(type, compound);
+                components().forEach((name, codec) -> compound.put(name, convert(codec, depth + 1)));
+                yield compound;
+            }
             case CodecType.KeyedMap _ -> new NbtType.MapOf(NbtType.ANY);
+            case CodecType.Dispatch(String key, CodecType keyType) -> {
+                // an object naming its type ({id: "minecraft:stone"}, a particle's {type: …}); the rest is open
+                NbtType.Compound compound = new NbtType.Compound(false, false);
+                converted.put(type, compound);
+                compound.put(key, convert(keyType, depth + 1));
+                yield compound;
+            }
+            case CodecType.Union(List<CodecType> members) -> union(members, depth);
             case CodecType.Plain plain -> switch (plain.types()) {
                 case Shape.NUMBER -> new NbtType.Scalar(NbtType.Kind.NUMBER, false);
                 case Shape.BOOLEAN -> new NbtType.Scalar(NbtType.Kind.BOOLEAN, false);

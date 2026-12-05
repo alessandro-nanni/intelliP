@@ -192,9 +192,10 @@ public final class Interpreter {
                     elements.set(index, value);
                 }
             }
-            case ArrayLoadInstruction _ -> {
-                pop(2);
-                push(Value.UNKNOWN);
+            case ArrayLoadInstruction load -> {
+                pop();
+                Value array = pop();
+                push(load.typeKind() == TypeKind.REFERENCE ? new Value.Element(array) : Value.UNKNOWN);
             }
             case StackInstruction instruction -> stack(instruction.opcode());
             case TypeCheckInstruction check -> {

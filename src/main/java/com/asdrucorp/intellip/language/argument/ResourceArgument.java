@@ -41,8 +41,10 @@ public final class ResourceArgument extends TextArgument {
     private final String resourceKind;
     /** Also takes the value itself instead of an id: {@code {…}}, {@code […]} or a quoted string. */
     private final boolean inline;
-    /** Words that are not ids ({@code container.*}): any token is read, words highlight as identifiers. */
+    /** Words that are not ids ({@code container.*}): read as a whole token, highlighted as identifiers. */
     private final Set<String> words;
+    /** Whether any token is read (a parser known only by its suggestions): never a false error. */
+    private boolean open;
     /** The properties of the blocks whose {@code [states]} are completed and checked; null for items and others. */
     private final BlockStates blocks;
     /** The {@code [components]} of an item; null for everything else and when the game's components are unknown. */
@@ -98,7 +100,21 @@ public final class ResourceArgument extends TextArgument {
     public static ResourceArgument lenient(Collection<String> words, Collection<String> candidates, String resourceKind) {
         Set<String> all = new LinkedHashSet<>(words);
         all.addAll(candidates);
-        return new ResourceArgument(resourceKind != null, false, false, false, List.copyOf(all), resourceKind, true,
+        ResourceArgument argument = new ResourceArgument(resourceKind != null, false, false, false, List.copyOf(all),
+                resourceKind, true, Set.copyOf(words), null, null);
+        argument.open = true;
+        return argument;
+    }
+
+    /**
+     * One of {@code words}, else an id of {@code resourceKind} or the value written inline: the game's
+     * {@code SlotSourceArgument} tries a slot name ({@code container.*}) first, then its {@code ResourceOrIdArgument}.
+     */
+    public static ResourceArgument wordsOrIdOrInline(Collection<String> words, Collection<String> candidates,
+                                                     String resourceKind) {
+        Set<String> all = new LinkedHashSet<>(words);
+        all.addAll(candidates);
+        return new ResourceArgument(false, false, false, false, List.copyOf(all), resourceKind, true,
                 Set.copyOf(words), null, null);
     }
 
@@ -304,7 +320,12 @@ public final class ResourceArgument extends TextArgument {
         if (!reader.canRead()) {
             throw Readers.error(reader, "Expected a resource location");
         }
-        if (words != null || (inline && isInlineStart(reader.peek()))) {
+        if (words != null && !open && words.contains(wordAt(reader))) {
+            // a slot name: the game reads up to the next space
+            reader.setCursor(reader.getCursor() + wordAt(reader).length());
+            return;
+        }
+        if (open || (inline && isInlineStart(reader.peek()))) {
             int start = reader.getCursor();
             Readers.readBalancedToken(reader);
             if (inline && isInlineStart(reader.getString().charAt(start))) {
@@ -334,6 +355,13 @@ public final class ResourceArgument extends TextArgument {
         if (allowNbt && reader.canRead() && reader.peek() == '{') {
             skipGroup(reader);
         }
+    }
+
+    /** The text from the cursor up to the next space. */
+    private static String wordAt(StringReader reader) {
+        String s = reader.getString();
+        int end = s.indexOf(' ', reader.getCursor());
+        return s.substring(reader.getCursor(), end < 0 ? s.length() : end);
     }
 
     private String readId(StringReader reader) throws CommandSyntaxException {

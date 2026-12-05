@@ -21,7 +21,6 @@ argument-info: minecraft:resource_or_tag_key [not described by the game's code] 
 argument-info: minecraft:resource_selector [not described by the game's code] | by-design | resource parsers carry their registry in commands.json; nothing to read
 dispatch-table: minecraft:block [no variant table] | by-design | Block.CODEC dispatches on block types: game state, never written in packs
 dispatch-table: minecraft:fluid [no variant table] | by-design | fluid state codec dispatch: game state, never written in packs
-dispatch-table: minecraft:test_instance_type [no variant table] | unreadable | test instance types are registered through a helper GameCodecs does not follow
 json-link: minecraft:worldgen/placed_feature placement[].predicate.tag | by-design | a tag written without '#' (TagKey.codec) links to the block tag; the audit only knows the same-named block_sound_set file
 
 # ----------------------------------------------------------------------------------------------------- commands
@@ -38,7 +37,6 @@ command-completion: minecraft:resource_location | free-form | storage, bossbar, 
 command-completion: minecraft:nbt_path | free-form | storage paths come from the project's symbols; vanilla has none
 command-completion: minecraft:nbt_tag | free-form | the value after a probe path the audit made up ('x'), which names nothing
 command-completion: minecraft:function | by-design | vanilla ships no functions; project functions are offered
-command-parser: * [lenient: any token] | unreadable | the game's code gives the registry or words, not the syntax (context providers, feature, slot_source, swing_animation)
 command-link: minecraft:function [no vanilla file offered] | by-design | vanilla ships no functions
 command-link: minecraft:loot_modifier [no vanilla file offered] | by-design | vanilla ships no item modifiers
 command-link: minecraft:slot_source [no vanilla file offered] | by-design | vanilla ships no slot sources
@@ -70,14 +68,9 @@ json-link: assets/particles textures[] | by-design | the IDE links textures/part
 json-link: assets/waypoint_style sprites[] | by-design | the IDE links textures/gui/sprites/hud/locator_bar_dot/…; the audit only knows same-named files of other kinds
 
 # ------------------------------------------------------------------------------------------------ codec fields
-codec-field: map mainhand|offhand|feet|legs|chest|head|body|saddle.saddle | bug | EquipmentTable slot_drop_chances is either(float, map keyed by EquipmentSlot); vanilla writes neither form, so the object form is never aligned and completes nothing (the audit pairs it with the entity predicate equipment, which has every slot but saddle)
 codec-unknown: * | unreadable | the codec of this field is built in a way GameCodecs does not follow
-dispatch-missing: minecraft:worldgen/density_function_type * | unreadable | density function types are registered in loops; vanilla files still teach them
-dispatch-missing: minecraft:dialog_action_type * | unreadable | dialog action types are registered through a helper GameCodecs does not follow
-dispatch-missing: minecraft:game_rule * | unreadable | integer game rules are registered through a helper GameCodecs does not follow
 
 # ------------------------------------------------------------------------------------------------------- NBT
-nbt-key: block_entity minecraft:banner [no block to write it on] | unreadable | banner blocks are handed to BlockEntityType in a loop GameNbt does not follow
 nbt-incomplete: * | by-design | compounds read through a codec are never complete (CLAUDE.md): unknown keys there are not warned about
 nbt-any: * | unreadable | read in a way the walk does not follow (UUIDs as int arrays, codec values, items)
 
