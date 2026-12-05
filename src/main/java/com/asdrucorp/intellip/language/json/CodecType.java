@@ -97,9 +97,14 @@ public sealed interface CodecType {
     /**
      * An object keyed by the entries of a registry ({@code Codec.dispatchedMap(registry.byNameCodec(), …)}: an entity
      * predicate is keyed by entity sub predicate types, a data component patch by component types), each entry's value
-     * read by that entry's own codec.
+     * read by that entry's own codec, or by {@code values} when the value function hands back one codec whatever the
+     * key ({@code debug_stick_state}: block → property name); null otherwise.
      */
-    record KeyedMap(Ref keys) implements CodecType {
+    record KeyedMap(Ref keys, CodecType values) implements CodecType {
+
+        public KeyedMap(Ref keys) {
+            this(keys, null);
+        }
     }
 
     /** Any of several forms ({@code Codec.either}, a registry entry or its inline value …). */

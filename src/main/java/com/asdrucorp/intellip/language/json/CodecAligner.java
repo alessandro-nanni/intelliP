@@ -456,6 +456,7 @@ final class CodecAligner {
     private static CodecType mapValue(CodecType codec) {
         return switch (codec) {
             case CodecType.MapOf(CodecType value) -> value;
+            case CodecType.KeyedMap(CodecType.Ref _, CodecType values) when values != null -> values;
             case CodecType.Union(List<CodecType> members) -> members.stream()
                     .filter(m -> m instanceof CodecType.MapOf).map(m -> ((CodecType.MapOf) m).value())
                     .findFirst().orElse(null);

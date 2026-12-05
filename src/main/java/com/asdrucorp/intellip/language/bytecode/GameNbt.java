@@ -71,6 +71,19 @@ public final class GameNbt {
         this.codecs = GameCodecs.describer(classes);
     }
 
+    private Map<String, Map<String, CodecType>> variants;
+
+    /**
+     * The codec of each type the game registers, by registry ({@code minecraft:data_component_predicate_type}): read
+     * from the whole jar, so only once an object keyed by such a registry turns up.
+     */
+    private Map<String, Map<String, CodecType>> variants() {
+        if (variants == null) {
+            variants = GameCodecs.read(classes).variants();
+        }
+        return variants;
+    }
+
     private Map<String, CodecType> components() {
         if (components == null) {
             components = GameComponents.itemComponents(classes);
@@ -887,7 +900,10 @@ public final class GameNbt {
 
     /** What a codec reads, as NBT; records become compounds that are never complete (codecs may take other forms). */
     private NbtType convert(CodecType type, int depth) {
-        if (depth > 16) {
+        // Cycles end at the records, keyed maps and dispatches cached below, so depth is only a safety net. Kept high:
+        // a compound converted at the limit is cached with ANY fields and shared by every other place that reads it
+        // (item components first reached through container → item → components → tool → rules).
+        if (depth > 256) {
             return NbtType.ANY;
         }
         NbtType done = converted.get(type);
@@ -905,12 +921,24 @@ public final class GameNbt {
             case CodecType.Ref(String kind, boolean _, boolean _) -> new NbtType.Ref(kind);
             case CodecType.ListOf(CodecType element) -> new NbtType.ListOf(convert(element, depth + 1), false);
             case CodecType.MapOf(CodecType value) -> new NbtType.MapOf(convert(value, depth + 1));
-            case CodecType.KeyedMap(CodecType.Ref keys) when keys.kind().equals(DATA_COMPONENT_TYPE)
+            case CodecType.KeyedMap(CodecType.Ref keys, CodecType _) when keys.kind().equals(DATA_COMPONENT_TYPE)
                     && !components().isEmpty() -> {
                 // components by name (block entity components, item predicates): each read by its own codec
                 NbtType.Compound compound = new NbtType.Compound(false, false);
                 converted.put(type, compound);
                 components().forEach((name, codec) -> compound.put(name, convert(codec, depth + 1)));
+                yield compound;
+            }
+            // one codec for every key (debug_stick_state: block → property name)
+            case CodecType.KeyedMap(CodecType.Ref _, CodecType values) when values != null ->
+                    new NbtType.MapOf(convert(values, depth + 1));
+            case CodecType.KeyedMap(CodecType.Ref keys, CodecType _)
+                    when !variants().getOrDefault(keys.kind(), Map.of()).isEmpty() -> {
+                // entries by type (component predicates of a lock or item predicate): each read by its type's codec
+                NbtType.Compound compound = new NbtType.Compound(false, false);
+                converted.put(type, compound);
+                variants().get(keys.kind()).forEach((id, codec) -> compound.put(
+                        id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id, convert(codec, depth + 1)));
                 yield compound;
             }
             case CodecType.KeyedMap _ -> new NbtType.MapOf(NbtType.ANY);

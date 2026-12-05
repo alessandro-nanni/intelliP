@@ -89,6 +89,17 @@ class GameCodecsTest {
         assertThat(equipment.fields().get("rare")).isInstanceOf(CodecType.Record.class);
     }
 
+    /** {@code debug_stick_state}: keyed by blocks, every value a property name, whatever the block. */
+    @Test
+    void anObjectKeyedByARegistryWhoseValuesShareOneCodecKnowsThatCodec() {
+        CodecType type = GameCodecs.describeField(GameFixtures.classes(),
+                "net/minecraft/world/item/component/DebugStickState", "CODEC");
+
+        assertThat(type).isInstanceOf(CodecType.KeyedMap.class);
+        assertThat(((CodecType.KeyedMap) type).keys().kind()).isEqualTo("minecraft:rule_test");
+        assertThat(((CodecType.KeyedMap) type).values()).isInstanceOf(CodecType.Plain.class);
+    }
+
     @Test
     void checksWrittenAsIfStatementsGiveTheirBounds() {
         CodecType type = GameCodecs.describeField(GameFixtures.classes(), "net/minecraft/util/ExtraCodecs", "AT_MOST_TEN");

@@ -18,6 +18,7 @@ public class ChestBlockEntity extends BlockEntity {
         super.loadAdditional(input);
         input.listOrEmpty("Items", Codec.STRING);
         input.read("LootTable", Codec.STRING);
+        input.read("lock", net.minecraft.world.provider.ProviderMap.CODEC);
     }
 
     @Override

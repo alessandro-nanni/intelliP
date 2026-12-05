@@ -87,6 +87,17 @@ class GameNbtTest {
         assertThat(schemas.blockEntityOf("trapped_chest")).isSameAs(chest);
     }
 
+    /** A lock's component predicates: keyed by predicate type, each read by the codec that type registers. */
+    @Test
+    void objectsKeyedByARegistryHoldEachEntryAsItsCodecReadsIt() {
+        NbtType lock = schemas.blockEntities().get("minecraft:chest").field("lock");
+
+        assertThat(lock).isInstanceOf(NbtType.Compound.class);
+        NbtType.Compound entries = (NbtType.Compound) lock;
+        assertThat(entries.fields()).containsOnlyKeys("constant", "add");
+        assertThat(((NbtType.Compound) entries.field("constant")).fields()).containsOnlyKeys("value");
+    }
+
     @Test
     void withoutTheGameNothingIsRead() {
         assertThat(GameNbt.read(new ClassIndex(Map.of()))).isSameAs(NbtSchemas.EMPTY);

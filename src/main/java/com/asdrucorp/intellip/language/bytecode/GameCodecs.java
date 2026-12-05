@@ -656,7 +656,8 @@ public final class GameCodecs {
                 Value keyCodec = receiver != null ? receiver : args.isEmpty() ? null : args.getFirst();
                 CodecType keyType = keyCodec == null ? CodecType.UNKNOWN : describe(keyCodec, env, depth + 1);
                 if (keyType instanceof CodecType.Ref keys) {
-                    return new CodecType.KeyedMap(keys);
+                    return new CodecType.KeyedMap(keys, keyedValues(receiver != null ? args : args.subList(1, args.size()),
+                            env, depth));
                 }
                 if (keyType instanceof CodecType.Union(List<CodecType> members)) {
                     // either of two registries (component predicate types or component types): the first
@@ -935,6 +936,18 @@ public final class GameCodecs {
             return self;
         }
         return CodecType.union(returned);
+    }
+
+    /**
+     * The codec a {@code dispatchedMap}'s value function hands back when it is the same for every key
+     * ({@code holder -> Codec.STRING.comapFlatMap(…)}); null when it depends on the key ({@code type -> type.codec()}).
+     */
+    private CodecType keyedValues(List<Value> args, Env env, int depth) {
+        if (args.isEmpty() || !(args.getFirst() instanceof Value.Lambda lambda)) {
+            return null;
+        }
+        CodecType values = lambdaResult(lambda, env, depth);
+        return values instanceof CodecType.Unknown ? null : values;
     }
 
     private CodecType lambdaResult(Value.Lambda lambda, Env env, int depth) {
